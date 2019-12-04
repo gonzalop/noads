@@ -1,7 +1,9 @@
 package noads
 
 import (
+	"github.com/caddyserver/caddy"
 	"github.com/coredns/coredns/plugin"
+	"github.com/coredns/coredns/plugin/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -27,3 +29,8 @@ var (
 		Help:      "Unix time of the last data load operation.",
 	}, []string{"isodate"})
 )
+
+func registerMetrics(c *caddy.Controller) error {
+	metrics.MustRegister(c, blockedRequests, refusedRequests, reloadTimestamp)
+	return nil
+}

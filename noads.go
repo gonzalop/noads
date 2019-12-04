@@ -4,31 +4,30 @@ package noads
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io/ioutil"
 	"net"
 	"os"
 	"path"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/coredns/coredns/plugin"
-	"github.com/fsnotify/fsnotify"
 	"github.com/miekg/dns"
+
+	"golang.org/x/crypto/blake2b"
 
 	clog "github.com/coredns/coredns/plugin/pkg/log"
 )
-
-const _mapHint = 100000
 
 var log = clog.NewWithPlugin("noads")
 
 type NoAds struct {
 	next    plugin.Handler
-	blocked atomic.Value // map[string]bool
-	dir     string
-	watcher *fsnotify.Watcher // watches dir.
+	blocked atomic.Value // []uint64
 	verbose bool
 }
 
@@ -38,12 +37,12 @@ func (*NoAds) Name() string { return "noads" }
 // ServeDNS implements the plugin.Handler interface.
 func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
 	name := r.Question[0].Name
-	if !na.blocked.Load().(map[string]bool)[name] {
+	if !na.isBlocked(name) {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	blockedRequests.Inc()
 	if na.verbose {
-		log.Infof("Blocking %q from %v", name, w.RemoteAddr())
+		log.Infof("Blocking %q from client at %v", name, w.RemoteAddr())
 	}
 
 	m := &dns.Msg{}
@@ -80,47 +79,11 @@ func answer(name string, rtype uint16) dns.RR {
 	}
 }
 
-// Modified by tests
-var _updateWaitTime = 5 * time.Second
-var _updateSkipInterval = 30 * time.Second
-
-func (na *NoAds) watch() {
-	waitTime := _updateWaitTime
-	skipInterval := _updateSkipInterval
-	lastUpdate := time.Now().Add(-skipInterval)
-	for {
-		select {
-		case event, ok := <-na.watcher.Events:
-			if !ok {
-				return
-			}
-			if !strings.HasSuffix(event.Name, ".txt") {
-				continue
-			}
-			if lastUpdate.Add(skipInterval).After(time.Now()) {
-				continue
-			}
-			time.Sleep(waitTime)
-			log.Infof("Updating blocked domains")
-			m := make(map[string]bool, _mapHint)
-			loadDir(na.dir, m)
-			lastUpdate = time.Now()
-			if len(m) == 0 {
-				log.Warning("Cowardly refusing to load an empty set.")
-				continue
-			}
-			na.blocked.Store(m)
-			reloadTimestamp.WithLabelValues(lastUpdate.Format(time.RFC3339)).Set(float64(lastUpdate.Unix()))
-			log.Info("Updated blocked domains.")
-		case err, ok := <-na.watcher.Errors:
-			if !ok {
-				return
-			}
-			if err != nil {
-				log.Warning(err)
-			}
-		}
-	}
+func (na *NoAds) isBlocked(name string) bool {
+	k := key(name)
+	a := na.blocked.Load().([]uint64)
+	i := sort.Search(len(a), func(i int) bool { return a[i] >= k })
+	return i < len(a) && a[i] == k
 }
 
 func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
@@ -128,33 +91,32 @@ func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 	return na
 }
 
-func (na *NoAds) OnStartup() error {
-	m := make(map[string]bool, _mapHint)
-	loadDir(na.dir, m)
-	na.blocked.Store(m)
+func (na *NoAds) FromDir(dir string) error {
+	na.blocked.Store(loadIntoSlice(dir))
 	t := time.Now()
 	reloadTimestamp.WithLabelValues(t.Format(time.RFC3339)).Set(float64(t.Unix()))
-	w, err := fsnotify.NewWatcher()
-	if err != nil {
-		return fmt.Errorf("error creating watcher: %v", err)
-	}
-	if err := w.Add(na.dir); err != nil {
-		w.Close()
-		return fmt.Errorf("error adding watch(%q): %v", na.dir, err)
-	}
-	na.watcher = w
-	go na.watch()
 	return nil
 }
 
-func (na *NoAds) OnShutdown() error {
-	if na.watcher != nil {
-		na.watcher.Close()
-	}
-	return nil
+func loadIntoSlice(dir string) []uint64 {
+	done := make(chan []uint64, 1)
+	ch := make(chan string)
+	go func() {
+		var m []uint64
+		for s := range ch {
+			k := key(s)
+			m = append(m, k)
+		}
+		done <- m
+	}()
+	loadDir(dir, ch)
+	close(ch)
+	m := <-done
+	sort.Sort(uint64Slice(m))
+	return m
 }
 
-func loadDir(dir string, m map[string]bool) {
+func loadDir(dir string, ch chan string) {
 	files, err := ioutil.ReadDir(dir)
 	if err != nil {
 		log.Warningf("Error reading dir %q: %v", dir, err)
@@ -165,19 +127,27 @@ func loadDir(dir string, m map[string]bool) {
 		if !strings.HasSuffix(n, ".txt") {
 			continue
 		}
-		if err := loadFile(path.Join(dir, n), m); err != nil {
+		if err := loadFile(path.Join(dir, n), ch); err != nil {
 			log.Warningf("%v", err)
 		}
 	}
 }
 
-func loadFile(name string, m map[string]bool) error {
+func key(s string) uint64 {
+	hash, _ := blake2b.New(8, nil)
+	hash.Write([]byte(s))
+	binary.Write(hash, binary.BigEndian, len(s))
+	return binary.BigEndian.Uint64(hash.Sum(nil))
+}
+
+func loadFile(name string, ch chan string) error {
 	f, err := os.Open(name)
 	if err != nil {
 		return fmt.Errorf("error reading %q: %v", name, err)
 	}
 	defer f.Close()
 	b := bufio.NewReader(f)
+	count := 0
 	for err == nil {
 		var h []byte
 		if h, err = b.ReadBytes('\n'); len(h) > 0 {
@@ -187,10 +157,17 @@ func loadFile(name string, m map[string]bool) error {
 			}
 			host := string(h[:len(h)-trail])
 			if host != "" {
-				m[host] = true
+				ch <- host
+				count++
 			}
 		}
 	}
-	log.Infof("Added %d domains from %v", len(m), name)
+	log.Infof("Added %d domains from %v", count, name)
 	return nil
 }
+
+type uint64Slice []uint64
+
+func (u uint64Slice) Len() int           { return len(u) }
+func (u uint64Slice) Less(i, j int) bool { return u[i] < u[j] }
+func (u uint64Slice) Swap(i, j int)      { u[i], u[j] = u[j], u[i] }

@@ -7,9 +7,7 @@ import (
 	"net"
 	"os"
 	"path"
-	"reflect"
 	"testing"
-	"time"
 
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
 	"github.com/coredns/coredns/plugin/test"
@@ -17,9 +15,8 @@ import (
 )
 
 func TestServeDNS(t *testing.T) {
-	blocked := map[string]bool{
-		"coredns.io.": true,
-	}
+	var blocked []uint64
+	blocked = append(blocked, key("coredns.io."))
 	na := &NoAds{verbose: true}
 	na.blocked.Store(blocked)
 	na.AddPlugin(test.NextHandler(0, nil))
@@ -84,12 +81,12 @@ func TestServeDNS(t *testing.T) {
 
 func TestLoadDir(t *testing.T) {
 	// Nonexistent dir fails.
-	m := make(map[string]bool)
-	loadDir("somedir", m)
+	na := &NoAds{}
+	na.FromDir("dir/does/not/exist")
+	m := na.blocked.Load().([]uint64)
 	if len(m) > 0 {
-		t.Errorf("unexpected elements loaded: %#v", m)
+		t.Error("unexpected elements loaded")
 	}
-
 	// New dir
 	dir, err := ioutil.TempDir(os.TempDir(), "noads")
 	if err != nil {
@@ -97,75 +94,18 @@ func TestLoadDir(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 
-	m = make(map[string]bool)
 	ioutil.WriteFile(path.Join(dir, "notatxtfile"), []byte("stringinnotatxtfile"), 0600)
 	ioutil.WriteFile(path.Join(dir, "names.txt"), []byte("one.com.\ndos.com.\n"), 0600)
-	ioutil.WriteFile(path.Join(dir, "namesdup.txt"), []byte("tres.com.\ndos.com."), 0600)
-	loadDir(dir, m) // loads the two .txt files with 3 domains
-	if len(m) != 3 || !m["one.com."] || !m["dos.com."] || !m["tres.com."] {
-		t.Errorf("unexpected elements loaded: %#v", m)
-	}
-
-	m = make(map[string]bool)
-	ioutil.WriteFile(path.Join(dir, "namesdup.txt"), []byte("one.com.\n\ndos.com."), 0600)
-	loadDir(dir, m) // loads the two .txt files; both have the same 2 domains.
-	if len(m) != 2 || !m["one.com."] || !m["dos.com."] {
-		t.Errorf("unexpected elements loaded: %#v", m)
-	}
-}
-
-func TestWatch(t *testing.T) {
-	na := &NoAds{}
-	dir, err := ioutil.TempDir(os.TempDir(), na.Name())
-	if err != nil {
-		t.Fatalf("error creating temp dir: %v", err)
-	}
-	defer os.RemoveAll(dir)
-	na.dir = dir
-
-	// Avoid waiting too much when running tests.
-	t1 := _updateWaitTime
-	t2 := _updateSkipInterval
-	_updateWaitTime = 100 * time.Millisecond
-	_updateSkipInterval = 0
-	defer func() {
-		_updateWaitTime = t1
-		_updateSkipInterval = t2
-	}()
-
-	if err := na.OnStartup(); err != nil {
-		t.Fatalf("unexpected error OnStartUp: %v", err)
-	}
-	defer na.OnShutdown()
-
-	m := na.blocked.Load().(map[string]bool)
-	if len(m) != 0 {
-		t.Fatal("the map should be empty")
-	}
-
-	ioutil.WriteFile(path.Join(dir, "notatxtfile"), nil, 0600)
-	// [1] These writes trigger a notification...
-	ioutil.WriteFile(path.Join(dir, "notreadable.txt"), nil, 0000)
-	ioutil.WriteFile(path.Join(dir, "names.txt"), []byte("one.com.\ndos.com.\n"), 0600)
-	if len(m) != 0 {
-		t.Fatal("the map should be empty immediately after writing the new file")
-	}
-	// This could be flaky: 300ms for fsnotify to get the event and notify us.
-	time.Sleep(400 * time.Millisecond)
-	// [2] ...which should have happened at this point, so the old map is still empty...
-	if len(m) != 0 {
-		t.Fatal("the map should be still be empty")
-	}
-	// [3] ...and there is a new map with the two domains written in [1].
-	m = na.blocked.Load().(map[string]bool)
+	ioutil.WriteFile(path.Join(dir, "unreadable-ignored.txt"), []byte("cinco.com.\nseis.com."), 0)
+	na.FromDir(dir)
+	m = na.blocked.Load().([]uint64)
 	if len(m) != 2 {
-		t.Errorf("unexpected elements loaded: %#v", m)
+		t.Errorf("unexpected number of elements loaded: %v", len(m))
 	}
-	// [4] Now we try to get back to 0 domains with an empty file
-	ioutil.WriteFile(path.Join(dir, "names.txt"), nil, 0600)
-	time.Sleep(400 * time.Millisecond)
-	m2 := na.blocked.Load().(map[string]bool)
-	if len(m2) != 2 || !reflect.DeepEqual(m, m2) {
-		t.Errorf("trying to load an empty file overwrote the map: %#v", m)
+	ioutil.WriteFile(path.Join(dir, "names2.txt"), []byte("tres.com.\ndos.com."), 0600)
+	na.FromDir(dir)
+	m = na.blocked.Load().([]uint64)
+	if len(m) != 4 {
+		t.Errorf("unexpected number of elements loaded: %v", len(m))
 	}
 }
