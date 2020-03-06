@@ -1,6 +1,6 @@
 module github.com/gonzalop/noads
 
-go 1.13
+go 1.14
 
 replace golang.org/x/net v0.0.0-20190813000000-74dc4d7220e7 => golang.org/x/net v0.0.0-20190827160401-ba9fcec4b297
 
