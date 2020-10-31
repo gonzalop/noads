@@ -1,7 +1,7 @@
 package noads
 
 import (
-	"github.com/caddyserver/caddy"
+	"github.com/coredns/caddy"
 	"github.com/coredns/coredns/plugin"
 	"github.com/coredns/coredns/plugin/metrics"
 	"github.com/prometheus/client_golang/prometheus"
@@ -31,6 +31,9 @@ var (
 )
 
 func registerMetrics(c *caddy.Controller) error {
-	metrics.MustRegister(c, blockedRequests, refusedRequests, reloadTimestamp)
+	m := metrics.New(metrics.ListenAddr)
+	m.MustRegister(blockedRequests)
+	m.MustRegister(refusedRequests)
+	m.MustRegister(reloadTimestamp)
 	return nil
 }
