@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"path"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -19,6 +18,7 @@ import (
 	"github.com/miekg/dns"
 
 	"golang.org/x/crypto/blake2b"
+	"golang.org/x/exp/slices"
 
 	clog "github.com/coredns/coredns/plugin/pkg/log"
 )
@@ -82,8 +82,8 @@ func answer(name string, rtype uint16) dns.RR {
 func (na *NoAds) isBlocked(name string) bool {
 	k := key(name)
 	a := na.blocked.Load().([]uint64)
-	i := sort.Search(len(a), func(i int) bool { return a[i] >= k })
-	return i < len(a) && a[i] == k
+	_, found := slices.BinarySearch(a, k)
+	return found
 }
 
 func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
@@ -112,7 +112,7 @@ func loadIntoSlice(dir string) []uint64 {
 	loadDir(dir, ch)
 	close(ch)
 	m := <-done
-	sort.Sort(uint64Slice(m))
+	slices.Sort(m)
 	return m
 }
 
@@ -165,9 +165,3 @@ func loadFile(name string, ch chan string) error {
 	log.Infof("Added %d domains from %v", count, name)
 	return nil
 }
-
-type uint64Slice []uint64
-
-func (u uint64Slice) Len() int           { return len(u) }
-func (u uint64Slice) Less(i, j int) bool { return u[i] < u[j] }
-func (u uint64Slice) Swap(i, j int)      { u[i], u[j] = u[j], u[i] }
