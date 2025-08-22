@@ -4,23 +4,18 @@ package noads
 import (
 	"bufio"
 	"context"
-	"encoding/binary"
-	"fmt"
-	"io/ioutil"
 	"net"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/coredns/coredns/plugin"
-	"github.com/miekg/dns"
-
-	"golang.org/x/crypto/blake2b"
-	"golang.org/x/exp/slices"
-
 	clog "github.com/coredns/coredns/plugin/pkg/log"
+	"github.com/miekg/dns"
 )
 
 var log = clog.NewWithPlugin("noads")
@@ -29,6 +24,11 @@ type NoAds struct {
 	next    plugin.Handler
 	blocked atomic.Value // []uint64
 	verbose bool
+}
+
+// Key returns a hash of the given string.
+func Key(s string) uint64 {
+	return xxhash.Sum64String(s)
 }
 
 // Name implements the plugin.Handler interface.
@@ -80,7 +80,7 @@ func answer(name string, rtype uint16) dns.RR {
 }
 
 func (na *NoAds) isBlocked(name string) bool {
-	k := key(name)
+	k := Key(name)
 	a := na.blocked.Load().([]uint64)
 	_, found := slices.BinarySearch(a, k)
 	return found
@@ -104,7 +104,7 @@ func loadIntoSlice(dir string) []uint64 {
 	go func() {
 		var m []uint64
 		for s := range ch {
-			k := key(s)
+			k := Key(s)
 			m = append(m, k)
 		}
 		done <- m
@@ -117,7 +117,7 @@ func loadIntoSlice(dir string) []uint64 {
 }
 
 func loadDir(dir string, ch chan string) {
-	files, err := ioutil.ReadDir(dir)
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		log.Warningf("Error reading dir %q: %v", dir, err)
 		return
@@ -127,41 +127,26 @@ func loadDir(dir string, ch chan string) {
 		if !strings.HasSuffix(n, ".txt") {
 			continue
 		}
-		if err := loadFile(path.Join(dir, n), ch); err != nil {
-			log.Warningf("%v", err)
+		p := path.Join(dir, n)
+		file, err := os.Open(p)
+		if err != nil {
+			log.Warningf("Error reading %q: %v", p, err)
+			continue
 		}
-	}
-}
+		defer file.Close()
 
-func key(s string) uint64 {
-	hash, _ := blake2b.New(8, nil)
-	hash.Write([]byte(s))
-	binary.Write(hash, binary.BigEndian, len(s))
-	return binary.BigEndian.Uint64(hash.Sum(nil))
-}
-
-func loadFile(name string, ch chan string) error {
-	f, err := os.Open(name)
-	if err != nil {
-		return fmt.Errorf("error reading %q: %v", name, err)
-	}
-	defer f.Close()
-	b := bufio.NewReader(f)
-	count := 0
-	for err == nil {
-		var h []byte
-		if h, err = b.ReadBytes('\n'); len(h) > 0 {
-			trail := 1
-			if err != nil {
-				trail = 0 // the last line does not end in LF
-			}
-			host := string(h[:len(h)-trail])
+		scanner := bufio.NewScanner(file)
+		count := 0
+		for scanner.Scan() {
+			host := scanner.Text()
 			if host != "" {
 				ch <- host
 				count++
 			}
 		}
+		if err := scanner.Err(); err != nil {
+			log.Warningf("Error scanning %q: %v", p, err)
+		}
+		log.Infof("Added %d domains from %v", count, p)
 	}
-	log.Infof("Added %d domains from %v", count, name)
-	return nil
 }

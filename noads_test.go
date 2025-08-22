@@ -16,7 +16,7 @@ import (
 
 func TestServeDNS(t *testing.T) {
 	var blocked []uint64
-	blocked = append(blocked, key("coredns.io."))
+	blocked = append(blocked, Key("coredns.io."))
 	na := &NoAds{verbose: true}
 	na.blocked.Store(blocked)
 	na.AddPlugin(test.NextHandler(0, nil))

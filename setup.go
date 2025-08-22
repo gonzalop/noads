@@ -14,9 +14,14 @@ const defaultDir = "/var/lib/coredns/noads"
 func init() { plugin.Register("noads", setup) }
 
 func setup(c *caddy.Controller) error {
+	c.Next() // skip plugin name
 	na, dir, err := parseNoAds(c)
 	if err != nil {
 		return err
+	}
+
+	if c.NextBlock() {
+		return c.Err("unexpected block")
 	}
 
 	c.OnStartup(func() error {
@@ -28,13 +33,11 @@ func setup(c *caddy.Controller) error {
 }
 
 func parseNoAds(c *caddy.Controller) (*NoAds, string, error) {
-	// noads [/absolute/path/to/load] [log]
-	// noads [log] [/absolute/path/to/load]
 	na := &NoAds{}
 	dir := defaultDir
 	dirset := false
 	vset := false
-	for _ = c.NextArg(); c.NextArg(); {
+	for c.NextArg() {
 		v := c.Val()
 		if v == "log" && !vset {
 			vset = true
