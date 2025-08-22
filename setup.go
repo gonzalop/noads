@@ -32,6 +32,9 @@ func setup(c *caddy.Controller) error {
 	return nil
 }
 
+// parseNoAds parses the noads plug in configuration.
+// noads [/absolute/path/to/load] [log]
+// noads [log] [/absolute/path/to/load]
 func parseNoAds(c *caddy.Controller) (*NoAds, string, error) {
 	na := &NoAds{}
 	dir := defaultDir
