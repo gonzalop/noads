@@ -100,7 +100,7 @@ func (na *NoAds) FromDir(dir string) error {
 
 func loadIntoSlice(dir string) []uint64 {
 	done := make(chan []uint64, 1)
-	ch := make(chan string)
+	ch := make(chan string, 1000)
 	go func() {
 		var m []uint64
 		for s := range ch {
@@ -133,8 +133,6 @@ func loadDir(dir string, ch chan string) {
 			log.Warningf("Error reading %q: %v", p, err)
 			continue
 		}
-		defer file.Close()
-
 		scanner := bufio.NewScanner(file)
 		count := 0
 		for scanner.Scan() {
@@ -148,5 +146,6 @@ func loadDir(dir string, ch chan string) {
 			log.Warningf("Error scanning %q: %v", p, err)
 		}
 		log.Infof("Added %d domains from %v", count, p)
+		file.Close()
 	}
 }
