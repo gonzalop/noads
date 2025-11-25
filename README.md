@@ -22,13 +22,16 @@ In your `Corefile`, configure the plugin as follows:
 
 ```
 . {
-    noads [/path/to/blocklists] [log]
+    noads [/path/to/blocklists] [log] {
+        reload <duration>
+    }
     # other plugins
 }
 ```
 
 -   `</path/to/blocklists>` is the directory containing your blocklist text files. If not provided, it defaults to `/var/lib/coredns/noads`.
 -   `log` is an optional parameter that enables verbose logging for blocked domains.
+-   `reload <duration>` is an optional parameter that specifies how often to reload the blocklist files from disk. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). If not specified, the blocklist is only loaded at startup.
 
 ## Metrics
 

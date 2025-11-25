@@ -6,7 +6,7 @@ import (
 	"io/ioutil"
 	"net"
 	"os"
-	"path"
+	"path/filepath"
 	"testing"
 
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
@@ -94,15 +94,15 @@ func TestLoadDir(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 
-	ioutil.WriteFile(path.Join(dir, "notatxtfile"), []byte("stringinnotatxtfile"), 0600)
-	ioutil.WriteFile(path.Join(dir, "names.txt"), []byte("one.com.\ndos.com.\n"), 0600)
-	ioutil.WriteFile(path.Join(dir, "unreadable-ignored.txt"), []byte("cinco.com.\nseis.com."), 0)
+	ioutil.WriteFile(filepath.Join(dir, "notatxtfile"), []byte("stringinnotatxtfile"), 0600)
+	ioutil.WriteFile(filepath.Join(dir, "names.txt"), []byte("one.com.\ndos.com.\n"), 0600)
+	ioutil.WriteFile(filepath.Join(dir, "unreadable-ignored.txt"), []byte("cinco.com.\nseis.com."), 0)
 	na.FromDir(dir)
 	m = na.blocked.Load().([]uint64)
 	if len(m) != 2 {
 		t.Errorf("unexpected number of elements loaded: %v", len(m))
 	}
-	ioutil.WriteFile(path.Join(dir, "names2.txt"), []byte("tres.com.\ndos.com."), 0600)
+	ioutil.WriteFile(filepath.Join(dir, "names2.txt"), []byte("tres.com.\ndos.com."), 0600)
 	na.FromDir(dir)
 	m = na.blocked.Load().([]uint64)
 	if len(m) != 4 {

@@ -25,7 +25,19 @@ func TestSetup(t *testing.T) {
 		{true, "noads onewordnotok"},
 		{true, "noads notanabsolutedirectory log"},
 		{true, "noads twowords notok"},
-		{true, "noads { }"},
+		{false, "noads { }"},
+		{false, `noads {
+			reload 30s
+		}`},
+		{true, `noads {
+			reload
+		}`},
+		{true, `noads {
+			reload 5
+		}`},
+		{true, `noads {
+			unknown
+		}`},
 	}
 
 	for _, tt := range tests {

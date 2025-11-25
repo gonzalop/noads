@@ -2,7 +2,8 @@ package noads
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
+	"time"
 
 	"github.com/coredns/caddy"
 	"github.com/coredns/coredns/core/dnsserver"
@@ -15,17 +16,23 @@ func init() { plugin.Register("noads", setup) }
 
 func setup(c *caddy.Controller) error {
 	c.Next() // skip plugin name
-	na, dir, err := parseNoAds(c)
+	na, dir, reload, err := parseNoAds(c)
 	if err != nil {
 		return err
 	}
 
-	if c.NextBlock() {
-		return c.Err("unexpected block")
-	}
-
 	c.OnStartup(func() error {
 		registerMetrics(c)
+		if reload > 0 {
+			go func() {
+				tick := time.NewTicker(reload)
+				for range tick.C {
+					if err := na.FromDir(dir); err != nil {
+						log.Warningf("Failed to reload blocklist: %v", err)
+					}
+				}
+			}()
+		}
 		return na.FromDir(dir)
 	})
 	dnsserver.GetConfig(c).AddPlugin(na.AddPlugin)
@@ -35,13 +42,18 @@ func setup(c *caddy.Controller) error {
 // parseNoAds parses the noads plug in configuration.
 // noads [/absolute/path/to/load] [log]
 // noads [log] [/absolute/path/to/load]
-func parseNoAds(c *caddy.Controller) (*NoAds, string, error) {
+func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 	na := &NoAds{}
 	dir := defaultDir
 	dirset := false
 	vset := false
+	var reload time.Duration
+
 	for c.NextArg() {
 		v := c.Val()
+		if v == "{" {
+			break
+		}
 		if v == "log" && !vset {
 			vset = true
 			na.verbose = true
@@ -49,13 +61,51 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, error) {
 		}
 		if !dirset {
 			dirset = true
-			dir = path.Clean(v)
-			if !path.IsAbs(dir) {
-				return nil, "", fmt.Errorf("must be an absolute path: %q", dir)
+			dir = filepath.Clean(v)
+			if !filepath.IsAbs(dir) {
+				return nil, "", 0, fmt.Errorf("must be an absolute path: %q", dir)
 			}
 			continue
 		}
-		return nil, "", fmt.Errorf("invalid argument: %q", v)
+		return nil, "", 0, fmt.Errorf("invalid argument: %q", v)
 	}
-	return na, dir, nil
+
+	parseBody := func() error {
+		switch c.Val() {
+		case "reload":
+			if !c.NextArg() {
+				return c.ArgErr()
+			}
+			t, err := time.ParseDuration(c.Val())
+			if err != nil {
+				return err
+			}
+			reload = t
+		default:
+			return c.Errf("unknown property '%s'", c.Val())
+		}
+		return nil
+	}
+
+	// If the argument loop was broken because we found a "{" (start of block),
+	// we need to handle the block manually because NextArg consumed the "{".
+	if c.Val() == "{" {
+		for c.Next() {
+			if c.Val() == "}" {
+				break
+			}
+			if err := parseBody(); err != nil {
+				return nil, "", 0, err
+			}
+		}
+		return na, dir, reload, nil
+	}
+
+	for c.NextBlock() {
+		if err := parseBody(); err != nil {
+			return nil, "", 0, err
+		}
+	}
+
+	return na, dir, reload, nil
 }

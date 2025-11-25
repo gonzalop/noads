@@ -6,7 +6,7 @@ import (
 	"context"
 	"net"
 	"os"
-	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -127,7 +127,7 @@ func loadDir(dir string, ch chan string) {
 		if !strings.HasSuffix(n, ".txt") {
 			continue
 		}
-		p := path.Join(dir, n)
+		p := filepath.Join(dir, n)
 		file, err := os.Open(p)
 		if err != nil {
 			log.Warningf("Error reading %q: %v", p, err)
