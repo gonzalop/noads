@@ -1,14 +1,32 @@
 # noads - A CoreDNS ad-blocking plugin
 
-`noads` is a CoreDNS plugin that blocks DNS queries for ad-serving domains by resolving them to a non-routable address. This effectively prevents ad content from being loaded, speeding up browsing and improving privacy.
+`noads` is a CoreDNS plugin that blocks DNS queries for ad-serving domains by resolving them to a non-routable address. It uses an efficient packed Trie data structure for fast lookups and low memory overhead.
 
-## What it does
+## Features
 
-The plugin responds to A and AAAA queries for blocked domains with `0.0.0.0` and `::` respectively. For other query types, it returns `RcodeRefused`.
+-   **Fast Lookups**: Uses a packed Trie structure for O(L) lookup time where L is the number of labels.
+-   **Wildcard Support**: Ability to block a domain and all its subdomains using `*.domain.com`.
+-   **Binary Format**: Supports loading a pre-compiled binary blocklist for near-instant startup.
+-   **Metrics**: Prometheus metrics for blocked and refused requests.
 
 ## How it works
 
-At startup, `noads` loads a list of domains to block from all `.txt` files in a specified directory. Each line in the file is treated as a domain to be blocked. The plugin then efficiently checks incoming DNS queries against this blocklist.
+`noads` can load domains from:
+1.  A pre-compiled binary file named `baddomains.bin` in the specified directory.
+2.  Text files (`.txt`) in the same directory (fallback).
+
+## Builder Tool
+
+A Go-based builder tool is provided in `cmd/builder` to fetch blocklists and compile them into the binary Trie format.
+
+To use the builder:
+1.  Ensure you have `extra.domains` in the project root or the `noads` directory.
+2.  Run the builder:
+    ```bash
+    cd noads
+    go run cmd/builder/main.go
+    ```
+3.  This will create `baddomains.bin`, which you should place in the directory configured in your `Corefile`.
 
 ## Configuration
 

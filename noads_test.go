@@ -3,7 +3,6 @@ package noads
 import (
 	"bytes"
 	"context"
-	"io/ioutil"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,14 +10,17 @@ import (
 
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
 	"github.com/coredns/coredns/plugin/test"
+	"github.com/gonzalop/noads/trie"
 	"github.com/miekg/dns"
 )
 
 func TestServeDNS(t *testing.T) {
-	var blocked []uint64
-	blocked = append(blocked, Key("coredns.io."))
+	b := trie.NewBuilder()
+	b.Add("coredns.io.")
+	tr := b.Build()
+
 	na := &NoAds{verbose: true}
-	na.blocked.Store(blocked)
+	na.blocked.Store(tr)
 	na.AddPlugin(test.NextHandler(0, nil))
 
 	tests := []struct {
@@ -83,29 +85,30 @@ func TestLoadDir(t *testing.T) {
 	// Nonexistent dir fails.
 	na := &NoAds{}
 	na.FromDir("dir/does/not/exist")
-	m := na.blocked.Load().([]uint64)
-	if len(m) > 0 {
+	tr, ok := na.blocked.Load().(*trie.Trie)
+	if !ok || (tr != nil && len(tr.Nodes) > 1) { // 1 node is dummy root
 		t.Error("unexpected elements loaded")
 	}
 	// New dir
-	dir, err := ioutil.TempDir(os.TempDir(), "noads")
+	dir, err := os.MkdirTemp("", "noads")
 	if err != nil {
 		t.Fatalf("error creating temp dir: %v", err)
 	}
 	defer os.RemoveAll(dir)
 
-	ioutil.WriteFile(filepath.Join(dir, "notatxtfile"), []byte("stringinnotatxtfile"), 0600)
-	ioutil.WriteFile(filepath.Join(dir, "names.txt"), []byte("one.com.\ndos.com.\n"), 0600)
-	ioutil.WriteFile(filepath.Join(dir, "unreadable-ignored.txt"), []byte("cinco.com.\nseis.com."), 0)
+	os.WriteFile(filepath.Join(dir, "notatxtfile"), []byte("stringinnotatxtfile"), 0600)
+	os.WriteFile(filepath.Join(dir, "names.txt"), []byte("one.com.\ndos.com.\n"), 0600)
+	os.WriteFile(filepath.Join(dir, "unreadable-ignored.txt"), []byte("cinco.com.\nseis.com."), 0)
 	na.FromDir(dir)
-	m = na.blocked.Load().([]uint64)
-	if len(m) != 2 {
-		t.Errorf("unexpected number of elements loaded: %v", len(m))
+	tr = na.blocked.Load().(*trie.Trie)
+	if len(tr.Nodes) != 4 { // dummy root + com + one + dos
+		t.Errorf("unexpected number of elements loaded: %v", len(tr.Nodes))
 	}
-	ioutil.WriteFile(filepath.Join(dir, "names2.txt"), []byte("tres.com.\ndos.com."), 0600)
+	os.WriteFile(filepath.Join(dir, "names2.txt"), []byte("tres.com.\ndos.com."), 0600)
 	na.FromDir(dir)
-	m = na.blocked.Load().([]uint64)
-	if len(m) != 4 {
-		t.Errorf("unexpected number of elements loaded: %v", len(m))
+	tr = na.blocked.Load().(*trie.Trie)
+	// dummy root + com + one + dos + tres = 5 nodes
+	if len(tr.Nodes) != 5 {
+		t.Errorf("unexpected number of elements loaded: %v", len(tr.Nodes))
 	}
 }

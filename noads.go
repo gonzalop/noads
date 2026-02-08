@@ -7,14 +7,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
 	"github.com/coredns/coredns/plugin"
 	clog "github.com/coredns/coredns/plugin/pkg/log"
+	"github.com/gonzalop/noads/trie"
 	"github.com/miekg/dns"
 )
 
@@ -22,13 +21,8 @@ var log = clog.NewWithPlugin("noads")
 
 type NoAds struct {
 	next    plugin.Handler
-	blocked atomic.Value // []uint64
+	blocked atomic.Value // *trie.Trie
 	verbose bool
-}
-
-// Key returns a hash of the given string.
-func Key(s string) uint64 {
-	return xxhash.Sum64String(s)
 }
 
 // Name implements the plugin.Handler interface.
@@ -80,10 +74,11 @@ func answer(name string, rtype uint16) dns.RR {
 }
 
 func (na *NoAds) isBlocked(name string) bool {
-	k := Key(name)
-	a := na.blocked.Load().([]uint64)
-	_, found := slices.BinarySearch(a, k)
-	return found
+	tr, ok := na.blocked.Load().(*trie.Trie)
+	if !ok || tr == nil {
+		return false
+	}
+	return tr.Search(name)
 }
 
 func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
@@ -92,31 +87,34 @@ func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 }
 
 func (na *NoAds) FromDir(dir string) error {
-	na.blocked.Store(loadIntoSlice(dir))
+	// Try loading baddomains.bin first
+	binPath := filepath.Join(dir, "baddomains.bin")
+	if f, err := os.Open(binPath); err == nil {
+		defer f.Close()
+		tr := &trie.Trie{}
+		if err := tr.ReadFrom(f); err == nil {
+			na.blocked.Store(tr)
+			t := time.Now()
+			reloadTimestamp.WithLabelValues(t.Format(time.RFC3339)).Set(float64(t.Unix()))
+			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
+			return nil
+		}
+		log.Warningf("Failed to read trie from %s, falling back to text files", binPath)
+	}
+
+	// Fallback to text files (for backward compatibility or debugging)
+	builder := trie.NewBuilder()
+	loadDirToBuilder(dir, builder)
+	tr := builder.Build()
+	na.blocked.Store(tr)
+
 	t := time.Now()
 	reloadTimestamp.WithLabelValues(t.Format(time.RFC3339)).Set(float64(t.Unix()))
+	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 	return nil
 }
 
-func loadIntoSlice(dir string) []uint64 {
-	done := make(chan []uint64, 1)
-	ch := make(chan string, 1000)
-	go func() {
-		var m []uint64
-		for s := range ch {
-			k := Key(s)
-			m = append(m, k)
-		}
-		done <- m
-	}()
-	loadDir(dir, ch)
-	close(ch)
-	m := <-done
-	slices.Sort(m)
-	return m
-}
-
-func loadDir(dir string, ch chan string) {
+func loadDirToBuilder(dir string, b *trie.Builder) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		log.Warningf("Error reading dir %q: %v", dir, err)
@@ -138,7 +136,7 @@ func loadDir(dir string, ch chan string) {
 		for scanner.Scan() {
 			host := scanner.Text()
 			if host != "" {
-				ch <- host
+				b.Add(host)
 				count++
 			}
 		}

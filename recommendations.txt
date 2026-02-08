@@ -1,3 +1,0 @@
-2. Periodic Blocklist Reloading: Introduce a mechanism to periodically reload the blocklist from disk. This would allow for dynamic updates to the blocked domains without requiring a CoreDNS restart. This could be implemented as a separate goroutine that wakes up at a configurable interval, calls `FromDir`, and updates the `na.blocked` atomic value.
-
-6. Propagate `FromDir` Errors: Currently, `FromDir` logs errors from `os.ReadDir` but doesn't return them, effectively succeeding even if no files could be read. Consider returning an error from `FromDir` if the directory cannot be read or if no valid blocklist files are found, allowing the CoreDNS plugin loader to handle such critical setup failures.
