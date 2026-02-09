@@ -1,7 +1,6 @@
 package trie
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -40,11 +39,6 @@ func (b *Builder) Add(domain string) {
 	if strings.HasPrefix(domain, "*.") {
 		blockSubdomains = true
 		domain = domain[2:]
-		// Debug output for wildcards
-		if strings.Contains(domain, "bend") {
-			fmt.Printf("DEBUG: Adding wildcard domain: %q -> %q (blockSubdomains=%v)\n",
-				originalDomain, domain, blockSubdomains)
-		}
 	}
 
 	labels := strings.Split(domain, ".")
@@ -66,11 +60,6 @@ func (b *Builder) Add(domain string) {
 	curr.flags |= FlagBlocked
 	if blockSubdomains {
 		curr.flags |= FlagBlockSubdomains
-		// Debug output
-		if strings.Contains(originalDomain, "bend") {
-			fmt.Printf("DEBUG: Set FlagBlockSubdomains on node for %q (flags=%d)\n",
-				originalDomain, curr.flags)
-		}
 	}
 }
 
