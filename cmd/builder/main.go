@@ -26,8 +26,11 @@ func main() {
 	if _, err := os.Stat(extraPath); os.IsNotExist(err) {
 		extraPath = "../extra.domains"
 	}
+	fmt.Printf("Loading extra domains from: %s\n", extraPath)
 	if err := loadExtraDomains(builder, extraPath); err != nil {
 		fmt.Printf("Warning: failed to load extra.domains: %v\n", err)
+	} else {
+		fmt.Printf("Successfully loaded extra.domains\n")
 	}
 
 	// Fetch and parse lists
@@ -109,6 +112,7 @@ func fetchWithCache(url, cacheDir string) (io.Reader, error) {
 
 func parseHosts(b *trie.Builder, r io.Reader) {
 	scanner := bufio.NewScanner(r)
+	count := 0
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -119,9 +123,11 @@ func parseHosts(b *trie.Builder, r io.Reader) {
 		if len(fields) >= 2 && fields[0] == "0.0.0.0" {
 			for _, domain := range fields[1:] {
 				b.Add(domain)
+				count++
 			}
 		}
 	}
+	fmt.Printf("  Added %d domains\n", count)
 }
 
 func loadExtraDomains(b *trie.Builder, path string) error {
@@ -130,6 +136,24 @@ func loadExtraDomains(b *trie.Builder, path string) error {
 		return err
 	}
 	defer f.Close()
-	parseHosts(b, f)
+
+	scanner := bufio.NewScanner(f)
+	count := 0
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "0.0.0.0" {
+			for _, domain := range fields[1:] {
+				fmt.Printf("  Adding from extra.domains: %q\n", domain)
+				b.Add(domain)
+				count++
+			}
+		}
+	}
+	fmt.Printf("  Added %d domains from extra.domains\n", count)
 	return nil
 }
