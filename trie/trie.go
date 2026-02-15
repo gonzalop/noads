@@ -87,10 +87,7 @@ func (t *Trie) Search(domain string) bool {
 
 			// Compare labels case-insensitively, lexicographically
 			childLabelLen := int(child.LabelLen)
-			minLen := labelLen
-			if childLabelLen < minLen {
-				minLen = childLabelLen
-			}
+			minLen := min(childLabelLen, labelLen)
 
 			cmp := 0
 			for i := 0; i < minLen; i++ {

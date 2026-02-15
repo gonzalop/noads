@@ -8,21 +8,21 @@ import (
 // BenchmarkSearch tests search performance with various scenarios
 func BenchmarkSearch(b *testing.B) {
 	builder := NewBuilder()
-	
+
 	// Add realistic number of domains (similar to a small blocklist)
-	for i := 0; i < 10000; i++ {
+	for i := range 10000 {
 		builder.Add(fmt.Sprintf("ad%d.example.com", i))
 		builder.Add(fmt.Sprintf("tracker%d.net", i))
 		builder.Add(fmt.Sprintf("*.analytics%d.org", i))
 	}
-	
+
 	// Add some common TLDs with many children
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		builder.Add(fmt.Sprintf("domain%d.com", i))
 		builder.Add(fmt.Sprintf("site%d.net", i))
 		builder.Add(fmt.Sprintf("page%d.org", i))
 	}
-	
+
 	tr := builder.Build()
 
 	b.Run("Hit-Exact", func(b *testing.B) {
@@ -94,7 +94,7 @@ func BenchmarkSearch(b *testing.B) {
 func BenchmarkBuild(b *testing.B) {
 	b.Run("Small-1K", func(b *testing.B) {
 		domains := make([]string, 1000)
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			domains[i] = fmt.Sprintf("domain%d.com", i)
 		}
 		b.ResetTimer()
@@ -109,7 +109,7 @@ func BenchmarkBuild(b *testing.B) {
 
 	b.Run("Medium-10K", func(b *testing.B) {
 		domains := make([]string, 10000)
-		for i := 0; i < 10000; i++ {
+		for i := range 10000 {
 			domains[i] = fmt.Sprintf("domain%d.com", i)
 		}
 		b.ResetTimer()
@@ -124,7 +124,7 @@ func BenchmarkBuild(b *testing.B) {
 
 	b.Run("Large-100K", func(b *testing.B) {
 		domains := make([]string, 100000)
-		for i := 0; i < 100000; i++ {
+		for i := range 100000 {
 			domains[i] = fmt.Sprintf("domain%d.com", i)
 		}
 		b.ResetTimer()
