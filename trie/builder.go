@@ -28,7 +28,6 @@ func NewBuilder() *Builder {
 // Add adds a domain to the trie.
 // domain can start with "*." to indicate blocking all subdomains.
 func (b *Builder) Add(domain string) {
-	originalDomain := domain
 	domain = strings.ToLower(domain)
 	domain = strings.TrimSuffix(domain, ".")
 	if domain == "" {

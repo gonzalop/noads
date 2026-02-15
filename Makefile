@@ -6,7 +6,7 @@ GOFMTCHECK = test -z `gofmt -l -s -w *.go | tee /dev/stderr`
 GOTEST = go test -v
 COVER = $(GOTEST) -coverprofile=$(COVEROUT) -covermode=atomic -race ./...
 
-all: fmt test
+all: fmt builder test
 
 .PHONY: fmt
 fmt:
@@ -18,3 +18,9 @@ test:
 	@echo "Running tests..."
 	@$(COVER)
 
+builder:
+	@(cd cmd/builder && go build)
+
+.PHONY: clean
+clean:
+	@rm -vf cmd/builder/builder
