@@ -21,6 +21,9 @@ test:
 builder:
 	@(cd cmd/builder && go build)
 
+count:
+	@(cd cmd/count && go build)
+
 .PHONY: clean
 clean:
-	@rm -vf cmd/builder/builder
+	@rm -vf cmd/builder/builder cmd/count/count

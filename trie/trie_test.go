@@ -73,3 +73,25 @@ func TestSerialization(t *testing.T) {
 		}
 	}
 }
+
+func TestRedundantWildcards(t *testing.T) {
+	b := NewBuilder()
+	b.Add("*.example.com")
+	b.Add("a.example.com")
+
+	tr := b.Build()
+
+	// Root (0), com (1), example (2)
+	// 'a' (3) should be pruned.
+	if len(tr.Nodes) != 3 {
+		t.Errorf("Expected 3 nodes (root, com, example), got %d", len(tr.Nodes))
+	}
+
+	// Verify it still works
+	if !tr.Search("a.example.com") {
+		t.Error("a.example.com should be blocked")
+	}
+	if !tr.Search("b.example.com") {
+		t.Error("b.example.com should be blocked (by wildcard)")
+	}
+}

@@ -64,6 +64,8 @@ func (b *Builder) Add(domain string) {
 
 // Build compacts the tree into a Trie.
 func (b *Builder) Build() *Trie {
+	b.prune(b.root)
+
 	t := &Trie{
 		Nodes:     []Node{{}}, // Index 0 is dummy root
 		Labels:    []byte{},
@@ -73,6 +75,18 @@ func (b *Builder) Build() *Trie {
 
 	b.pack(b.root, 0, t)
 	return t
+}
+
+func (b *Builder) prune(bn *builderNode) {
+	if (bn.flags & FlagBlockSubdomains) != 0 {
+		// If this node blocks all subdomains, its children are redundant.
+		bn.children = make(map[string]*builderNode)
+		return
+	}
+
+	for _, child := range bn.children {
+		b.prune(child)
+	}
 }
 
 func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie) {
