@@ -81,3 +81,27 @@ go build
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
+## Data Structure
+
+`noads` uses a highly optimized **Packed Trie** designed for minimum memory footprint and cache-friendly lookups.
+
+### Memory Layout
+The entire trie is stored in two flat arrays:
+1.  **Nodes**: A slice of 12-byte fixed-size structs.
+2.  **Labels**: A single byte slice containing all domain labels (e.g., "com", "google", "ads").
+
+### Node Structure (12 bytes)
+Each node is bit-packed to fit into exactly 12 bytes to maximize cache locality:
+-   **LabelOffset (4 bytes)**: Starting position of the label string in the global Labels array.
+-   **FirstChildIdx (4 bytes)**: Index in the Nodes array where this node's children start.
+-   **PackedInfo (4 bytes)**: A bit-field containing:
+    -   `ChildrenLen` (24 bits): Support for up to 16.7 million children per node.
+    -   `LabelLen` (6 bits): Length of the label string (max 63 chars, per DNS spec).
+    -   `Flags` (2 bits): Status flags (`FlagBlocked` and `FlagBlockSubdomains`).
+
+### Optimizations
+-   **Contiguous Children**: All children of a parent node are stored consecutively in the Nodes array. This allows the parent to point to them using a single `FirstChildIdx` and `ChildrenLen`, eliminating the need for a separate indirection table or pointers.
+-   **Binary Search**: Since children are sorted alphabetically during the build phase, lookups within a node's children use an allocation-free binary search.
+-   **Pointer-Free**: The structure uses array indices instead of pointers, making it trivial to serialize/deserialize and significantly reducing pressure on the Go Garbage Collector.
+-   **Right-to-Left Search**: DNS queries are parsed from right to left (TLD first) to match the Trie's hierarchical structure, allowing for early exit on non-blocked TLDs.

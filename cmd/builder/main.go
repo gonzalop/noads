@@ -122,7 +122,10 @@ func parseHosts(b *trie.Builder, r io.Reader) {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[0] == "0.0.0.0" {
 			for _, domain := range fields[1:] {
-				b.Add(domain)
+				if err := b.Add(domain); err != nil {
+					fmt.Printf("  Rejected domain %q: %v\n", domain, err)
+					continue
+				}
 				count++
 			}
 		}
@@ -149,7 +152,10 @@ func loadExtraDomains(b *trie.Builder, path string) error {
 		if len(fields) >= 2 && fields[0] == "0.0.0.0" {
 			for _, domain := range fields[1:] {
 				fmt.Printf("  Adding from extra.domains: %q\n", domain)
-				b.Add(domain)
+				if err := b.Add(domain); err != nil {
+					fmt.Printf("  Rejected extra domain %q: %v\n", domain, err)
+					continue
+				}
 				count++
 			}
 		}

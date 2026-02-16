@@ -136,7 +136,10 @@ func loadDirToBuilder(dir string, b *trie.Builder) {
 		for scanner.Scan() {
 			host := scanner.Text()
 			if host != "" {
-				b.Add(host)
+				if err := b.Add(host); err != nil {
+					log.Warningf("Rejected domain %q from %s: %v", host, p, err)
+					continue
+				}
 				count++
 			}
 		}

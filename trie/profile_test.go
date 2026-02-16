@@ -84,7 +84,7 @@ func loadRealTrie(b *testing.B) *Trie {
 		for scanner.Scan() {
 			domain := scanner.Text()
 			if domain != "" {
-				builder.Add(domain)
+				_ = builder.Add(domain)
 				count++
 			}
 		}
@@ -99,7 +99,7 @@ func loadRealTrie(b *testing.B) *Trie {
 		for scanner.Scan() {
 			domain := scanner.Text()
 			if domain != "" {
-				builder.Add(domain)
+				_ = builder.Add(domain)
 				count++
 			}
 		}

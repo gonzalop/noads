@@ -2,14 +2,15 @@ package trie
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
 func TestTrie(t *testing.T) {
 	b := NewBuilder()
-	b.Add("example.com")
-	b.Add("*.google.com")
-	b.Add("ads.yahoo.com")
+	_ = b.Add("example.com")
+	_ = b.Add("*.google.com")
+	_ = b.Add("ads.yahoo.com")
 	
 	tr := b.Build()
 	
@@ -36,10 +37,34 @@ func TestTrie(t *testing.T) {
 	}
 }
 
+func TestInvalidDomains(t *testing.T) {
+	b := NewBuilder()
+	tests := []struct {
+		domain string
+		wantErr bool
+	}{
+		{"", true},
+		{".", true},
+		{"a..b", true},
+		{"verylonglabel" + strings.Repeat("a", 60), true},
+		{strings.Repeat("a.", 126) + "com", true}, // 126 * 2 + 3 = 255
+		{strings.Repeat("a.", 125) + "com", false}, // 125 * 2 + 3 = 253
+		{"valid.com", false},
+		{"*.wildcard.com", false},
+	}
+
+	for _, tc := range tests {
+		err := b.Add(tc.domain)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("Add(%q) error = %v; wantErr %v", tc.domain, err, tc.wantErr)
+		}
+	}
+}
+
 func TestSerialization(t *testing.T) {
 	b := NewBuilder()
-	b.Add("example.com")
-	b.Add("*.google.com")
+	_ = b.Add("example.com")
+	_ = b.Add("*.google.com")
 	
 	tr := b.Build()
 	
@@ -76,8 +101,8 @@ func TestSerialization(t *testing.T) {
 
 func TestRedundantWildcards(t *testing.T) {
 	b := NewBuilder()
-	b.Add("*.example.com")
-	b.Add("a.example.com")
+	_ = b.Add("*.example.com")
+	_ = b.Add("a.example.com")
 
 	tr := b.Build()
 

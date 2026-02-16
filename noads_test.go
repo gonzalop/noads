@@ -16,7 +16,7 @@ import (
 
 func TestServeDNS(t *testing.T) {
 	b := trie.NewBuilder()
-	b.Add("coredns.io.")
+	_ = b.Add("coredns.io.")
 	tr := b.Build()
 
 	na := &NoAds{verbose: true}

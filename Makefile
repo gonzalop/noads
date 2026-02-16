@@ -27,3 +27,8 @@ count:
 .PHONY: clean
 clean:
 	@rm -vf cmd/builder/builder cmd/count/count
+
+.PHONY: benchmark
+benchmark:
+	@echo go test -bench=. -benchmem -run=^$ -v ./...
+	@go test -bench=. -benchmem -run=^$ -v ./...

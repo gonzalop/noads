@@ -9,23 +9,29 @@ import (
 const (
 	FlagBlocked         uint8  = 1 << 0
 	FlagBlockSubdomains uint8  = 1 << 1
-	TrieVersion         uint32 = 3 // Bumped for uint32 ChildrenLen + struct reordering
+	TrieVersion         uint32 = 6 // [ChildrenLen:24 bits][LabelLen:6 bits][Flags:2 bits]
 )
 
 // Node represents a node in the packed trie.
+// It is 12 bytes: 4 (LabelOffset) + 4 (FirstChildIdx) + 4 (PackedInfo)
+// PackedInfo stores [ChildrenLen:24 bits][LabelLen:6 bits][Flags:2 bits].
+// Children are packed contiguously in the Nodes array for better cache locality.
 type Node struct {
-	LabelOffset uint32 // Offset into Labels array
-	ChildrenIdx uint32 // Index into Children array where this node's children start
-	ChildrenLen uint32 // Number of children this node has (changed from uint16 to fix overflow)
-	LabelLen    uint8  // Length of this node's label
-	Flags       uint8  // FlagBlocked, FlagBlockSubdomains
+	LabelOffset   uint32 // Offset into Labels array
+	FirstChildIdx uint32 // Index into Nodes array where this node's children start
+	PackedInfo    uint32 // [ChildrenLen:24 bits][LabelLen:6 bits][Flags:2 bits]
 }
 
+func (n *Node) ChildrenLen() uint32 { return n.PackedInfo >> 8 }
+func (n *Node) LabelLen() uint8     { return uint8((n.PackedInfo >> 2) & 0x3F) }
+func (n *Node) Flags() uint8        { return uint8(n.PackedInfo & 0x03) }
+
 // Trie is the packed representation of the domain blocklist.
+// It uses a single flat array of Nodes to maximize memory locality
+// and eliminate the need for an external children indirection table.
 type Trie struct {
 	Nodes     []Node
 	Labels    []byte
-	Children  []uint32 // Flat array of child node indices (sorted by label)
 	BuildTime int64
 }
 
@@ -33,74 +39,73 @@ type Trie struct {
 // domain should be a dot-separated string, e.g., "example.com." or "example.com"
 // This implementation is allocation-free, scanning the domain right-to-left with binary search.
 func (t *Trie) Search(domain string) bool {
-	if len(t.Nodes) == 0 || domain == "" {
+	nlen := len(domain)
+	if len(t.Nodes) == 0 || nlen == 0 {
 		return false
 	}
 
 	// Remove trailing dot if present
-	if domain[len(domain)-1] == '.' {
-		domain = domain[:len(domain)-1]
+	if domain[nlen-1] == '.' {
+		domain = domain[:nlen-1]
+		nlen--
 	}
 
-	if domain == "" {
+	if nlen == 0 {
 		return false
 	}
 
 	currIdx := uint32(0) // Start at root (dummy node at index 0)
-
-	// Scan domain right-to-left, extracting labels without allocation
-	pos := len(domain) // Start at end of string
+	pos := nlen
 
 	for pos > 0 {
-		// Find the next dot (or start of string) going backwards
 		labelEnd := pos
 		labelStart := pos - 1
-
-		// Scan backwards to find the start of this label
 		for labelStart >= 0 && domain[labelStart] != '.' {
 			labelStart--
 		}
-		labelStart++ // Move past the dot (or to 0 if no dot found)
+		labelStart++
 
-		// Now we have a label from domain[labelStart:labelEnd]
-		// Binary search for this label among the children of currIdx
+		labelLenInt := labelEnd - labelStart
+		if labelLenInt > 63 {
+			return false // No label > 63 can be in the Trie
+		}
+		labelLen := uint8(labelLenInt)
+		label := domain[labelStart:labelEnd]
+
 		node := &t.Nodes[currIdx]
-		childrenStart := int(node.ChildrenIdx)
-		childrenEnd := childrenStart + int(node.ChildrenLen)
-
-		if childrenStart >= childrenEnd {
-			// No children
+		childCount := node.ChildrenLen()
+		if childCount == 0 {
 			return false
 		}
 
-		children := t.Children[childrenStart:childrenEnd]
-		labelLen := labelEnd - labelStart
-
+		first := node.FirstChildIdx
+		
 		// Binary search through children
+		left, right := uint32(0), childCount-1
 		found := false
-		left, right := 0, len(children)-1
 
 		for left <= right {
-			mid := (left + right) / 2
-			childIdx := children[mid]
+			mid := (left + right) >> 1
+			childIdx := first + mid
 			child := &t.Nodes[childIdx]
 
-			// Compare labels case-insensitively, lexicographically
-			childLabelLen := int(child.LabelLen)
-			minLen := min(childLabelLen, labelLen)
+			childLabelLen := child.LabelLen()
+			minLen := childLabelLen
+			if labelLen < minLen {
+				minLen = labelLen
+			}
 
 			cmp := 0
-			for i := 0; i < minLen; i++ {
-				ca := domain[labelStart+i]
-				cb := t.Labels[child.LabelOffset+uint32(i)]
-
-				// Convert to lowercase if uppercase ASCII letter
+			// Use sub-slice for potential bounds-check elimination
+			childLabel := t.Labels[child.LabelOffset : child.LabelOffset+uint32(childLabelLen)]
+			
+			for i := uint8(0); i < minLen; i++ {
+				ca := label[i]
+				// ASCII-only fast lowercase
 				if ca >= 'A' && ca <= 'Z' {
-					ca += 'a' - 'A'
+					ca |= 0x20
 				}
-				if cb >= 'A' && cb <= 'Z' {
-					cb += 'a' - 'A'
-				}
+				cb := childLabel[i]
 
 				if ca < cb {
 					cmp = -1
@@ -111,7 +116,6 @@ func (t *Trie) Search(domain string) bool {
 				}
 			}
 
-			// If all compared bytes are equal, compare lengths
 			if cmp == 0 {
 				if labelLen < childLabelLen {
 					cmp = -1
@@ -121,22 +125,20 @@ func (t *Trie) Search(domain string) bool {
 			}
 
 			if cmp == 0 {
-				// Match! Check if this is the last label (leftmost in original domain)
+				flags := child.Flags()
 				if labelStart == 0 {
-					// Exact match of the full domain
-					return (child.Flags&FlagBlocked) != 0 || (child.Flags&FlagBlockSubdomains) != 0
+					return (flags&(FlagBlocked|FlagBlockSubdomains)) != 0
 				}
-
-				// If this node blocks all subdomains, we can stop early
-				if (child.Flags & FlagBlockSubdomains) != 0 {
+				if (flags & FlagBlockSubdomains) != 0 {
 					return true
 				}
-
-				// Move to next label
 				currIdx = childIdx
 				found = true
 				break
 			} else if cmp < 0 {
+				if mid == 0 {
+					break
+				}
 				right = mid - 1
 			} else {
 				left = mid + 1
@@ -146,9 +148,7 @@ func (t *Trie) Search(domain string) bool {
 		if !found {
 			return false
 		}
-
-		// Move to the next label (going left in the domain string)
-		pos = labelStart - 1 // Skip the dot
+		pos = labelStart - 1
 	}
 
 	return false
@@ -156,39 +156,29 @@ func (t *Trie) Search(domain string) bool {
 
 // WriteTo serializes the trie to an io.Writer.
 func (t *Trie) WriteTo(w io.Writer) error {
-	// Write header: version, nodes count, labels size, children size, build time (int64)
-	var header [4]uint32
+	var header [3]uint32
 	header[0] = TrieVersion
 	header[1] = uint32(len(t.Nodes))
 	header[2] = uint32(len(t.Labels))
-	header[3] = uint32(len(t.Children))
 
 	if err := binary.Write(w, binary.LittleEndian, header); err != nil {
 		return err
 	}
-
 	if err := binary.Write(w, binary.LittleEndian, t.BuildTime); err != nil {
 		return err
 	}
-
 	if err := binary.Write(w, binary.LittleEndian, t.Nodes); err != nil {
 		return err
 	}
-
 	if _, err := w.Write(t.Labels); err != nil {
 		return err
 	}
-
-	if err := binary.Write(w, binary.LittleEndian, t.Children); err != nil {
-		return err
-	}
-
 	return nil
 }
 
 // ReadFrom deserializes the trie from an io.Reader.
 func (t *Trie) ReadFrom(r io.Reader) error {
-	var header [4]uint32
+	var header [3]uint32
 	if err := binary.Read(r, binary.LittleEndian, &header); err != nil {
 		return err
 	}
@@ -208,11 +198,6 @@ func (t *Trie) ReadFrom(r io.Reader) error {
 
 	t.Labels = make([]byte, header[2])
 	if _, err := io.ReadFull(r, t.Labels); err != nil {
-		return err
-	}
-
-	t.Children = make([]uint32, header[3])
-	if err := binary.Read(r, binary.LittleEndian, t.Children); err != nil {
 		return err
 	}
 
