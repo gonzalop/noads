@@ -78,10 +78,6 @@ To build the `noads` plugin, you need to have a Go environment set up.
 go build
 ```
 
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
 ## Data Structure
 
 `noads` uses a highly optimized **Packed Trie** designed for minimum memory footprint and cache-friendly lookups.
@@ -105,3 +101,7 @@ Each node is bit-packed to fit into exactly 12 bytes to maximize cache locality:
 -   **Binary Search**: Since children are sorted alphabetically during the build phase, lookups within a node's children use an allocation-free binary search.
 -   **Pointer-Free**: The structure uses array indices instead of pointers, making it trivial to serialize/deserialize and significantly reducing pressure on the Go Garbage Collector.
 -   **Right-to-Left Search**: DNS queries are parsed from right to left (TLD first) to match the Trie's hierarchical structure, allowing for early exit on non-blocked TLDs.
+
+## License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
