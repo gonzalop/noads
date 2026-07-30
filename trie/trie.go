@@ -191,6 +191,16 @@ func (t *Trie) ReadFrom(r io.Reader) error {
 		return err
 	}
 
+	const maxSanityNodes = 100_000_000  // 100M nodes cap (~1.2 GB)
+	const maxSanityLabels = 500_000_000 // 500MB labels cap
+
+	if header[1] > maxSanityNodes {
+		return fmt.Errorf("trie node count %d exceeds maximum sanity limit", header[1])
+	}
+	if header[2] > maxSanityLabels {
+		return fmt.Errorf("trie label size %d exceeds maximum sanity limit", header[2])
+	}
+
 	t.Nodes = make([]Node, header[1])
 	if err := binary.Read(r, binary.LittleEndian, t.Nodes); err != nil {
 		return err
@@ -199,6 +209,22 @@ func (t *Trie) ReadFrom(r io.Reader) error {
 	t.Labels = make([]byte, header[2])
 	if _, err := io.ReadFull(r, t.Labels); err != nil {
 		return err
+	}
+
+	// Validate node structures to ensure indices are strictly within bounds
+	numNodes := uint32(len(t.Nodes))
+	numLabels := uint32(len(t.Labels))
+	for i, node := range t.Nodes {
+		labelLen := uint32(node.LabelLen())
+		if node.LabelOffset > numLabels || node.LabelOffset+labelLen > numLabels {
+			return fmt.Errorf("node %d label range [%d, %d) out of bounds [0, %d)", i, node.LabelOffset, node.LabelOffset+labelLen, numLabels)
+		}
+		childrenLen := node.ChildrenLen()
+		if childrenLen > 0 {
+			if node.FirstChildIdx >= numNodes || node.FirstChildIdx+childrenLen > numNodes {
+				return fmt.Errorf("node %d children range [%d, %d) out of bounds [0, %d)", i, node.FirstChildIdx, node.FirstChildIdx+childrenLen, numNodes)
+			}
+		}
 	}
 
 	return nil

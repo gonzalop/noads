@@ -1,4 +1,4 @@
-// Package noads - yadda yadda
+// Package noads implements a CoreDNS plugin for blocking ad and malware domains.
 package noads
 
 import (
@@ -125,28 +125,31 @@ func loadDirToBuilder(dir string, b *trie.Builder) {
 		if !strings.HasSuffix(n, ".txt") {
 			continue
 		}
-		p := filepath.Join(dir, n)
-		file, err := os.Open(p)
-		if err != nil {
-			log.Warningf("Error reading %q: %v", p, err)
-			continue
-		}
-		scanner := bufio.NewScanner(file)
-		count := 0
-		for scanner.Scan() {
-			host := scanner.Text()
-			if host != "" {
-				if err := b.Add(host); err != nil {
-					log.Warningf("Rejected domain %q from %s: %v", host, p, err)
-					continue
-				}
-				count++
+		func() {
+			p := filepath.Join(dir, n)
+			file, err := os.Open(p)
+			if err != nil {
+				log.Warningf("Error reading %q: %v", p, err)
+				return
 			}
-		}
-		if err := scanner.Err(); err != nil {
-			log.Warningf("Error scanning %q: %v", p, err)
-		}
-		log.Infof("Added %d domains from %v", count, p)
-		file.Close()
+			defer file.Close()
+
+			scanner := bufio.NewScanner(file)
+			count := 0
+			for scanner.Scan() {
+				host := scanner.Text()
+				if host != "" {
+					if err := b.Add(host); err != nil {
+						log.Warningf("Rejected domain %q from %s: %v", host, p, err)
+						continue
+					}
+					count++
+				}
+			}
+			if err := scanner.Err(); err != nil {
+				log.Warningf("Error scanning %q: %v", p, err)
+			}
+			log.Infof("Added %d domains from %v", count, p)
+		}()
 	}
 }
