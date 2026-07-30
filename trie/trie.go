@@ -79,7 +79,7 @@ func (t *Trie) Search(domain string) bool {
 		}
 
 		first := node.FirstChildIdx
-		
+
 		// Binary search through children
 		left, right := uint32(0), childCount-1
 		found := false
@@ -98,7 +98,7 @@ func (t *Trie) Search(domain string) bool {
 			cmp := 0
 			// Use sub-slice for potential bounds-check elimination
 			childLabel := t.Labels[child.LabelOffset : child.LabelOffset+uint32(childLabelLen)]
-			
+
 			for i := uint8(0); i < minLen; i++ {
 				ca := label[i]
 				// ASCII-only fast lowercase
@@ -127,7 +127,7 @@ func (t *Trie) Search(domain string) bool {
 			if cmp == 0 {
 				flags := child.Flags()
 				if labelStart == 0 {
-					return (flags&(FlagBlocked|FlagBlockSubdomains)) != 0
+					return (flags & (FlagBlocked | FlagBlockSubdomains)) != 0
 				}
 				if (flags & FlagBlockSubdomains) != 0 {
 					return true

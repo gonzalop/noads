@@ -11,9 +11,9 @@ func TestTrie(t *testing.T) {
 	_ = b.Add("example.com")
 	_ = b.Add("*.google.com")
 	_ = b.Add("ads.yahoo.com")
-	
+
 	tr := b.Build()
-	
+
 	tests := []struct {
 		domain  string
 		blocked bool
@@ -28,7 +28,7 @@ func TestTrie(t *testing.T) {
 		{"sub.ads.yahoo.com.", false},
 		{"other.com.", false},
 	}
-	
+
 	for _, tc := range tests {
 		got := tr.Search(tc.domain)
 		if got != tc.blocked {
@@ -40,14 +40,14 @@ func TestTrie(t *testing.T) {
 func TestInvalidDomains(t *testing.T) {
 	b := NewBuilder()
 	tests := []struct {
-		domain string
+		domain  string
 		wantErr bool
 	}{
 		{"", true},
 		{".", true},
 		{"a..b", true},
 		{"verylonglabel" + strings.Repeat("a", 60), true},
-		{strings.Repeat("a.", 126) + "com", true}, // 126 * 2 + 3 = 255
+		{strings.Repeat("a.", 126) + "com", true},  // 126 * 2 + 3 = 255
 		{strings.Repeat("a.", 125) + "com", false}, // 125 * 2 + 3 = 253
 		{"valid.com", false},
 		{"*.wildcard.com", false},
@@ -65,23 +65,23 @@ func TestSerialization(t *testing.T) {
 	b := NewBuilder()
 	_ = b.Add("example.com")
 	_ = b.Add("*.google.com")
-	
+
 	tr := b.Build()
-	
+
 	var buf bytes.Buffer
 	if err := tr.WriteTo(&buf); err != nil {
 		t.Fatalf("WriteTo failed: %v", err)
 	}
-	
+
 	tr2 := &Trie{}
 	if err := tr2.ReadFrom(&buf); err != nil {
 		t.Fatalf("ReadFrom failed: %v", err)
 	}
-	
+
 	if len(tr.Nodes) != len(tr2.Nodes) {
 		t.Errorf("Nodes count mismatch: %d != %d", len(tr.Nodes), len(tr2.Nodes))
 	}
-	
+
 	tests := []struct {
 		domain  string
 		blocked bool
@@ -90,7 +90,7 @@ func TestSerialization(t *testing.T) {
 		{"www.google.com.", true},
 		{"other.com.", false},
 	}
-	
+
 	for _, tc := range tests {
 		got := tr2.Search(tc.domain)
 		if got != tc.blocked {
