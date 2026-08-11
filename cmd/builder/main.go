@@ -15,7 +15,9 @@ import (
 var lists = []string{
 	"https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews/hosts",
 	"https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-	"https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro-compressed.txt",
+	// "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro-compressed.txt",
+	// "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt",
+	"https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.plus.txt",
 }
 
 func main() {
@@ -115,12 +117,16 @@ func parseHosts(b *trie.Builder, r io.Reader) {
 	count := 0
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
 			continue
 		}
 
 		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "0.0.0.0" {
+		if len(fields) == 0 {
+			continue
+		}
+
+		if fields[0] == "0.0.0.0" || fields[0] == "127.0.0.1" {
 			for _, domain := range fields[1:] {
 				if err := b.Add(domain); err != nil {
 					fmt.Printf("  Rejected domain %q: %v\n", domain, err)
@@ -128,6 +134,16 @@ func parseHosts(b *trie.Builder, r io.Reader) {
 				}
 				count++
 			}
+		} else if len(fields) == 1 {
+			domain := fields[0]
+			// Strip adblock syntax like ||example.com^
+			domain = strings.TrimPrefix(domain, "||")
+			domain = strings.TrimSuffix(domain, "^")
+			if err := b.Add(domain); err != nil {
+				fmt.Printf("  Rejected domain %q: %v\n", domain, err)
+				continue
+			}
+			count++
 		}
 	}
 	fmt.Printf("  Added %d domains\n", count)
@@ -144,20 +160,31 @@ func loadExtraDomains(b *trie.Builder, path string) error {
 	count := 0
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
 			continue
 		}
 
 		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "0.0.0.0" {
-			for _, domain := range fields[1:] {
-				fmt.Printf("  Adding from extra.domains: %q\n", domain)
-				if err := b.Add(domain); err != nil {
-					fmt.Printf("  Rejected extra domain %q: %v\n", domain, err)
-					continue
-				}
-				count++
+		if len(fields) == 0 {
+			continue
+		}
+
+		var domains []string
+		if fields[0] == "0.0.0.0" || fields[0] == "127.0.0.1" {
+			domains = fields[1:]
+		} else if len(fields) == 1 {
+			domains = []string{fields[0]}
+		}
+
+		for _, domain := range domains {
+			domain = strings.TrimPrefix(domain, "||")
+			domain = strings.TrimSuffix(domain, "^")
+			fmt.Printf("  Adding from extra.domains: %q\n", domain)
+			if err := b.Add(domain); err != nil {
+				fmt.Printf("  Rejected extra domain %q: %v\n", domain, err)
+				continue
 			}
+			count++
 		}
 	}
 	fmt.Printf("  Added %d domains from extra.domains\n", count)
