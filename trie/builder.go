@@ -2,7 +2,7 @@ package trie
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -120,7 +120,7 @@ func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie) {
 	for l := range bn.children {
 		labels = append(labels, l)
 	}
-	sort.Strings(labels)
+	slices.Sort(labels)
 
 	// Children of this node will start at the current end of the Nodes slice
 	firstChildIdx := uint32(len(t.Nodes))
