@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -46,7 +47,7 @@ func main() {
 
 			// Skip IP address if present (standard hosts format)
 			startIdx := 0
-			if isIP(fields[0]) {
+			if net.ParseIP(fields[0]) != nil {
 				startIdx = 1
 			}
 
@@ -86,25 +87,4 @@ func main() {
 	for _, kv := range ss {
 		fmt.Printf("%s: %d\n", kv.Key, kv.Value)
 	}
-}
-
-func isIP(s string) bool {
-	if strings.Contains(s, ":") {
-		return true
-	}
-	parts := strings.Split(s, ".")
-	if len(parts) != 4 {
-		return false
-	}
-	for _, p := range parts {
-		if len(p) == 0 || len(p) > 3 {
-			return false
-		}
-		for _, r := range p {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-	}
-	return true
 }
