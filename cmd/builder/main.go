@@ -112,51 +112,8 @@ func fetchWithCache(url, cacheDir string) (io.Reader, error) {
 	return tee, nil
 }
 
-func parseHosts(b *trie.Builder, r io.Reader) {
+func parseHosts(b *trie.Builder, r io.Reader) int {
 	scanner := bufio.NewScanner(r)
-	count := 0
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-
-		if fields[0] == "0.0.0.0" || fields[0] == "127.0.0.1" {
-			for _, domain := range fields[1:] {
-				if err := b.Add(domain); err != nil {
-					fmt.Printf("  Rejected domain %q: %v\n", domain, err)
-					continue
-				}
-				count++
-			}
-		} else if len(fields) == 1 {
-			domain := fields[0]
-			// Strip adblock syntax like ||example.com^
-			domain = strings.TrimPrefix(domain, "||")
-			domain = strings.TrimSuffix(domain, "^")
-			if err := b.Add(domain); err != nil {
-				fmt.Printf("  Rejected domain %q: %v\n", domain, err)
-				continue
-			}
-			count++
-		}
-	}
-	fmt.Printf("  Added %d domains\n", count)
-}
-
-func loadExtraDomains(b *trie.Builder, path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
 	count := 0
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -173,20 +130,31 @@ func loadExtraDomains(b *trie.Builder, path string) error {
 		if fields[0] == "0.0.0.0" || fields[0] == "127.0.0.1" {
 			domains = fields[1:]
 		} else if len(fields) == 1 {
-			domains = []string{fields[0]}
+			domains = fields[:1]
 		}
 
 		for _, domain := range domains {
+			// Strip adblock syntax like ||example.com^
 			domain = strings.TrimPrefix(domain, "||")
 			domain = strings.TrimSuffix(domain, "^")
-			fmt.Printf("  Adding from extra.domains: %q\n", domain)
 			if err := b.Add(domain); err != nil {
-				fmt.Printf("  Rejected extra domain %q: %v\n", domain, err)
+				fmt.Printf("  Rejected domain %q: %v\n", domain, err)
 				continue
 			}
 			count++
 		}
 	}
-	fmt.Printf("  Added %d domains from extra.domains\n", count)
+	fmt.Printf("  Added %d domains\n", count)
+	return count
+}
+
+func loadExtraDomains(b *trie.Builder, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	parseHosts(b, f)
 	return nil
 }

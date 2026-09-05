@@ -26,7 +26,7 @@ count:
 
 .PHONY: clean
 clean:
-	@rm -vf cmd/builder/builder cmd/count/count
+	@rm -vf cmd/builder/builder cmd/count/count cover.out
 
 .PHONY: benchmark
 benchmark:
