@@ -70,7 +70,7 @@ func main() {
 
 func fetchWithCache(url, cacheDir string) (io.Reader, error) {
 	// Simple hash or escaped name for cache file
-	cacheName := strings.ReplaceAll(strings.ReplaceAll(url, "/", "_"), ":", "_")
+	cacheName := strings.NewReplacer("/", "_", ":", "_").Replace(url)
 	cachePath := filepath.Join(cacheDir, cacheName)
 	etagPath := cachePath + ".etag"
 
