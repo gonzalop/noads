@@ -2,11 +2,12 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -80,8 +81,8 @@ func main() {
 		ss = append(ss, kv{k, v})
 	}
 
-	sort.Slice(ss, func(i, j int) bool {
-		return ss[i].Value > ss[j].Value
+	slices.SortFunc(ss, func(a, b kv) int {
+		return cmp.Compare(b.Value, a.Value)
 	})
 
 	for _, kv := range ss {
