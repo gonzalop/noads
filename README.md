@@ -23,8 +23,10 @@ To use the builder:
 1.  Ensure you have `extra.domains` in the project root or the `noads` directory.
 2.  Run the builder:
     ```bash
-    cd noads
     go run cmd/builder/main.go
+    # or build the binary:
+    make builder
+    ./cmd/builder/builder
     ```
 3.  This will create `baddomains.bin`, which you should place in the directory configured in your `Corefile`.
 
@@ -47,7 +49,7 @@ In your `Corefile`, configure the plugin as follows:
 }
 ```
 
--   `</path/to/blocklists>` is the directory containing your blocklist text files. If not provided, it defaults to `/var/lib/coredns/noads`.
+-   `</path/to/blocklists>` is the directory containing your blocklist files. If not provided, it defaults to `/var/lib/coredns/noads`. If specified, it must be an absolute path.
 -   `log` is an optional parameter that enables verbose logging for blocked domains.
 -   `reload <duration>` is an optional parameter that specifies how often to reload the blocklist files from disk. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). If not specified, the blocklist is only loaded at startup.
 
@@ -70,12 +72,22 @@ ads.google.com
 ...
 ```
 
-## Building
+## Building and Testing
 
-To build the `noads` plugin, you need to have a Go environment set up.
+Common tasks are managed via `Makefile`:
 
-```
-go build
+```bash
+# Run tests with race detection and atomic coverage
+make test
+
+# Check code formatting
+make fmt
+
+# Build builder tool
+make builder
+
+# Run benchmarks
+make benchmark
 ```
 
 ## Data Structure
