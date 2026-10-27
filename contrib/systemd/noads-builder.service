@@ -1,0 +1,34 @@
+[Unit]
+Description=Rebuild the noads blocklist
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Runs as the user CoreDNS runs as, so it owns (and can read) the output.
+User=caddy
+Group=caddy
+# Creates /var/lib/coredns/noads and /var/cache/noads owned by User/Group.
+StateDirectory=coredns/noads
+CacheDirectory=noads
+ExecStart=/usr/local/bin/noads-builder \
+    -o /var/lib/coredns/noads/baddomains.bin \
+    -cache /var/cache/noads \
+    -extra /etc/coredns/noads/extra.domains
+# To replace the default blocklists, add one -url per list, e.g.:
+#   -url https://example.com/list1.txt -url https://example.com/list2.txt
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

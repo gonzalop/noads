@@ -30,6 +30,29 @@ To use the builder:
     ```
 3.  This will create `baddomains.bin`, which you should place in the directory configured in your `Corefile`.
 
+Flags:
+
+-   `-o <path>`: output file (default `baddomains.bin`). It is written atomically (temp file + rename) with mode `0644`.
+-   `-url <url>`: blocklist to download. Repeat for several lists. If given, it replaces the built-in default lists.
+-   `-extra <path>`: file with extra domains (default `extra.domains`, or `../extra.domains`).
+-   `-cache <dir>`: download cache directory (default `tmp/cache`). Uses ETags to avoid re-downloading unchanged lists.
+
+If any list fails to download or parse, the builder exits with an error and leaves the existing output file untouched.
+
+### Weekly rebuild with systemd
+
+`contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `caddy` user:
+
+```bash
+go build -o /usr/local/bin/noads-builder ./cmd/builder
+cp contrib/systemd/noads-builder.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now noads-builder.timer
+systemctl start noads-builder.service   # optional: build once now
+```
+
+Edit the service's `ExecStart` to add `-url` flags or change paths. Combine it with `reload` in the `Corefile` (see below) so CoreDNS picks up the new file without a restart.
+
 ## Configuration
 
 To use `noads`, you need to add it to the `plugin.cfg` file in the CoreDNS source code, and then recompile CoreDNS.
@@ -51,7 +74,7 @@ In your `Corefile`, configure the plugin as follows:
 
 -   `</path/to/blocklists>` is the directory containing your blocklist files. If not provided, it defaults to `/var/lib/coredns/noads`. If specified, it must be an absolute path.
 -   `log` is an optional parameter that enables verbose logging for blocked domains.
--   `reload <duration>` is an optional parameter that specifies how often to reload the blocklist files from disk. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). If not specified, the blocklist is only loaded at startup.
+-   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The blocklist is reloaded only if `baddomains.bin` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. If not specified, the blocklist is only loaded at startup.
 
 ## Metrics
 

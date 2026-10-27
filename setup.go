@@ -35,7 +35,7 @@ func setup(c *caddy.Controller) error {
 				for {
 					select {
 					case <-tick.C:
-						if err := na.FromDir(dir); err != nil {
+						if err := na.ReloadIfChanged(dir); err != nil {
 							log.Warningf("Failed to reload blocklist: %v", err)
 						}
 					case <-quit:

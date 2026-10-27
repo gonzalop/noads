@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +13,7 @@ import (
 	"github.com/gonzalop/noads/trie"
 )
 
-var lists = []string{
+var defaultLists = []string{
 	"https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews/hosts",
 	"https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
 	// "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro-compressed.txt",
@@ -21,114 +22,146 @@ var lists = []string{
 }
 
 func main() {
+	outFile := flag.String("o", "baddomains.bin", "output file")
+	extraPath := flag.String("extra", "", "file with extra domains (default: extra.domains or ../extra.domains)")
+	cacheDir := flag.String("cache", "tmp/cache", "download cache directory")
+	var urls []string
+	flag.Func("url", "blocklist URL to download (repeatable; replaces the default list)", func(s string) error {
+		urls = append(urls, s)
+		return nil
+	})
+	flag.Parse()
+	if len(urls) == 0 {
+		urls = defaultLists
+	}
+
 	builder := trie.NewBuilder()
 
 	// Load extra domains
-	extraPath := "extra.domains"
-	if _, err := os.Stat(extraPath); os.IsNotExist(err) {
-		extraPath = "../extra.domains"
+	if *extraPath == "" {
+		*extraPath = "extra.domains"
+		if _, err := os.Stat(*extraPath); os.IsNotExist(err) {
+			*extraPath = "../extra.domains"
+		}
 	}
-	fmt.Printf("Loading extra domains from: %s\n", extraPath)
-	if err := loadExtraDomains(builder, extraPath); err != nil {
-		fmt.Printf("Warning: failed to load extra.domains: %v\n", err)
+	fmt.Printf("Loading extra domains from: %s\n", *extraPath)
+	if err := loadExtraDomains(builder, *extraPath); err != nil {
+		fmt.Printf("Warning: failed to load extra domains: %v\n", err)
 	} else {
-		fmt.Printf("Successfully loaded extra.domains\n")
+		fmt.Printf("Successfully loaded extra domains\n")
 	}
 
-	// Fetch and parse lists
-	cacheDir := "tmp/cache"
-	os.MkdirAll(cacheDir, 0755)
-
-	for _, url := range lists {
+	// Fetch and parse lists. Any failure aborts so a partial list never
+	// replaces a good one.
+	if err := os.MkdirAll(*cacheDir, 0755); err != nil {
+		fatalf("Error creating cache dir: %v", err)
+	}
+	for _, url := range urls {
 		fmt.Printf("Fetching %s...\n", url)
-		data, err := fetchWithCache(url, cacheDir)
+		data, err := fetchWithCache(url, *cacheDir)
 		if err != nil {
-			fmt.Printf("Error fetching %s: %v\n", url, err)
-			continue
+			fatalf("Error fetching %s: %v", url, err)
 		}
-		if _, err := parseHosts(builder, data); err != nil {
-			fmt.Printf("Error parsing %s: %v\n", url, err)
-		}
+		_, err = parseHosts(builder, data)
 		data.Close()
+		if err != nil {
+			fatalf("Error parsing %s: %v", url, err)
+		}
 	}
 
 	fmt.Println("Building trie...")
 	tr := builder.Build()
 
-	outFile := "baddomains.bin"
-	f, err := os.Create(outFile)
+	if err := writeAtomic(*outFile, tr); err != nil {
+		fatalf("Error writing %s: %v", *outFile, err)
+	}
+	fmt.Printf("Successfully created %s with %d nodes\n", *outFile, len(tr.Nodes))
+}
+
+func fatalf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
+}
+
+// writeAtomic writes to a temp file next to path and renames it into place,
+// so readers never see a partially written file. The result is world-readable
+// so the DNS server can load it regardless of which user runs the builder.
+func writeAtomic(path string, w io.WriterTo) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".baddomains-*")
 	if err != nil {
-		fmt.Printf("Error creating %s: %v\n", outFile, err)
-		os.Exit(1)
+		return err
 	}
-	defer f.Close()
-
-	if _, err := tr.WriteTo(f); err != nil {
-		fmt.Printf("Error writing trie: %v\n", err)
-		os.Exit(1)
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if _, err := w.WriteTo(tmp); err != nil {
+		tmp.Close()
+		return err
 	}
-
-	fmt.Printf("Successfully created %s with %d nodes\n", outFile, len(tr.Nodes))
-}
-
-type multiCloser struct {
-	io.Reader
-	closers []io.Closer
-}
-
-func (m *multiCloser) Close() error {
-	var firstErr error
-	for _, c := range m.closers {
-		if err := c.Close(); err != nil && firstErr == nil {
-			firstErr = err
-		}
+	if err := tmp.Chmod(0644); err != nil {
+		tmp.Close()
+		return err
 	}
-	return firstErr
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func fetchWithCache(url, cacheDir string) (io.ReadCloser, error) {
-	// Simple hash or escaped name for cache file
 	cacheName := strings.NewReplacer("/", "_", ":", "_").Replace(url)
 	cachePath := filepath.Join(cacheDir, cacheName)
 	etagPath := cachePath + ".etag"
 
-	etag, _ := os.ReadFile(etagPath)
-
-	req, _ := http.NewRequest("GET", url, nil)
-	if len(etag) > 0 {
-		req.Header.Set("If-None-Match", string(etag))
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Only trust the ETag if the cached body it describes exists.
+	if _, err := os.Stat(cachePath); err == nil {
+		if etag, _ := os.ReadFile(etagPath); len(etag) > 0 {
+			req.Header.Set("If-None-Match", string(etag))
+		}
 	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
+	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotModified {
-		resp.Body.Close()
 		fmt.Println("  (not modified, using cache)")
 		return os.Open(cachePath)
 	}
-
 	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
 		return nil, fmt.Errorf("unexpected status: %s", resp.Status)
 	}
 
-	// Save ETag
-	newETag := resp.Header.Get("ETag")
-	if newETag != "" {
-		os.WriteFile(etagPath, []byte(newETag), 0644)
-	}
-
-	// Save to cache and return
-	f, err := os.Create(cachePath)
+	// Download fully to a temp file before replacing the cache, and save the
+	// ETag only afterwards, so an interrupted download is never reused.
+	os.Remove(etagPath)
+	tmp, err := os.CreateTemp(cacheDir, ".download-*")
 	if err != nil {
-		return resp.Body, nil // Return body directly if cache fails
+		return nil, err
 	}
-
-	tee := io.TeeReader(resp.Body, f)
-	return &multiCloser{Reader: tee, closers: []io.Closer{resp.Body, f}}, nil
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if _, err := io.Copy(tmp, resp.Body); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp.Name(), cachePath); err != nil {
+		return nil, err
+	}
+	if etag := resp.Header.Get("ETag"); etag != "" {
+		os.WriteFile(etagPath, []byte(etag), 0644)
+	}
+	return os.Open(cachePath)
 }
 
 func parseHosts(b *trie.Builder, r io.Reader) (int, error) {

@@ -144,3 +144,35 @@ func TestRegisterMetricsIdempotent(t *testing.T) {
 		t.Fatalf("second registerMetrics failed: %v", err)
 	}
 }
+
+func TestReloadIfChanged(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "names.txt")
+	os.WriteFile(p, []byte("one.com.\n"), 0600)
+
+	na := &NoAds{}
+	na.FromDir(dir)
+	first := na.blocked.Load().(*trie.Trie)
+
+	// Unchanged: the same trie stays loaded.
+	if err := na.ReloadIfChanged(dir); err != nil {
+		t.Fatal(err)
+	}
+	if na.blocked.Load().(*trie.Trie) != first {
+		t.Error("reloaded although nothing changed")
+	}
+
+	// Unrelated files are ignored.
+	os.WriteFile(filepath.Join(dir, "notes.md"), []byte("x"), 0600)
+	na.ReloadIfChanged(dir)
+	if na.blocked.Load().(*trie.Trie) != first {
+		t.Error("reloaded after an unrelated file changed")
+	}
+
+	// Changed: new content is loaded.
+	os.WriteFile(p, []byte("one.com.\ntwo.com.\n"), 0600)
+	na.ReloadIfChanged(dir)
+	if !na.isBlocked("two.com.") {
+		t.Error("expected two.com to be blocked after change")
+	}
+}

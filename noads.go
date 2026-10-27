@@ -4,6 +4,7 @@ package noads
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ type NoAds struct {
 	next    plugin.Handler
 	blocked atomic.Value // *trie.Trie
 	verbose bool
+	stamp   string // dirStamp of the last load, used by ReloadIfChanged
 }
 
 // Name implements the plugin.Handler interface.
@@ -89,7 +91,41 @@ func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 	return na
 }
 
+// ReloadIfChanged reloads the blocklist only if baddomains.bin or any .txt
+// file in dir was added, removed or modified since the last load.
+func (na *NoAds) ReloadIfChanged(dir string) error {
+	if dirStamp(dir) == na.stamp {
+		return nil
+	}
+	return na.FromDir(dir)
+}
+
+// dirStamp summarizes the name, size and mtime of the files FromDir reads.
+func dirStamp(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	var sb strings.Builder
+	for _, e := range entries {
+		n := e.Name()
+		if n != "baddomains.bin" && !strings.HasSuffix(n, ".txt") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(&sb, "%s:%d:%d;", n, fi.Size(), fi.ModTime().UnixNano())
+	}
+	return sb.String()
+}
+
 func (na *NoAds) FromDir(dir string) error {
+	// Take the stamp before reading, so a change made while loading is
+	// picked up on the next reload.
+	na.stamp = dirStamp(dir)
+
 	// Try loading baddomains.bin first
 	binPath := filepath.Join(dir, "baddomains.bin")
 	if f, err := os.Open(binPath); err == nil {

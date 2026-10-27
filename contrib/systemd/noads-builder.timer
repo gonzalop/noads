@@ -1,0 +1,11 @@
+[Unit]
+Description=Rebuild the noads blocklist weekly
+
+[Timer]
+OnCalendar=weekly
+# Run on next boot if the machine was off at the scheduled time.
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target
