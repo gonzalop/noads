@@ -21,6 +21,9 @@ func TestHostsLineDomains(t *testing.T) {
 		{"127.0.0.1 localhost", []string{"localhost"}},
 		{"10.0.0.1 internal.example", nil},
 		{"two words", nil},
+		{"0.0.0.0 ads.example.com # [WebBug]", []string{"ads.example.com"}},
+		{"tracker.example.com #comment", []string{"tracker.example.com"}},
+		{"   # indented comment", nil},
 	}
 	for _, tt := range tests {
 		if got := HostsLineDomains(tt.line); !reflect.DeepEqual(got, tt.want) {

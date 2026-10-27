@@ -51,6 +51,12 @@ func TestInvalidDomains(t *testing.T) {
 		{strings.Repeat("a.", 125) + "com", false}, // 125 * 2 + 3 = 253
 		{"valid.com", false},
 		{"*.wildcard.com", false},
+		{"Mixed-Case_1.Example.COM", false},
+		{"<html><body>nope</body></html>", true},
+		{"http://example.com/path", true},
+		{"a*.example.com", true},
+		{"*.*.example.com", true},
+		{"exa mple.com", true},
 	}
 
 	for _, tc := range tests {

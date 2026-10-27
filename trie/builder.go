@@ -62,8 +62,15 @@ func (b *Builder) Allow(domain string) error {
 	return nil
 }
 
-// node validates domain and returns its node, creating the path to it.
-func (b *Builder) node(domain string) (*builderNode, bool, error) {
+// ValidDomain reports whether Add would accept domain.
+func ValidDomain(domain string) error {
+	_, _, err := splitDomain(domain)
+	return err
+}
+
+// splitDomain validates domain and returns its labels and whether it is a
+// "*." wildcard.
+func splitDomain(domain string) ([]string, bool, error) {
 	domain = strings.ToLower(domain)
 	domain = strings.TrimSuffix(domain, ".")
 	if domain == "" {
@@ -89,6 +96,23 @@ func (b *Builder) node(domain string) (*builderNode, bool, error) {
 		if len(l) == 0 {
 			return nil, false, fmt.Errorf("empty label in domain %q", domain)
 		}
+		// Host names use letters, digits and "-"; "_" appears in service
+		// names. Anything else is not a domain (HTML, URLs, junk).
+		for i := 0; i < len(l); i++ {
+			c := l[i]
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return nil, false, fmt.Errorf("invalid character %q in domain %q", c, domain)
+			}
+		}
+	}
+	return labels, wildcard, nil
+}
+
+// node validates domain and returns its node, creating the path to it.
+func (b *Builder) node(domain string) (*builderNode, bool, error) {
+	labels, wildcard, err := splitDomain(domain)
+	if err != nil {
+		return nil, false, err
 	}
 
 	curr := b.root
