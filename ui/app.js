@@ -492,7 +492,7 @@ function syncEditors(s) {
     }
     tab.querySelector(".tab-name").textContent = src.name;
   }
-  // Without a remembered tab, or if it was deleted, open the first list.
+  // On page load, or if the shown list was deleted, open the first list.
   if (pendingTab && (pendingTab === "first" || !named.some((x) => x.id === pendingTab))) {
     showTab(named.length ? named[0].id : "allow");
   }
@@ -536,7 +536,6 @@ function showTab(name) {
     tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
   }
   for (const panel of document.querySelectorAll(".panel")) panel.hidden = panel.dataset.list !== name;
-  try { localStorage.setItem("noads-tab", name); } catch (e) { /* storage unavailable */ }
 }
 
 function firstListTab() {
@@ -548,13 +547,10 @@ for (const tab of document.querySelectorAll(".tab")) {
   tab.addEventListener("click", () => showTab(tab.dataset.tab));
 }
 
-{
-  let first = "";
-  try { first = localStorage.getItem("noads-tab") || ""; } catch (e) { /* storage unavailable */ }
-  showTab("allow"); // something visible until named lists load
-  if (first && first !== "allow") showTab(first); // waits for its tab if it is a named list
-  else if (!first) pendingTab = "first";
-}
+// The page always opens on the first list; named lists' tabs appear with
+// the first status, so show the allowlist until then.
+showTab("allow");
+pendingTab = "first";
 
 async function saveList(ed) {
   const { ok, status, data } = await api("PUT", "/api/lists/" + ed.name, {
