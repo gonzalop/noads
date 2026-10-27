@@ -37,7 +37,8 @@ function when(iso) {
 }
 
 function clock(iso) {
-  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  // 24-hour, like the schedules.
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
 function setMsg(el, kind, text) {
@@ -76,7 +77,7 @@ function srcState(src) {
 function stateText(src) {
   const st = srcState(src);
   if (st === "scheduled") return "scheduled off" + (src.next_change_clock ? " until " + src.next_change_clock : "");
-  return st;
+  return st === "off" ? "disabled" : st;
 }
 
 // --- schedules ---
@@ -229,19 +230,26 @@ function renderSources(s) {
     const row = document.querySelector('.source[data-source="' + src.id + '"]');
     const st = srcState(src);
     const pill = row.querySelector(".pill");
-    pill.className = "pill " + { on: "ok", paused: "warn", scheduled: "idle", off: "bad" }[st];
-    pill.textContent = { on: "On", paused: "Paused until " + (src.paused_until && clock(src.paused_until)), scheduled: "Scheduled off", off: "Off" }[st];
+    // Green and red follow the schedule; "Disabled" is the manual switch,
+    // in grey so it does not read like a schedule state.
+    const until = src.next_change_clock ? " until " + src.next_change_clock : "";
+    pill.className = "pill " + { on: "ok", paused: "warn", scheduled: "bad", off: "idle" }[st];
+    pill.textContent = {
+      on: "On" + (src.schedule.length ? until : ""),
+      paused: "Paused until " + (src.paused_until && clock(src.paused_until)),
+      scheduled: "Off" + until,
+      off: "Disabled",
+    }[st];
     // The description says when a scheduled source is on.
     let desc = SRC_DESC[src.kind];
     if (src.schedule.length) {
       desc = scheduleText(src.schedule);
-      if (src.next_change_clock && st !== "off") desc += " · " + (src.scheduled_off ? "off" : "on") + " until " + src.next_change_clock;
     }
     row.querySelector(".src-desc").textContent = desc;
     row.querySelector(".server-clock").textContent = s.clock + " " + s.zone;
     row.querySelector('[data-act="pause"]').hidden = st !== "on";
     row.querySelector('[data-act="resume"]').hidden = st !== "paused";
-    row.querySelector('[data-act="toggle"]').textContent = src.enabled ? "Turn off" : "Turn on";
+    row.querySelector('[data-act="toggle"]').textContent = src.enabled ? "Disable" : "Enable";
     const n = src.entries;
     row.querySelector(".count").textContent = "· " + n.toLocaleString() + (src.kind === "allow" ? " allowed" : n === 1 ? " entry" : " entries");
   }
@@ -261,7 +269,7 @@ function renderSources(s) {
     state.className = "pill warn";
     state.textContent = inactive.length > 2
       ? inactive.length + " sources paused or off"
-      : inactive.map((x) => x.name + " " + srcState(x)).join(", ");
+      : inactive.map((x) => x.name + " " + stateText(x)).join(", ");
   }
   $("resume-all").disabled = !s.sources.some((x) => srcState(x) === "paused");
   // The header button resumes when every blocking source is paused.
