@@ -100,6 +100,10 @@ function renderSources(s) {
     state.textContent = inactive.map((n) => SOURCES[n].label + " " + sourceState(s, n)).join(", ");
   }
   $("resume-all").disabled = !Object.keys(SOURCES).some((n) => sourceState(s, n) === "paused");
+  // The header button resumes when both blocking sources are paused.
+  const allPaused = ["lists", "block"].every((n) => s.sources[n].paused_until);
+  $("header-pause").textContent = allPaused ? "Resume all" : "Pause all";
+  $("header-pause").dataset.resume = allPaused ? "1" : "";
 
   for (const el of document.querySelectorAll(".reload-note")) el.textContent = reloadText(s);
 }
@@ -167,6 +171,7 @@ async function pause(source, minutes) {
 }
 
 $("pause-all").addEventListener("click", () => pause("", Number($("pause-for").value)));
+$("header-pause").addEventListener("click", () => pause("", $("header-pause").dataset.resume ? 0 : Number($("pause-for").value)));
 $("resume-all").addEventListener("click", () => pause("", 0));
 
 for (const row of document.querySelectorAll(".source")) {
@@ -188,6 +193,13 @@ const checkDialog = $("check-dialog");
 function openCheck() {
   if (!checkDialog.open) checkDialog.showModal();
   $("check-domain").select();
+}
+
+// checkDomain opens the dialog with a name filled in and checks it.
+function checkDomain(name) {
+  openCheck();
+  $("check-domain").value = name;
+  $("check-form").requestSubmit();
 }
 
 $("check-open").addEventListener("click", openCheck);
@@ -319,21 +331,6 @@ async function saveList(ed) {
     }
     ed.msg.append(ul);
   }
-}
-
-// addToList appends a domain to an editor without saving, so the user can
-// review it (or make it a wildcard) first.
-function addToList(ed, domain) {
-  const lines = ed.area.value.split("\n").map((l) => l.trim());
-  if (!lines.includes(domain)) {
-    const v = ed.area.value;
-    ed.area.value = v + (v && !v.endsWith("\n") ? "\n" : "") + domain + "\n";
-  }
-  markDirty(ed);
-  showTab(ed.name);
-  setMsg(ed.msg, "warn", "Added " + domain + ". Save to keep it.");
-  ed.area.scrollTop = ed.area.scrollHeight;
-  ed.area.closest("section").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 window.addEventListener("beforeunload", (ev) => {
@@ -511,23 +508,47 @@ let recentLast = -1;
 
 function recentRow(e) {
   const tr = document.createElement("tr");
+  const name = e.name.replace(/\.$/, "");
   const cells = [
     [new Date(e.time).toLocaleTimeString(), ""],
-    [e.name.replace(/\.$/, ""), "name"],
+    [name, "name"],
     [e.type, "hide-sm"],
     [e.client, "hide-sm"],
     [e.source === "block" ? "Your list" : "Lists", "hide-sm"],
   ];
   for (const [text, cls] of cells) {
     const td = document.createElement("td");
-    td.textContent = text;
+    if (cls === "name") {
+      // A link rather than a button, so its text can be selected.
+      const link = document.createElement("a");
+      link.href = "#check";
+      link.className = "link";
+      link.title = "Check " + text;
+      link.textContent = text;
+      link.addEventListener("click", (ev) => { ev.preventDefault(); checkDomain(text); });
+      td.append(link);
+    } else {
+      td.textContent = text;
+    }
     if (cls) td.className = cls;
     tr.append(td);
   }
   const td = document.createElement("td");
   const btn = document.createElement("button");
-  btn.textContent = "Allow";
-  btn.addEventListener("click", () => addToList(editors.allow, e.name.replace(/\.$/, "")));
+  btn.textContent = "Copy";
+  btn.addEventListener("click", async () => {
+    if (await copyText(name)) {
+      btn.textContent = "Copied";
+    } else {
+      // Leave the name selected so the user can copy it by hand.
+      const range = document.createRange();
+      range.selectNodeContents(tr.querySelector(".name"));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      btn.textContent = "Ctrl+C to copy";
+    }
+    setTimeout(() => { btn.textContent = "Copy"; }, 2000);
+  });
   td.append(btn);
   tr.append(td);
   return tr;
@@ -547,6 +568,11 @@ async function refreshRecent() {
   }
   const first = recentLast < 0;
   recentLast = data.last_id;
+  if (!first && currentPage !== "recent" && data.entries.length) {
+    unseen += data.entries.length;
+    $("unseen").textContent = unseen > 99 ? "99+" : String(unseen);
+    $("unseen").hidden = false;
+  }
   if (data.entries.length) {
     const rows = document.createDocumentFragment();
     for (const e of data.entries) {
@@ -562,6 +588,60 @@ async function refreshRecent() {
     while (body.rows.length > data.size) body.lastElementChild.remove();
   }
   $("recent-empty").hidden = body.rows.length > 0;
+}
+
+// copyText copies to the clipboard. The Clipboard API needs a secure page
+// (https, localhost or 127.0.0.1), so over plain http on a LAN address it
+// falls back to selecting the text and copying it.
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    // writeText can wait forever (e.g. for a permission); give it a second.
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 1000));
+    try { await Promise.race([navigator.clipboard.writeText(text), timeout]); return true; } catch (e) { /* fall back */ }
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { /* not supported */ }
+  ta.remove();
+  return ok;
+}
+
+// --- pages (Config | Recently blocked) ---
+
+const PAGES = ["config", "recent"];
+let currentPage = "config";
+let unseen = 0; // blocks that arrived while Recently blocked was not shown
+
+function showPage(name) {
+  if (!PAGES.includes(name)) name = "config";
+  currentPage = name;
+  for (const t of document.querySelectorAll(".ptab")) t.setAttribute("aria-selected", String(t.dataset.page === name));
+  for (const p of document.querySelectorAll(".page")) p.hidden = p.dataset.page !== name;
+  if (name === "recent") {
+    unseen = 0;
+    $("unseen").hidden = true;
+  }
+  try { localStorage.setItem("noads-page", name); } catch (e) { /* storage unavailable */ }
+}
+
+for (const t of document.querySelectorAll(".ptab")) {
+  // Changing the hash adds a history entry, so Back returns to the other page.
+  t.addEventListener("click", () => { location.hash = t.dataset.page; });
+}
+window.addEventListener("hashchange", () => showPage(location.hash.slice(1)));
+
+{
+  let first = location.hash.slice(1);
+  if (!PAGES.includes(first)) {
+    try { first = localStorage.getItem("noads-page"); } catch (e) { /* storage unavailable */ }
+  }
+  showPage(first);
 }
 
 function tick() {

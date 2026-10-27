@@ -21,7 +21,7 @@
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
 h2 { font-size: 15px; margin: 0 0 12px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
@@ -40,11 +40,17 @@ button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 button:disabled { opacity: .5; cursor: default; }
+.pages { margin: 0 0 16px; }
+.page[hidden] { display: none; }
+.page[data-page="recent"] .scroll { max-height: max(240px, calc(100vh - 220px)); }
+.unseen { margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-size: 12px; }
+.link { color: inherit; text-decoration: none; cursor: pointer; }
+.link:hover { color: var(--accent); text-decoration: underline; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -6px 0 12px; }
-.tab { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+.tab, .ptab { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none;
   padding: 6px 12px 8px; color: var(--muted); font-weight: 600; }
-.tab:hover { color: var(--fg); }
-.tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.tab:hover, .ptab:hover { color: var(--fg); }
+.tab[aria-selected="true"], .ptab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
 .panel[hidden] { display: none; }
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg);
   padding: 16px; width: min(560px, calc(100vw - 32px)); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
@@ -73,7 +79,7 @@ td.list-url .small { display: block; }
 td button { padding: 2px 10px; font-size: 13px; }
 td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
 .scroll { max-height: 520px; overflow: auto; overflow-anchor: none; /* app.js keeps the view in place */ }
-@media (max-width: 560px) { .hide-sm { display: none; } }
+@media (max-width: 560px) { .hide-sm { display: none; } header > .row { width: 100%; } }
 </style>
 </head>
 <body>
@@ -82,6 +88,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     <h1>noads</h1>
     <div class="row">
       <span id="state" class="pill">…</span>
+      <button id="header-pause" title="Pause or resume all blocking">Pause all</button>
       <button id="check-open" title="Check a domain (/)">Check a domain</button>
     </div>
   </header>
@@ -98,115 +105,124 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     <div id="check-msg" class="msg"></div>
   </dialog>
 
-  <section>
-    <h2>Downloaded lists</h2>
-    <dl>
-      <dt>Built</dt><dd id="built">–</dd>
-      <dt>Loaded by CoreDNS</dt><dd id="loaded">–</dd>
-      <dt>Size</dt><dd id="nodes">–</dd>
-      <dt>Last build</dt><dd id="lastbuild">–</dd>
-    </dl>
-    <div class="row">
-      <button id="rebuild">Rebuild now</button>
-      <span id="rebuild-msg" class="small muted"></span>
-    </div>
-  </section>
+  <nav class="tabs pages" role="tablist" aria-label="Page">
+    <button class="ptab" role="tab" data-page="config">Config</button>
+    <button class="ptab" role="tab" data-page="recent">Recently blocked<span id="unseen" class="unseen" hidden></span></button>
+  </nav>
 
-  <section>
-    <h2>Sources</h2>
-    <div class="row" style="margin-bottom:6px">
-      <label for="pause-for" class="small muted">Pause for</label>
-      <select id="pause-for">
-        <option value="5">5 minutes</option>
-        <option value="30">30 minutes</option>
-        <option value="60">1 hour</option>
-        <option value="240">4 hours</option>
-      </select>
-      <button id="pause-all">Pause all blocking</button>
-      <button id="resume-all">Resume all</button>
-    </div>
-    <div class="source" data-source="lists">
-      <div><b>Downloaded lists</b> <span class="count small muted"></span><div class="small muted">Blocklists fetched by the builder.</div></div>
-      <div class="row"><span class="pill"></span>
-        <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
-    </div>
-    <div class="source" data-source="block">
-      <div><b>Your blocked domains</b> <span class="count small muted"></span><div class="small muted">Domains you block yourself (see the tabs below).</div></div>
-      <div class="row"><span class="pill"></span>
-        <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
-    </div>
-    <div class="source" data-source="allow">
-      <div><b>Allowed domains</b> <span class="count small muted"></span><div class="small muted">Exemptions from both of the above. Pausing it blocks them again.</div></div>
-      <div class="row"><span class="pill"></span>
-        <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
-    </div>
-    <p class="small muted" style="margin-bottom:0">Pauses end by themselves. Turning a source off lasts until you turn it back on. Both survive CoreDNS restarts.</p>
-  </section>
+  <div class="page" data-page="config">
+    <section>
+      <h2>Downloaded lists</h2>
+      <dl>
+        <dt>Built</dt><dd id="built">–</dd>
+        <dt>Loaded by CoreDNS</dt><dd id="loaded">–</dd>
+        <dt>Size</dt><dd id="nodes">–</dd>
+        <dt>Last build</dt><dd id="lastbuild">–</dd>
+      </dl>
+      <div class="row">
+        <button id="rebuild">Rebuild now</button>
+        <span id="rebuild-msg" class="small muted"></span>
+      </div>
+    </section>
 
-  <section>
-    <div class="tabs" role="tablist">
-      <button class="tab" role="tab" data-tab="block">Your blocked domains<span class="dirty" hidden> •</span></button>
-      <button class="tab" role="tab" data-tab="allow">Allowed domains<span class="dirty" hidden> •</span></button>
-      <button class="tab" role="tab" data-tab="blocklists">Downloaded lists<span class="dirty" hidden> •</span></button>
-    </div>
-    <div class="panel list" data-list="block" role="tabpanel">
-      <p class="small muted" style="margin-top:0">Blocked on top of the downloaded lists. Takes the same lines as a downloaded list: a domain,
-        <code>*.example.com</code> for a domain and every subdomain, hosts-file lines such as <code>0.0.0.0 a.com b.com</code>,
-        or <code>||example.com^</code>. Lines starting with <code>#</code> or <code>!</code> are comments. <span class="reload-note"></span></p>
-      <textarea spellcheck="false"></textarea>
-      <div class="row" style="margin-top:8px">
-        <button class="primary" data-act="save">Save</button>
-        <button data-act="revert">Discard changes</button>
+    <section>
+      <h2>Sources</h2>
+      <div class="row" style="margin-bottom:6px">
+        <label for="pause-for" class="small muted">Pause for</label>
+        <select id="pause-for">
+          <option value="5">5 minutes</option>
+          <option value="30">30 minutes</option>
+          <option value="60">1 hour</option>
+          <option value="240">4 hours</option>
+        </select>
+        <button id="pause-all">Pause all blocking</button>
+        <button id="resume-all">Resume all</button>
       </div>
-      <div class="msg"></div>
-    </div>
-    <div class="panel list" data-list="allow" role="tabpanel">
-      <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. Takes the same lines as your blocked domains;
-        <code>*.example.com</code> allows a domain and every subdomain. Use the Allow button under “Recently blocked” to add a domain here. <span class="reload-note"></span></p>
-      <textarea spellcheck="false"></textarea>
-      <div class="row" style="margin-top:8px">
-        <button class="primary" data-act="save">Save</button>
-        <button data-act="revert">Discard changes</button>
+      <div class="source" data-source="lists">
+        <div><b>Downloaded lists</b> <span class="count small muted"></span><div class="small muted">Blocklists fetched by the builder.</div></div>
+        <div class="row"><span class="pill"></span>
+          <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
       </div>
-      <div class="msg"></div>
-    </div>
-    <div class="panel" data-list="blocklists" role="tabpanel">
-      <p class="small muted" style="margin-top:0">Lists the builder downloads and compiles. Changes apply after a rebuild.
-        <span id="bl-source"></span></p>
-      <div class="scroll" style="max-height:320px">
+      <div class="source" data-source="block">
+        <div><b>Your blocked domains</b> <span class="count small muted"></span><div class="small muted">Domains you block yourself (see the tabs below).</div></div>
+        <div class="row"><span class="pill"></span>
+          <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
+      </div>
+      <div class="source" data-source="allow">
+        <div><b>Allowed domains</b> <span class="count small muted"></span><div class="small muted">Exemptions from both of the above. Pausing it blocks them again.</div></div>
+        <div class="row"><span class="pill"></span>
+          <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
+      </div>
+      <p class="small muted" style="margin-bottom:0">Pauses end by themselves. Turning a source off lasts until you turn it back on. Both survive CoreDNS restarts.</p>
+    </section>
+
+    <section>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="block">Your blocked domains<span class="dirty" hidden> •</span></button>
+        <button class="tab" role="tab" data-tab="allow">Allowed domains<span class="dirty" hidden> •</span></button>
+        <button class="tab" role="tab" data-tab="blocklists">Downloaded lists<span class="dirty" hidden> •</span></button>
+      </div>
+      <div class="panel list" data-list="block" role="tabpanel">
+        <p class="small muted" style="margin-top:0">Blocked on top of the downloaded lists. Takes the same lines as a downloaded list: a domain,
+          <code>*.example.com</code> for a domain and every subdomain, hosts-file lines such as <code>0.0.0.0 a.com b.com</code>,
+          or <code>||example.com^</code>. Lines starting with <code>#</code> or <code>!</code> are comments. <span class="reload-note"></span></p>
+        <textarea spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <button class="primary" data-act="save">Save</button>
+          <button data-act="revert">Discard changes</button>
+        </div>
+        <div class="msg"></div>
+      </div>
+      <div class="panel list" data-list="allow" role="tabpanel">
+        <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. Takes the same lines as your blocked domains;
+          <code>*.example.com</code> allows a domain and every subdomain. The Copy button under “Recently blocked” copies a name to paste here. <span class="reload-note"></span></p>
+        <textarea spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <button class="primary" data-act="save">Save</button>
+          <button data-act="revert">Discard changes</button>
+        </div>
+        <div class="msg"></div>
+      </div>
+      <div class="panel" data-list="blocklists" role="tabpanel">
+        <p class="small muted" style="margin-top:0">Lists the builder downloads and compiles. Changes apply after a rebuild.
+          <span id="bl-source"></span></p>
+        <div class="scroll" style="max-height:320px">
+          <table>
+            <thead><tr><th>On</th><th>List</th><th class="hide-sm">Last build</th><th></th></tr></thead>
+            <tbody id="bl-rows"></tbody>
+          </table>
+        </div>
+        <form id="bl-add" class="row" style="margin-top:12px">
+          <input type="text" id="bl-url" placeholder="https://example.com/blocklist.txt" autocomplete="off" spellcheck="false">
+          <input type="text" id="bl-name" placeholder="Name (optional)" autocomplete="off" style="flex:0 1 180px;min-width:120px">
+          <button type="submit" id="bl-check">Check</button>
+        </form>
+        <div id="bl-check-msg" class="msg"></div>
+        <div class="row" style="margin-top:12px">
+          <button class="primary" id="bl-save-rebuild">Save and rebuild</button>
+          <button id="bl-save">Save</button>
+          <button id="bl-revert">Discard changes</button>
+        </div>
+        <div id="bl-msg" class="msg"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="page" data-page="recent">
+    <section>
+      <div class="row" style="justify-content:space-between;margin-bottom:8px">
+        <h2 style="margin:0">Recently blocked</h2>
+        <span class="small muted">Updates every 5 s</span>
+      </div>
+      <div class="scroll">
         <table>
-          <thead><tr><th>On</th><th>List</th><th class="hide-sm">Last build</th><th></th></tr></thead>
-          <tbody id="bl-rows"></tbody>
+          <thead><tr><th>Time</th><th>Domain <span class="small muted" style="font-weight:normal">(click to check)</span></th><th class="hide-sm">Type</th><th class="hide-sm">Client</th><th class="hide-sm">Source</th><th></th></tr></thead>
+          <tbody id="recent"></tbody>
         </table>
       </div>
-      <form id="bl-add" class="row" style="margin-top:12px">
-        <input type="text" id="bl-url" placeholder="https://example.com/blocklist.txt" autocomplete="off" spellcheck="false">
-        <input type="text" id="bl-name" placeholder="Name (optional)" autocomplete="off" style="flex:0 1 180px;min-width:120px">
-        <button type="submit" id="bl-check">Check</button>
-      </form>
-      <div id="bl-check-msg" class="msg"></div>
-      <div class="row" style="margin-top:12px">
-        <button class="primary" id="bl-save-rebuild">Save and rebuild</button>
-        <button id="bl-save">Save</button>
-        <button id="bl-revert">Discard changes</button>
-      </div>
-      <div id="bl-msg" class="msg"></div>
-    </div>
-  </section>
-
-  <section>
-    <div class="row" style="justify-content:space-between;margin-bottom:8px">
-      <h2 style="margin:0">Recently blocked</h2>
-      <span class="small muted">Updates every 5 s</span>
-    </div>
-    <div class="scroll">
-      <table>
-        <thead><tr><th>Time</th><th>Domain</th><th class="hide-sm">Type</th><th class="hide-sm">Client</th><th class="hide-sm">Source</th><th></th></tr></thead>
-        <tbody id="recent"></tbody>
-      </table>
-    </div>
-    <p id="recent-empty" class="small muted">Nothing blocked since CoreDNS started.</p>
-  </section>
+      <p id="recent-empty" class="small muted">Nothing blocked since CoreDNS started.</p>
+    </section>
+  </div>
 </main>
 <script src="app.js"></script>
 </body>
