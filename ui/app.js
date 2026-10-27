@@ -62,12 +62,14 @@ function sourceState(s, name) {
   return src.paused_until ? "paused" : "on";
 }
 
-// reloadText says when CoreDNS picks up changed files.
-function reloadText(s) {
+// reloadText says when CoreDNS picks up changed files. The countdown is
+// left out of messages that are not refreshed.
+function reloadText(s, countdown = true) {
   if (!s || !s.reload) return "CoreDNS only reads changes at startup; add “reload” to the Corefile to pick them up sooner.";
+  const every = "CoreDNS picks up changes every " + span(Math.round(s.reload.every_seconds));
+  if (!countdown) return every + ".";
   const left = Math.max(0, Math.round((new Date(s.reload.next_check) - Date.now()) / 1000));
-  return "CoreDNS picks up changes every " + span(Math.round(s.reload.every_seconds))
-    + (left > 0 ? " (next check in " + span(left) + ")." : " (next check due now).");
+  return every + (left > 0 ? " (next check in " + span(left) + ")." : " (next check due now).");
 }
 
 function renderSources(s) {
@@ -295,7 +297,11 @@ async function saveList(ed) {
     ed.saved = data.content;
     ed.area.value = data.content;
     markDirty(ed);
-    setMsg(ed.msg, "ok", "Saved. " + reloadText(lastStatus));
+    const text = "Saved. " + reloadText(lastStatus, false);
+    setMsg(ed.msg, "ok", text);
+    // Clear the confirmation after a few seconds, unless it was replaced.
+    clearTimeout(ed.clearTimer);
+    ed.clearTimer = setTimeout(() => { if (ed.msg.textContent === text) setMsg(ed.msg, "", ""); }, 4000);
     refreshStatus();
     return;
   }
