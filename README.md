@@ -77,6 +77,7 @@ In your `Corefile`, configure the plugin as follows:
 . {
     noads [/path/to/blocklists] [log] {
         reload <duration>
+        ui [address]
     }
     # other plugins
 }
@@ -85,6 +86,34 @@ In your `Corefile`, configure the plugin as follows:
 -   `</path/to/blocklists>` is the directory containing your blocklist files. If not provided, it defaults to `/var/lib/coredns/noads`. If specified, it must be an absolute path.
 -   `log` is an optional parameter that enables verbose logging for blocked domains.
 -   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The blocklist is reloaded only if `baddomains.bin` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. If not specified, the blocklist is only loaded at startup.
+-   `ui [address]` starts a web interface, by default on `127.0.0.1:8053`. See below.
+
+### Web interface
+
+With `ui` set, CoreDNS serves a small admin page at `http://<address>/`. From it you can:
+
+-   see when the blocklist was built and loaded, and how the last build went (from `last-build.json`);
+-   edit `extra.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
+-   request a rebuild (by touching `rebuild.request`, so `noads-builder.path` must be enabled);
+-   pause blocking for a few minutes, up to 24 hours. A pause is not saved and ends if CoreDNS restarts;
+-   check whether a domain is blocked, and whether by your list or the downloaded ones;
+-   see the last 200 blocked queries. They are kept only in memory.
+
+The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so rebuilt lists are picked up.
+
+There is no login. Anyone who can reach the address can change your blocklist and pause blocking, so keep the default loopback address (use an SSH tunnel to reach it remotely) unless you trust your network; CoreDNS logs a warning when it listens elsewhere. Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
+
+Example:
+
+```
+. {
+    noads {
+        reload 1m
+        ui
+    }
+    forward . 1.1.1.1
+}
+```
 
 ## Metrics
 

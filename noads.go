@@ -25,6 +25,11 @@ type NoAds struct {
 	blocked atomic.Value // *trie.Trie
 	verbose bool
 	stamp   string // dirStamp of the last load, used by ReloadIfChanged
+
+	loadedAt    atomic.Int64 // unix time of the last successful load
+	pausedUntil atomic.Int64 // unix nanoseconds; blocking is off until then
+	uiAddr      string       // listen address of the web UI; empty disables it
+	recent      *recentLog   // recently blocked queries; nil without the UI
 }
 
 // Name implements the plugin.Handler interface.
@@ -36,10 +41,13 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	name := r.Question[0].Name
-	if !na.isBlocked(name) {
+	if na.paused() || !na.isBlocked(name) {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	blockedRequests.Inc()
+	if na.recent != nil {
+		na.recent.add(name, r.Question[0].Qtype, w.RemoteAddr())
+	}
 	if na.verbose {
 		log.Infof("Blocking %q from client at %v", name, w.RemoteAddr())
 	}
@@ -76,6 +84,12 @@ func answer(name string, rtype uint16) dns.RR {
 		Hdr: header,
 		A:   net.IPv4zero,
 	}
+}
+
+// paused reports whether blocking is temporarily turned off.
+func (na *NoAds) paused() bool {
+	p := na.pausedUntil.Load()
+	return p != 0 && time.Now().UnixNano() < p
 }
 
 func (na *NoAds) isBlocked(name string) bool {
@@ -134,6 +148,7 @@ func (na *NoAds) FromDir(dir string) error {
 		if _, err := tr.ReadFrom(f); err == nil {
 			na.blocked.Store(tr)
 			t := time.Now()
+			na.loadedAt.Store(t.Unix())
 			reloadTimestamp.Set(float64(t.Unix()))
 			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 			return nil
@@ -152,6 +167,7 @@ func (na *NoAds) FromDir(dir string) error {
 	na.blocked.Store(tr)
 
 	t := time.Now()
+	na.loadedAt.Store(t.Unix())
 	reloadTimestamp.Set(float64(t.Unix()))
 	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 	return nil

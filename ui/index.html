@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>noads</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #fff; --fg: #1d2129; --muted: #5f6673; --line: #e2e5ea;
+  --accent: #2f6fde; --accent-fg: #fff; --ok: #1f8a4c; --warn: #b26a00; --bad: #c62f2f;
+  --ok-bg: #e6f4ec; --warn-bg: #fdf1dc; --bad-bg: #fbe8e8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a; --card: #1d2026; --fg: #e6e8eb; --muted: #9aa1ad; --line: #2e323a;
+    --accent: #5b8ff0; --accent-fg: #0d1117; --ok: #4cc27f; --warn: #e3a33b; --bad: #f06c6c;
+    --ok-bg: #173324; --warn-bg: #3a2c12; --bad-bg: #3a1a1a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 15px; margin: 0 0 12px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+.pill.ok { background: var(--ok-bg); color: var(--ok); }
+.pill.warn { background: var(--warn-bg); color: var(--warn); }
+.pill.bad { background: var(--bad-bg); color: var(--bad); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--card); color: var(--fg); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+button:disabled { opacity: .5; cursor: default; }
+input[type=text], textarea { font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+input[type=text] { flex: 1; min-width: 200px; }
+textarea { width: 100%; min-height: 260px; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; resize: vertical; }
+.msg { margin-top: 8px; font-size: 14px; }
+.msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); } .msg.warn { color: var(--warn); }
+.msg ul { margin: 4px 0 0; padding-left: 20px; }
+code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; }
+td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
+.scroll { max-height: 360px; overflow: auto; }
+@media (max-width: 560px) { .hide-sm { display: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>noads</h1>
+    <span id="state" class="pill">…</span>
+  </header>
+
+  <section>
+    <h2>Blocklist</h2>
+    <dl>
+      <dt>Built</dt><dd id="built">–</dd>
+      <dt>Loaded by CoreDNS</dt><dd id="loaded">–</dd>
+      <dt>Size</dt><dd id="nodes">–</dd>
+      <dt>Last build</dt><dd id="lastbuild">–</dd>
+    </dl>
+    <div class="row">
+      <button id="rebuild">Rebuild now</button>
+      <span id="rebuild-msg" class="small muted"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Pause blocking</h2>
+    <div class="row">
+      <button data-pause="5">5 minutes</button>
+      <button data-pause="30">30 minutes</button>
+      <button data-pause="60">1 hour</button>
+      <button data-pause="0" id="resume">Resume</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Check a domain</h2>
+    <form id="check-form" class="row">
+      <input type="text" id="check-domain" placeholder="ads.example.com" autocomplete="off" spellcheck="false">
+      <button class="primary" type="submit">Check</button>
+    </form>
+    <div id="check-msg" class="msg"></div>
+  </section>
+
+  <section>
+    <h2>Your blocked domains</h2>
+    <p class="small muted" style="margin-top:0">
+      One per line, added to the downloaded lists. <code>*.example.com</code> also blocks every subdomain.
+      Lines starting with <code>#</code> are comments. Changes take effect after a rebuild.
+    </p>
+    <textarea id="extra" spellcheck="false"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="primary" id="save-rebuild">Save and rebuild</button>
+      <button id="save">Save</button>
+      <button id="revert">Discard changes</button>
+    </div>
+    <div id="extra-msg" class="msg"></div>
+  </section>
+
+  <section>
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2 style="margin:0">Recently blocked</h2>
+      <button id="recent-refresh">Refresh</button>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Time</th><th>Domain</th><th class="hide-sm">Type</th><th class="hide-sm">Client</th></tr></thead>
+        <tbody id="recent"></tbody>
+      </table>
+    </div>
+    <p id="recent-empty" class="small muted">Nothing blocked since CoreDNS started.</p>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

@@ -229,27 +229,7 @@ func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
 	scanner := bufio.NewScanner(r)
 	count := 0
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "!") {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-
-		var domains []string
-		if fields[0] == "0.0.0.0" || fields[0] == "127.0.0.1" {
-			domains = fields[1:]
-		} else if len(fields) == 1 {
-			domains = fields[:1]
-		}
-
-		for _, domain := range domains {
-			// Strip adblock syntax like ||example.com^
-			domain = strings.TrimPrefix(domain, "||")
-			domain = strings.TrimSuffix(domain, "^")
+		for _, domain := range trie.HostsLineDomains(scanner.Text()) {
 			if err := b.Add(domain); err != nil {
 				fmt.Printf("  Rejected domain %q: %v\n", domain, err)
 				continue

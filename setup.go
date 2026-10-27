@@ -2,6 +2,7 @@ package noads
 
 import (
 	"fmt"
+	"net"
 	"path/filepath"
 	"time"
 
@@ -10,7 +11,10 @@ import (
 	"github.com/coredns/coredns/plugin"
 )
 
-const defaultDir = "/var/lib/coredns/noads"
+const (
+	defaultDir    = "/var/lib/coredns/noads"
+	defaultUIAddr = "127.0.0.1:8053"
+)
 
 func init() { plugin.Register("noads", setup) }
 
@@ -51,6 +55,17 @@ func setup(c *caddy.Controller) error {
 		})
 	}
 
+	if na.uiAddr != "" {
+		na.recent = newRecentLog(recentSize)
+		u := newWebUI(na, dir)
+		// Same lifecycle as CoreDNS's health plugin: on a Corefile reload the
+		// old instance stops before the new one starts on the same address.
+		c.OnStartup(u.start)
+		c.OnRestart(u.stop)
+		c.OnFinalShutdown(u.stop)
+		c.OnRestartFailed(u.start)
+	}
+
 	dnsserver.GetConfig(c).AddPlugin(na.AddPlugin)
 	return nil
 }
@@ -58,6 +73,8 @@ func setup(c *caddy.Controller) error {
 // parseNoAds parses the noads plug in configuration.
 // noads [/absolute/path/to/load] [log]
 // noads [log] [/absolute/path/to/load]
+//
+// Block properties: reload <duration>, ui [address].
 func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 	na := &NoAds{}
 	dir := defaultDir
@@ -97,6 +114,18 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 				return err
 			}
 			reload = t
+		case "ui":
+			addr := defaultUIAddr
+			if c.NextArg() {
+				addr = c.Val()
+			}
+			if c.NextArg() {
+				return c.ArgErr()
+			}
+			if _, _, err := net.SplitHostPort(addr); err != nil {
+				return c.Errf("invalid ui address %q: %v", addr, err)
+			}
+			na.uiAddr = addr
 		default:
 			return c.Errf("unknown property '%s'", c.Val())
 		}
