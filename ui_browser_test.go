@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonzalop/noads/blocklists"
 	"github.com/miekg/dns"
 )
 
@@ -531,4 +532,24 @@ func TestBrowserRebuild(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.dir, rebuildFile)); err != nil {
 		t.Errorf("no rebuild requested: %v", err)
 	}
+}
+
+// The Last build column says when each list's content last changed.
+func TestBrowserListChanged(t *testing.T) {
+	url := blocklists.Default[0].URL
+	e := newBrowserEnv(t, func(e *browserEnv) {
+		now := time.Now().UTC()
+		st := fmt.Sprintf(`{"ok":true,"started":%q,"finished":%q,"lists":[{"url":%q,"entries":1234,"status":"not_modified","changed":%q}]}`,
+			now.Format(time.RFC3339), now.Format(time.RFC3339), url, now.Add(-72*time.Hour).Format(time.RFC3339))
+		os.WriteFile(filepath.Join(e.dir, statusFile), []byte(st), 0644)
+	})
+	out := e.run(`
+    click('.tab[data-tab="blocklists"]');
+    await sleep(300);
+    const cell = document.querySelector('#bl-rows tr[data-url="`+url+`"] .result');
+    out.text = cell.firstChild.textContent + "|" + cell.lastElementChild.textContent;
+    out.title = cell.title;
+`, "", 4*time.Second)
+	want(t, out, "text", "1,234 domains|Changed 3 days ago")
+	want(t, out, "title", "Content last changed")
 }

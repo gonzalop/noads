@@ -428,3 +428,52 @@ func TestBuildDropsCacheThatDoesNotParse(t *testing.T) {
 		t.Errorf("second build: %+v", st.Lists)
 	}
 }
+
+// Changed is when the list's content last changed: a download with the
+// same content, or a "not modified", keeps it; new content moves it.
+func TestBuildReportsWhenListChanged(t *testing.T) {
+	body, etag := "ads.example.com\n", ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if etag != "" && r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if etag != "" {
+			w.Header().Set("ETag", etag)
+		}
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "cache")
+	run := func() listResult {
+		t.Helper()
+		var st buildStatus
+		if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err != nil {
+			t.Fatal(err)
+		}
+		return st.Lists[0]
+	}
+	start := time.Now().Add(-time.Second)
+	if r := run(); r.Changed.Before(start) {
+		t.Fatalf("first download: changed = %v", r.Changed)
+	}
+	// Pretend it was downloaded two days ago.
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(cachePath(srv.URL, cache), time.Time{}, old); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(); r.Status != "ok" || !r.Changed.Equal(old) {
+		t.Errorf("same content: %+v, want changed = %v", r, old)
+	}
+
+	body, etag = "ads.example.com\nmore.example.com\n", `"v2"`
+	r := run()
+	if r.Changed.Before(start) {
+		t.Errorf("new content: changed = %v", r.Changed)
+	}
+	if r = run(); r.Status != "not_modified" || r.Changed.Before(start) || r.Entries != 2 {
+		t.Errorf("not modified: %+v", r)
+	}
+}

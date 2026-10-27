@@ -714,17 +714,30 @@ function updateBlResults(s) {
     const cell = tr.querySelector(".result");
     if (!cell) continue;
     const r = results[tr.dataset.url];
-    let text = "Not built yet", cls = "muted";
+    let text = "Not built yet", cls = "muted", title = "", second = "";
     if (r) {
       const n = r.entries.toLocaleString() + " domains";
+      // changed is when the list's content last changed (older builders
+      // don't report it).
       ({ text, cls } = {
         ok: { text: n, cls: "ok-text" },
-        not_modified: { text: n + " (unchanged)", cls: "ok-text" },
+        not_modified: { text: n + (r.changed ? "" : " (unchanged)"), cls: "ok-text" },
         stale: { text: n + " from cache: " + r.error, cls: "warn-text" },
         error: { text: "Failed: " + r.error, cls: "bad-text" },
       }[r.status] || { text: r.status, cls: "" });
+      if (r.changed) {
+        title = "Content last changed " + new Date(r.changed).toLocaleString();
+        if (r.status === "ok" || r.status === "not_modified") second = "Changed " + ago(r.changed);
+      }
     }
     cell.textContent = text;
+    if (second) {
+      const line = document.createElement("div");
+      line.className = "muted";
+      line.textContent = second;
+      cell.append(line);
+    }
+    cell.title = title;
     cell.className = "hide-sm small result " + cls;
   }
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -93,6 +94,9 @@ type listResult struct {
 	// "stale" (download failed, the cached copy was used) or "error".
 	Status string `json:"status"`
 	Error  string `json:"error,omitempty"`
+	// Changed is when the list's content last changed, as far as the
+	// cache knows: the time of the last download that brought new content.
+	Changed time.Time `json:"changed,omitzero"`
 }
 
 // resolveLists picks the lists to download: blocklists.json if it exists,
@@ -180,6 +184,9 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, list
 			fmt.Printf("  Download failed (%v), using the cached copy\n", err)
 			res.Status, res.Error = "stale", err.Error()
 			data = cached
+		}
+		if fi, err := os.Stat(cachePath(l.URL, cacheDir)); err == nil {
+			res.Changed = fi.ModTime().UTC()
 		}
 		n, err := parseHosts(builder, data)
 		data.Close()
@@ -330,8 +337,14 @@ func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, e
 	os.Remove(etagPath)
 	os.Remove(lastModPath)
 	syncDir(cacheDir)
+	oldSum, oldTime, hadOld := fileSum(cachePath)
 	if err := writeAtomic(cachePath, readerTo{resp.Body}); err != nil {
 		return nil, false, err
+	}
+	// The cache's modification time says when the list last changed, so a
+	// download with the same content keeps the old time.
+	if sum, _, ok := fileSum(cachePath); hadOld && ok && sum == oldSum {
+		os.Chtimes(cachePath, time.Time{}, oldTime)
 	}
 	// Best effort: without them the list is just downloaded again.
 	if etag := resp.Header.Get("ETag"); etag != "" {
@@ -366,6 +379,26 @@ func (r *rejects) done() {
 	if r.n > maxShownRejects {
 		fmt.Printf("  ... and %d more rejected\n", r.n-maxShownRejects)
 	}
+}
+
+// fileSum returns the SHA-256 and modification time of a file, and false
+// if it can't be read.
+func fileSum(path string) (sum [sha256.Size]byte, mod time.Time, ok bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return sum, mod, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return sum, mod, false
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return sum, mod, false
+	}
+	h.Sum(sum[:0])
+	return sum, fi.ModTime(), true
 }
 
 func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
