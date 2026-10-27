@@ -522,3 +522,28 @@ func TestUINamedLists(t *testing.T) {
 		t.Errorf("the downloaded lists are not editable: got %d", w.Code)
 	}
 }
+
+// A request that looked a list up before another request deleted it, and
+// a new list took its id, must not act on the new list.
+func TestUIStaleSourceAfterIDReuse(t *testing.T) {
+	u, h := newTestUI(t)
+	created := decode[sourceInfo](t, do(h, http.MethodPost, "/api/sources", `{"name":"Temp"}`))
+	stale := u.na.src.get(created.ID)
+	if w := do(h, http.MethodDelete, "/api/sources/"+created.ID, ""); w.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	again := decode[sourceInfo](t, do(h, http.MethodPost, "/api/sources", `{"name":"Temp"}`))
+	if again.ID != created.ID {
+		t.Skipf("the new list got id %q, not %q", again.ID, created.ID)
+	}
+	w := httptest.NewRecorder()
+	u.mu.Lock()
+	ok := u.current(w, stale)
+	u.mu.Unlock()
+	if ok || w.Code != http.StatusNotFound {
+		t.Errorf("current(stale) = %v, code %d; want false, 404", ok, w.Code)
+	}
+	if _, err := os.Stat(listPath(u.dir, u.na.src.get(again.ID))); err != nil {
+		t.Errorf("new list's file: %v", err)
+	}
+}

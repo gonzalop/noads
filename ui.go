@@ -357,6 +357,9 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if _, ok := u.listFile(w, r); !ok { // deleted while the body was read
+		return
+	}
 	current, err := u.readList(file)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -567,6 +570,9 @@ func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if !u.current(w, s) {
+		return
+	}
 	if req.Name != nil {
 		old := s.Name()
 		if err := u.na.renameList(u.dir, s, *req.Name); err != nil {
@@ -605,14 +611,28 @@ func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !u.current(w, s) {
+		return
+	}
 	err := u.na.setSchedule(u.dir, s, req.Windows)
-	u.mu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	log.Infof("Schedule of %q set from the web UI (%d windows)", s.Name(), len(req.Windows))
 	writeJSON(w, http.StatusOK, infoOf(s))
+}
+
+// current reports whether s, looked up before taking u.mu, is still the
+// source with its id. Another request may have deleted it, and a new list
+// may have taken its id. The caller holds u.mu.
+func (u *webUI) current(w http.ResponseWriter, s *source) bool {
+	if u.na.src.get(s.id) != s {
+		writeError(w, http.StatusNotFound, "unknown source")
+		return false
+	}
+	return true
 }
 
 // handleDeleteSource deletes a named list and its file.
@@ -623,8 +643,11 @@ func (u *webUI) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !u.current(w, s) {
+		return
+	}
 	err := u.na.deleteList(u.dir, s)
-	u.mu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
