@@ -47,6 +47,14 @@ if [ "$1" = "--diff" ]; then
 	if [ ! -e "$STATE/rebuild.request" ]; then
 		echo "+ $STATE/rebuild.request will be created"
 	fi
+	if command -v systemctl >/dev/null 2>&1; then
+		if ! systemctl is-enabled --quiet noads-builder.timer 2>/dev/null; then
+			echo "• noads-builder.timer is not enabled: no scheduled rebuilds"
+		fi
+		if ! systemctl is-enabled --quiet noads-builder.path 2>/dev/null; then
+			echo "• noads-builder.path is not enabled: the web UI's Rebuild button does nothing"
+		fi
+	fi
 	exit 0
 fi
 
