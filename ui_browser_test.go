@@ -512,3 +512,23 @@ func TestBrowserSaveKeepsTyping(t *testing.T) {
 	}
 	want(t, out, "msg", "Saved.")
 }
+
+// Rebuild sits next to Save and rebuild and asks for a rebuild.
+func TestBrowserRebuild(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    click('.tab[data-tab="blocklists"]');
+    const btn = document.getElementById("rebuild");
+    out.visible = visible("#rebuild");
+    out.next = btn.previousElementSibling.id;
+    click("#rebuild");
+    await sleep(400);
+    out.msg = text("#rebuild-msg");
+`, "", 4*time.Second)
+	want(t, out, "visible", "true")
+	want(t, out, "next", "bl-save-rebuild")
+	want(t, out, "msg", "Rebuild requested")
+	if _, err := os.Stat(filepath.Join(e.dir, rebuildFile)); err != nil {
+		t.Errorf("no rebuild requested: %v", err)
+	}
+}

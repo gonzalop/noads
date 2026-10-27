@@ -194,10 +194,6 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
           <dt>Size</dt><dd id="nodes">–</dd>
           <dt>Last build</dt><dd id="lastbuild">–</dd>
         </dl>
-        <div class="row" style="margin-bottom:12px">
-          <button id="rebuild">Rebuild now</button>
-          <span id="rebuild-msg" class="small muted"></span>
-        </div>
         <p class="small muted" style="margin-top:0">The lists the builder downloads. Changes apply after a rebuild.
           <span id="bl-source"></span></p>
         <div class="scroll" style="max-height:320px">
@@ -214,9 +210,11 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <div id="bl-check-msg" class="msg"></div>
         <div class="row" style="margin-top:12px">
           <button class="primary" id="bl-save-rebuild">Save and rebuild</button>
+          <button id="rebuild" title="Download the saved lists again and rebuild">Rebuild</button>
           <button id="bl-save">Save</button>
           <button id="bl-revert">Discard changes</button>
         </div>
+        <div id="rebuild-msg" class="small muted" style="margin-top:8px"></div>
         <div id="bl-msg" class="msg"></div>
       </div>
     </section>
