@@ -1,5 +1,4 @@
-VERSION:=0.1.0
-TAG:=v$(VERSION)
+VERSION ?= $(shell git describe --tags --always --dirty --match=v* 2>/dev/null || cat .version 2>/dev/null || echo dev)
 LDFLAGS := -X main.version=$(VERSION)
 
 DIST := dist
