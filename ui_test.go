@@ -377,3 +377,12 @@ func TestUISources(t *testing.T) {
 		t.Errorf("pause unknown source: got %d", w.Code)
 	}
 }
+
+func TestUIStatusIgnoresEmptyRebuildRequest(t *testing.T) {
+	u, h := newTestUI(t)
+	os.WriteFile(filepath.Join(u.dir, rebuildFile), nil, 0644)
+	st := decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
+	if st.RebuildRequestedAt != nil {
+		t.Errorf("empty rebuild.request reported as a request at %v", st.RebuildRequestedAt)
+	}
+}

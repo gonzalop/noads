@@ -201,7 +201,9 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if data, err := os.ReadFile(filepath.Join(u.dir, statusFile)); err == nil && json.Valid(data) {
 		resp.LastBuild = data
 	}
-	if fi, err := os.Stat(filepath.Join(u.dir, rebuildFile)); err == nil {
+	// install.sh creates an empty rebuild.request; real requests are not
+	// empty.
+	if fi, err := os.Stat(filepath.Join(u.dir, rebuildFile)); err == nil && fi.Size() > 0 {
 		t := fi.ModTime().UTC()
 		resp.RebuildRequestedAt = &t
 	}

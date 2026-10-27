@@ -68,7 +68,7 @@ sudo systemctl enable --now noads-builder.path   # optional: rebuild on request
 sudo systemctl start noads-builder.service   # optional: build once now
 ```
 
-`install.sh` overwrites the units on every run, so put local changes (extra `-url` flags, different paths) in a drop-in with `systemctl edit noads-builder.service` instead of editing the unit (to override `ExecStart`, add an empty `ExecStart=` line before the new one). Combine it with `reload` in the `Corefile` (see below) so CoreDNS picks up the new file without a restart.
+`install.sh` also starts the timer and path units if they are enabled (enabling alone only starts them at the next boot), and creates an empty `rebuild.request` so the first rebuild request is not missed. It overwrites the units on every run, so put local changes (extra `-url` flags, different paths) in a drop-in with `systemctl edit noads-builder.service` instead of editing the unit (to override `ExecStart`, add an empty `ExecStart=` line before the new one). Combine it with `reload` in the `Corefile` (see below) so CoreDNS picks up the new file without a restart.
 
 ## Configuration
 

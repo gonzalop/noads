@@ -44,6 +44,9 @@ if [ "$1" = "--diff" ]; then
 	if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then
 		echo "• $OLD_EXTRA will be copied to $STATE/extra.domains"
 	fi
+	if [ ! -e "$STATE/rebuild.request" ]; then
+		echo "+ $STATE/rebuild.request will be created"
+	fi
 	exit 0
 fi
 
@@ -78,6 +81,17 @@ if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then
 	fi
 	echo "✓ Copied $OLD_EXTRA to $STATE/extra.domains (the old file is no longer used)"
 fi
+# rebuild.request must exist before noads-builder.path starts: when it is
+# missing, systemd watches the directory instead and can miss the first
+# request. It is created empty; the web UI ignores an empty file.
+if [ ! -e "$STATE/rebuild.request" ]; then
+	if id coredns >/dev/null 2>&1; then
+		install -m 0644 -o coredns -g coredns /dev/null "$STATE/rebuild.request"
+	else
+		install -m 0644 /dev/null "$STATE/rebuild.request"
+	fi
+	echo "✓ Created $STATE/rebuild.request"
+fi
 
 # 3. Systemd units. Local changes belong in a drop-in
 #    (systemctl edit noads-builder.service), which this does not touch.
@@ -90,13 +104,17 @@ echo "✓ Installed $UNITS/noads-builder.service, .timer and .path"
 # 4. Reload
 if command -v systemctl >/dev/null 2>&1; then
 	systemctl daemon-reload
+	# An enabled unit only starts at boot, so start (or, for the path unit,
+	# restart to pick up the new file) the ones that are enabled.
 	if systemctl is-enabled --quiet noads-builder.timer 2>/dev/null; then
-		echo "✓ noads-builder.timer is enabled"
+		systemctl start noads-builder.timer
+		echo "✓ noads-builder.timer is enabled and running"
 	else
 		echo "ℹ  Timer is not enabled. Enable with: systemctl enable --now noads-builder.timer"
 	fi
 	if systemctl is-enabled --quiet noads-builder.path 2>/dev/null; then
-		echo "✓ noads-builder.path is enabled"
+		systemctl restart noads-builder.path
+		echo "✓ noads-builder.path is enabled and running"
 	else
 		echo "ℹ  Rebuild on request is not enabled. Enable with: systemctl enable --now noads-builder.path"
 	fi
