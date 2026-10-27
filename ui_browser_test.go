@@ -119,6 +119,14 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 const text = (sel) => (document.querySelector(sel) || {}).textContent || "";
 const click = (sel) => document.querySelector(sel).click();
 const row = (id) => '.source[data-source="' + id + '"] ';
+// visible reports whether an element is rendered (not hidden by itself or
+// an ancestor); clicking from a script works either way, so tests check it.
+const visible = (sel) => { const el = document.querySelector(sel); return !!el && el.offsetParent !== null; };
+// menuItems opens a menu and lists its visible items; the menu stays open.
+function menuItems(sel) {
+  click(sel + " .menu-btn");
+  return $$(sel + " .menu-list button").filter((b) => b.offsetParent !== null).map((b) => b.textContent).join("/");
+}
 async function check(domain) {
   document.getElementById("check-domain").value = domain;
   document.getElementById("check-form").requestSubmit();
@@ -238,18 +246,22 @@ func TestBrowserNamedLists(t *testing.T) {
     await fetch("/test/reload");
     out.checkAfter = await check("www.social.example");
 
+    out.pauseMenu = menuItems(row("social-media") + ".pause-menu");
     click(row("social-media") + '.pause-menu [data-min="5"]');
     await sleep(400);
     out.pausedPill = text(row("social-media") + ".pill");
-    out.resumeShown = !document.querySelector(row("social-media") + '[data-act="resume"]').hidden
-      && document.querySelector(row("social-media") + ".pause-menu").hidden;
+    out.resumeShown = visible(row("social-media") + '[data-act="resume"]') && !visible(row("social-media") + ".pause-menu");
     out.header = text("#state");
     out.checkPaused = await check("www.social.example");
     click(row("social-media") + '[data-act="resume"]');
     await sleep(400);
 
+    out.fixedMenu = menuItems(row("lists") + ".more-menu");
+    click("main h2"); // close it
+    out.listMenu = menuItems(row("social-media") + ".more-menu");
     click(row("social-media") + '[data-act="rename"]');
     await sleep(100);
+    out.menuClosedAfterItem = !visible(row("social-media") + ".more-menu .menu-list");
     out.renameOpen = document.getElementById("ask-dialog").open;
     document.getElementById("ask-input").value = "Blocked domains";
     document.getElementById("ask-form").requestSubmit();
@@ -260,6 +272,7 @@ func TestBrowserNamedLists(t *testing.T) {
     await sleep(400);
     out.tabsAfterRename = $$(".tabs:not(.pages) .tab-name").map((x) => x.textContent).join(",");
 
+    menuItems(row("social-media") + ".more-menu");
     click(row("social-media") + '[data-act="delete"]');
     await sleep(100);
     out.deleteText = text("#ask-text");
@@ -273,6 +286,16 @@ func TestBrowserNamedLists(t *testing.T) {
 	want(t, out, "saved", "Saved.")
 	want(t, out, "checkBefore", "is not blocked", "You added it to the “Social Media” list")
 	want(t, out, "checkAfter", "is blocked by the “Social Media” list")
+	if out["pauseMenu"] != "5 minutes/30 minutes/1 hour/4 hours/Until I resume" {
+		t.Errorf("pause menu = %q", out["pauseMenu"])
+	}
+	if out["fixedMenu"] != "Schedule…" {
+		t.Errorf("downloaded lists' menu = %q, want only Schedule…", out["fixedMenu"])
+	}
+	if out["listMenu"] != "Schedule…/Rename…/Delete…" {
+		t.Errorf("named list's menu = %q", out["listMenu"])
+	}
+	want(t, out, "menuClosedAfterItem", "true")
 	want(t, out, "pausedPill", "Paused until")
 	want(t, out, "resumeShown", "true")
 	want(t, out, "header", "Social Media paused")
@@ -299,6 +322,7 @@ func TestBrowserSchedule(t *testing.T) {
 	out := e.run(`
     const hhmm = (h) => String((new Date().getHours() + h + 24) % 24).padStart(2, "0") + ":00";
     async function schedule(fill) {
+      menuItems(row("games") + ".more-menu");
       click(row("games") + '[data-act="schedule"]');
       await sleep(100);
       fill(document.querySelector(row("games") + ".sched-editor"));
@@ -336,7 +360,8 @@ func TestBrowserSchedule(t *testing.T) {
     // Paused until resumed: amber "Paused", then Resume brings it back.
     click(row("games") + '.pause-menu [data-min="forever"]');
     await sleep(400);
-    out.forever = text(row("games") + ".pill") + "|" + document.querySelector(row("games") + ".pill").className;
+    out.forever = text(row("games") + ".pill") + "|" + document.querySelector(row("games") + ".pill").className
+      + "|" + visible(row("games") + '[data-act="resume"]') + "|" + visible(row("games") + ".pause-menu");
     click(row("games") + '[data-act="resume"]');
     await sleep(400);
     out.resumed = text(row("games") + ".pill");
@@ -349,7 +374,7 @@ func TestBrowserSchedule(t *testing.T) {
 	want(t, out, "onPill", "On until")
 	want(t, out, "checkOn", "is blocked by the “Games” list")
 	want(t, out, "invalid", "no days")
-	want(t, out, "forever", "Paused|pill warn")
+	want(t, out, "forever", "Paused|pill warn|true|false")
 	want(t, out, "resumed", "On until")
 }
 
