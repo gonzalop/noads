@@ -685,8 +685,11 @@ function renderBlocklists() {
     name.className = "list-url";
     const title = document.createElement("span");
     title.textContent = l.name || hostOf(l.url);
-    const url = document.createElement("span");
-    url.className = "small muted";
+    const url = document.createElement("a");
+    url.className = "small muted list-link";
+    url.href = l.url;
+    url.target = "_blank";
+    url.rel = "noopener noreferrer";
     url.textContent = l.url;
     name.append(title, url);
 
@@ -856,8 +859,12 @@ function renderSuggestedLists() {
       desc.style.margin = "2px 0 4px";
       desc.textContent = item.description;
 
-      const url = document.createElement("div");
-      url.className = "small muted";
+      const url = document.createElement("a");
+      url.className = "small muted list-link";
+      url.href = item.url;
+      url.target = "_blank";
+      url.rel = "noopener noreferrer";
+      url.style.display = "inline-block";
       url.style.overflowWrap = "anywhere";
       url.style.fontFamily = 'ui-monospace, "SF Mono", Menlo, monospace';
       url.style.fontSize = "12px";

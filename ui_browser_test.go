@@ -577,6 +577,9 @@ func TestBrowserSuggestedBlocklists(t *testing.T) {
 
     // Find an unadded list (e.g. OISD Big) and click Add
     const oisdRow = Array.from(items).find(el => el.textContent.includes("OISD Big"));
+    const oisdLink = oisdRow ? oisdRow.querySelector("a.list-link") : null;
+    out.oisdLinkHref = oisdLink ? oisdLink.href : "";
+    out.oisdLinkTarget = oisdLink ? oisdLink.target : "";
     const oisdBtn = oisdRow ? oisdRow.querySelector("button") : null;
     out.oisdInitial = oisdBtn ? oisdBtn.textContent : "";
     if (oisdBtn) oisdBtn.click();
@@ -585,6 +588,9 @@ func TestBrowserSuggestedBlocklists(t *testing.T) {
 
     // Check that it was added to bl-rows
     const blRow = document.querySelector('#bl-rows tr[data-url="https://big.oisd.nl"]');
+    const blLink = blRow ? blRow.querySelector("a.list-link") : null;
+    out.blLinkHref = blLink ? blLink.href : "";
+    out.blLinkTarget = blLink ? blLink.target : "";
     out.hasBlRow = blRow ? "true" : "false";
     out.dirty = !document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden ? "true" : "false";
     out.saveDisabledAfter = document.getElementById("bl-save-rebuild").disabled ? "true" : "false";
@@ -598,7 +604,11 @@ func TestBrowserSuggestedBlocklists(t *testing.T) {
 	want(t, out, "defAdded", "Added")
 	want(t, out, "oisdInitial", "Add")
 	want(t, out, "oisdAfter", "Added")
+	want(t, out, "oisdLinkHref", "https://big.oisd.nl")
+	want(t, out, "oisdLinkTarget", "_blank")
 	want(t, out, "hasBlRow", "true")
+	want(t, out, "blLinkHref", "https://big.oisd.nl")
+	want(t, out, "blLinkTarget", "_blank")
 	want(t, out, "dirty", "true")
 	want(t, out, "saveDisabledAfter", "false")
 	want(t, out, "dialogClosed", "true")
