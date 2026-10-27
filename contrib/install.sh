@@ -59,7 +59,7 @@ install -d -m 0755 /usr/local/bin
 install -m 0755 "$DIR/bin/noads-builder" "$BIN"
 echo "✓ Installed $BIN"
 
-# 2. State directory, owned by coredns so CoreDNS can edit extra.domains and
+# 2. State directory, owned by coredns so CoreDNS can edit the domain lists and
 #    request rebuilds. systemd's StateDirectory= would create it too, but only
 #    on the first build.
 if id coredns >/dev/null 2>&1; then
@@ -68,7 +68,7 @@ else
 	install -d -m 0755 "$STATE"
 	echo "⚠  User coredns does not exist; create it and chown $STATE to it"
 fi
-echo "✓ Created $STATE (extra.domains goes here)"
+echo "✓ Created $STATE (extra.domains and allow.domains go here)"
 # extra.domains used to live in /etc/coredns/noads. Copy it once; the old
 # file is left in place but no longer read.
 if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then

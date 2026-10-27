@@ -6,8 +6,11 @@
 
 -   **Fast Lookups**: Uses a packed Trie structure for O(L) lookup time where L is the number of labels.
 -   **Wildcard Support**: Ability to block a domain and all its subdomains using `*.domain.com`.
+-   **Allowlist**: Domains in `allow.domains` are never blocked, even below a wildcard block.
+-   **Web Interface**: Optional local admin page to edit your block and allow lists, rebuild, pause blocking and see recent blocks.
 -   **Binary Format**: Supports loading a pre-compiled binary blocklist for near-instant startup.
 -   **Metrics**: Prometheus metrics for blocked and refused requests.
+-   **Weekly Rebuilds**: systemd units to rebuild the blocklist on a timer or on request.
 
 ## How it works
 
@@ -20,7 +23,7 @@
 A Go-based builder tool is provided in `cmd/builder` to fetch blocklists and compile them into the binary Trie format.
 
 To use the builder:
-1.  Ensure you have `extra.domains` in the project root or the `noads` directory.
+1.  Optionally, put your own domains to block in `extra.domains` and domains never to block in `allow.domains`, in the project root or the `noads` directory.
 2.  Run the builder:
     ```bash
     go run cmd/builder/main.go
@@ -121,13 +124,15 @@ Example:
 
 `noads` exposes the following Prometheus metrics:
 
--   `coredns_noads_blocked_requests_total`: The total number of blocked requests.
--   `coredns_noads_refused_requests_total`: The total number of refused requests (for non-A/AAAA queries).
--   `coredns_noads_reload_timestamp_seconds`: The timestamp of the last blocklist reload.
+-   `coredns_noads_blocked_count_total`: The total number of blocked requests.
+-   `coredns_noads_refused_count_total{qclass,qtype}`: The total number of refused requests (blocked names queried with a type other than A/AAAA).
+-   `coredns_noads_last_update_time_seconds`: Unix time of the last blocklist load.
+
+Queries let through while blocking is paused are not counted.
 
 ## Usage
 
-Create a directory and populate it with text files containing the domains you want to block, one domain per line. For example:
+The usual setup is the builder writing `baddomains.bin` (see above). Without it, `noads` loads text files instead: create a directory and populate it with text files containing the domains you want to block, one domain per line. For example:
 
 `/var/lib/coredns/noads/ads.txt`:
 ```
@@ -135,6 +140,8 @@ ad.doubleclick.net
 ads.google.com
 ...
 ```
+
+Text files are a fallback: they are only read when `baddomains.bin` is missing or unreadable, and `allow.domains` does not apply to them.
 
 ## Building and Testing
 
