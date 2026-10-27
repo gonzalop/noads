@@ -549,7 +549,11 @@ func TestBrowserListChanged(t *testing.T) {
     const cell = document.querySelector('#bl-rows tr[data-url="`+url+`"] .result');
     out.text = cell.firstChild.textContent + "|" + cell.lastElementChild.textContent;
     out.title = cell.title;
+    // Each line fits on one line on a desktop-width page.
+    const lines = (node) => { const r = document.createRange(); r.selectNodeContents(node); return r.getClientRects().length; };
+    out.wraps = lines(cell.firstChild) + "|" + lines(cell.lastElementChild);
 `, "", 4*time.Second)
 	want(t, out, "text", "1,234 domains|Changed 3 days ago")
+	want(t, out, "wraps", "1|1")
 	want(t, out, "title", "Content last changed")
 }
