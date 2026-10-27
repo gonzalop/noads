@@ -231,7 +231,15 @@ function renderSources(s) {
   const key = s.sources.map((x) => x.id + "=" + x.name).join("|");
   if (key !== rowsKey) {
     rowsKey = key;
-    $("source-rows").replaceChildren(...s.sources.map(sourceRow));
+    // The sources that always exist first, then the user's lists.
+    const heading = document.createElement("h3");
+    heading.className = "group";
+    heading.textContent = "Your lists";
+    $("source-rows").replaceChildren(
+      ...s.sources.filter((x) => x.kind !== "list").map(sourceRow),
+      heading,
+      ...s.sources.filter((x) => x.kind === "list").map(sourceRow),
+    );
   }
   for (const src of s.sources) {
     const row = document.querySelector('.source[data-source="' + src.id + '"]');
@@ -500,11 +508,12 @@ function makeEditor(panel, id) {
 
 makeEditor(document.querySelector('.panel[data-list="allow"]'), "allow");
 
-// syncEditors adds a tab and editor for each named list, in order before
-// "Allowed domains", renames tabs and removes those of deleted lists.
+// syncEditors adds a tab and editor for each named list after the fixed
+// tabs, in the order of the Sources rows, renames tabs and removes those
+// of deleted lists.
 function syncEditors(s) {
   const named = s.sources.filter((x) => x.kind === "list");
-  const allowTab = document.querySelector('.tab[data-tab="allow"]');
+  const tabBar = document.querySelector('.tab[data-tab="allow"]').parentElement;
   const allowPanel = editors.allow.panel;
   for (const src of named) {
     let tab = document.querySelector('.tab[data-tab="' + src.id + '"]');
@@ -515,16 +524,13 @@ function syncEditors(s) {
       const panel = $("list-panel-tpl").content.firstElementChild.cloneNode(true);
       panel.dataset.list = src.id;
       panel.hidden = true;
-      allowTab.before(tab);
-      allowPanel.before(panel);
+      tabBar.append(tab); // before makeEditor, which looks up the tab
+      allowPanel.after(panel);
       loadList(makeEditor(panel, src.id));
-      if (pendingTab === src.id) showTab(src.id);
     }
+    tabBar.append(tab); // appending again keeps the tabs in source order
+    if (pendingTab === src.id) showTab(src.id);
     tab.querySelector(".tab-name").textContent = src.name;
-  }
-  // On page load, or if the shown list was deleted, open the first list.
-  if (pendingTab && (pendingTab === "first" || !named.some((x) => x.id === pendingTab))) {
-    showTab(named.length ? named[0].id : "allow");
   }
   for (const id of Object.keys(editors)) {
     if (id === "allow" || named.some((x) => x.id === id)) continue;
@@ -577,10 +583,8 @@ for (const tab of document.querySelectorAll(".tab")) {
   tab.addEventListener("click", () => showTab(tab.dataset.tab));
 }
 
-// The page always opens on the first list; named lists' tabs appear with
-// the first status, so show the allowlist until then.
-showTab("allow");
-pendingTab = "first";
+// The page always opens on the first tab.
+showTab(firstListTab());
 
 async function saveList(ed) {
   const { ok, status, data } = await api("PUT", "/api/lists/" + ed.name, {

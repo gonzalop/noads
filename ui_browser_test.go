@@ -194,8 +194,10 @@ func TestBrowserLoads(t *testing.T) {
 	out := e.run(`
     out.pill = text("#state");
     out.rows = $$("#source-rows .src-name").map((x) => x.textContent).join(",");
+    out.groups = [...document.getElementById("source-rows").children].map((x) => x.classList.contains("group") ? "group" : "source").join(",");
     out.tab = $$(".tabs:not(.pages) .tab").filter((x) => x.getAttribute("aria-selected") === "true").map((x) => x.dataset.tab).join();
     out.panel = $$(".panel").filter((x) => !x.hidden).map((x) => x.dataset.list).join();
+    out.tabOrder = $$(".tabs:not(.pages) .tab").map((x) => x.dataset.tab).join();
     out.page = $$(".page").filter((x) => !x.hidden).map((x) => x.dataset.page).join();
     // Menus open on click and close with Escape or a click elsewhere.
     click("#header-pause");
@@ -216,9 +218,13 @@ func TestBrowserLoads(t *testing.T) {
     out.buildInTab = document.getElementById("built").closest(".panel").dataset.list;
 `, "", 4*time.Second)
 	want(t, out, "pill", "Blocking")
-	want(t, out, "rows", "Downloaded lists,Blocked domains,Allowed domains")
-	want(t, out, "tab", "blocked")
-	want(t, out, "panel", "blocked")
+	want(t, out, "rows", "Downloaded lists,Allowed domains,Blocked domains")
+	want(t, out, "groups", "source,source,group,source")
+	want(t, out, "tab", "blocklists")
+	want(t, out, "panel", "blocklists")
+	if out["tabOrder"] != "blocklists,allow,blocked" {
+		t.Errorf("tab order = %q, want the order of the Sources rows", out["tabOrder"])
+	}
 	want(t, out, "page", "config")
 	want(t, out, "menuOpen", "true")
 	want(t, out, "menuClosed", "true")
@@ -270,7 +276,7 @@ func TestBrowserNamedLists(t *testing.T) {
     document.getElementById("ask-input").value = "Social";
     document.getElementById("ask-form").requestSubmit();
     await sleep(400);
-    out.tabsAfterRename = $$(".tabs:not(.pages) .tab-name").map((x) => x.textContent).join(",");
+    out.tabsAfterRename = $$(".tabs:not(.pages) .tab").map((x) => x.firstChild.textContent).join(",");
 
     menuItems(row("social-media") + ".more-menu");
     click(row("social-media") + '[data-act="delete"]');
@@ -302,10 +308,10 @@ func TestBrowserNamedLists(t *testing.T) {
 	want(t, out, "checkPaused", "has it, but it is paused")
 	want(t, out, "renameOpen", "true")
 	want(t, out, "renameTaken", "already a list called")
-	want(t, out, "tabsAfterRename", "Blocked domains,Social")
+	want(t, out, "tabsAfterRename", "Downloaded lists,Allowed domains,Blocked domains,Social")
 	want(t, out, "deleteText", "Delete the list “Social”", "1 entry")
 	want(t, out, "deleteFocus", "ask-cancel")
-	want(t, out, "rowsAfterDelete", "Downloaded lists,Blocked domains,Allowed domains")
+	want(t, out, "rowsAfterDelete", "Downloaded lists,Allowed domains,Blocked domains")
 	if _, err := os.Stat(filepath.Join(e.dir, listsDir, "social-media.domains")); !os.IsNotExist(err) {
 		t.Error("the deleted list's file still exists")
 	}

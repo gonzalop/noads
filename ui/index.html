@@ -63,6 +63,7 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 .source { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center;
   row-gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
 .source .pill { justify-self: start; text-align: center; white-space: nowrap; }
+#source-rows .group { grid-column: 1 / -1; margin: 18px 0 2px; font-size: 15px; }
 .src-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .source .sched-editor { grid-column: 1 / -1; }
 @media (max-width: 560px) {
@@ -170,8 +171,8 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 
     <section>
       <div class="tabs" role="tablist">
-        <button class="tab" role="tab" data-tab="allow">Allowed domains<span class="dirty" hidden> •</span></button>
         <button class="tab" role="tab" data-tab="blocklists">Downloaded lists<span class="dirty" hidden> •</span></button>
+        <button class="tab" role="tab" data-tab="allow">Allowed domains<span class="dirty" hidden> •</span></button>
       </div>
       <div class="panel list" data-list="allow" role="tabpanel">
         <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. <span class="reload-note"></span></p>
