@@ -505,6 +505,7 @@ $("bl-revert").addEventListener("click", () => { loadBlocklists(); setMsg($("bl-
 
 // recentLast is the id of the newest row shown, or -1 before the first load.
 let recentLast = -1;
+let recentCleared = 0; // clear_id when the rows were loaded
 
 function recentRow(e) {
   const tr = document.createElement("tr");
@@ -560,14 +561,15 @@ async function refreshRecent() {
   const { ok, data } = await api("GET", "/api/recent?after=" + Math.max(recentLast, 0)).catch(() => ({ ok: false }));
   if (!ok) return;
   const body = $("recent");
-  if (data.last_id < recentLast) {
-    // CoreDNS restarted and its ids started over.
+  if (recentLast >= 0 && (data.last_id < recentLast || data.clear_id !== recentCleared)) {
+    // CoreDNS restarted (its ids started over) or the list was cleared.
     recentLast = -1;
     body.textContent = "";
     return refreshRecent();
   }
   const first = recentLast < 0;
   recentLast = data.last_id;
+  recentCleared = data.clear_id;
   if (!first && currentPage !== "recent" && data.entries.length) {
     unseen += data.entries.length;
     $("unseen").textContent = unseen > 99 ? "99+" : String(unseen);
@@ -588,6 +590,7 @@ async function refreshRecent() {
     while (body.rows.length > data.size) body.lastElementChild.remove();
   }
   $("recent-empty").hidden = body.rows.length > 0;
+  $("recent-empty").textContent = recentCleared ? "Nothing blocked since the list was cleared." : "Nothing blocked since CoreDNS started.";
 }
 
 // copyText copies to the clipboard. The Clipboard API needs a secure page
@@ -643,6 +646,12 @@ window.addEventListener("hashchange", () => showPage(location.hash.slice(1)));
   }
   showPage(first);
 }
+
+$("recent-clear").addEventListener("click", async () => {
+  const { ok, data } = await api("POST", "/api/recent/clear");
+  if (!ok) return alert("Failed: " + (data && data.error));
+  refreshRecent(); // sees the new clear_id and empties the table
+});
 
 function tick() {
   if (document.hidden) return; // nothing to update while the tab is in the background

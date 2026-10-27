@@ -118,7 +118,7 @@ With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a 
 -   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. Before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
 -   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
 -   check whether a domain is blocked, by which source, and why a list that has it does not apply (paused, off, or not reloaded yet);
--   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds; click a domain to check it, or copy it to paste into a list.
+-   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds; click a domain to check it, or copy it to paste into a list. Clear empties the list for everyone viewing it.
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
 

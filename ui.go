@@ -114,6 +114,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("POST /api/sources/{source}", u.handleSource)
 	mux.HandleFunc("GET /api/check", u.handleCheck)
 	mux.HandleFunc("GET /api/recent", u.handleRecent)
+	mux.HandleFunc("POST /api/recent/clear", u.handleClearRecent)
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
 }
@@ -549,15 +550,23 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 // handleRecent returns the blocked queries newer than ?after= (an id from a
 // previous response), newest first, so the page can add only new rows.
 // LastID is the newest id; if it is lower than an id the page has seen,
-// CoreDNS restarted and the page should start over.
+// CoreDNS restarted and the page should start over. ClearID changes when
+// the list is cleared, which also means starting over.
 func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
-	entries, last := u.na.recent.since(after)
+	entries, last, cleared := u.na.recent.since(after)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"last_id": last,
-		"size":    len(u.na.recent.buf),
-		"entries": entries,
+		"last_id":  last,
+		"clear_id": cleared,
+		"size":     len(u.na.recent.buf),
+		"entries":  entries,
 	})
+}
+
+// handleClearRecent empties the recently blocked list for every viewer.
+func (u *webUI) handleClearRecent(w http.ResponseWriter, r *http.Request) {
+	u.na.recent.clear()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 type recentEntry struct {
@@ -576,6 +585,9 @@ type recentLog struct {
 	next int
 	full bool
 	seq  uint64 // id of the newest entry
+	// clearID is seq at the last clear (0 if never), so pages can tell
+	// that their rows were cleared.
+	clearID uint64
 }
 
 func newRecentLog(n int) *recentLog { return &recentLog{buf: make([]recentEntry, n)} }
@@ -599,9 +611,18 @@ func (l *recentLog) add(name string, qtype uint16, client net.Addr, by source) {
 	l.mu.Unlock()
 }
 
+// clear forgets all entries. Ids keep increasing.
+func (l *recentLog) clear() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	clear(l.buf)
+	l.next, l.full = 0, false
+	l.clearID = l.seq
+}
+
 // since returns the logged queries with an id above after, newest first,
-// and the id of the newest one.
-func (l *recentLog) since(after uint64) ([]recentEntry, uint64) {
+// the id of the newest one and the clear id.
+func (l *recentLog) since(after uint64) ([]recentEntry, uint64, uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n := l.next
@@ -616,7 +637,7 @@ func (l *recentLog) since(after uint64) ([]recentEntry, uint64) {
 		}
 		out = append(out, e)
 	}
-	return out, l.seq
+	return out, l.seq, l.clearID
 }
 
 // --- helpers ---
