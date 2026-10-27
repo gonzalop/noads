@@ -36,16 +36,19 @@ To use the builder:
 Flags:
 
 -   `-o <path>`: output file (default `baddomains.bin`). It is written atomically (temp file + rename) with mode `0644`.
+-   `-lists <path>`: a `blocklists.json` with the lists to download (normally edited from the web UI). If the file exists it is used and `-url` is ignored; if it does not, `-url` or the built-in defaults are used. Format: `{"lists": [{"url": "https://…", "name": "optional", "disabled": false}]}`.
 -   `-url <url>`: blocklist to download. Repeat for several lists. If given, it replaces the built-in default lists.
 -   `-extra <path>`: also compile the domains in this file into the output (default: none).
 -   `-allow <path>`: exempt the domains in this file, in the same format (default: none). An allowed domain wins over every list: `cdn.example.com` is unblocked even if a list has `*.example.com`, and `*.example.com` in the allowlist unblocks `example.com` and all its subdomains.
 
 The `noads` plugin reads `extra.domains` and `allow.domains` itself (see [Your own lists](#your-own-lists)), so the provided units do not pass `-extra` or `-allow`; baking the lists in would stop the plugin from pausing or turning them off. Use these flags only when the output is used without the plugin. For both, a missing file is skipped and a file that exists but cannot be read fails the build.
--   `-status <path>`: write a JSON summary of the run (`version`, `started`, `finished`, `ok`, `error`, `entries`, `allowed`, `nodes`) to this file, atomically. It is written whether the build succeeds or fails.
+-   `-status <path>`: write a JSON summary of the run (`version`, `started`, `finished`, `ok`, `error`, `entries`, `allowed`, `nodes`, `config`, and per list in `lists`: `url`, `entries`, `status`, `error`) to this file, atomically. It is written whether the build succeeds or fails.
 -   `-cache <dir>`: download cache directory (default `tmp/cache`). Uses ETags to avoid re-downloading unchanged lists.
 -   `-version`: print the version and exit.
 
-If any list fails to download or parse, the builder exits with an error and leaves the existing output file untouched.
+If a list fails to download, the builder uses its cached copy from the last successful download and reports it as `stale`. If there is no cached copy, or a list cannot be parsed, the builder exits with an error and leaves the existing output file untouched.
+
+Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` followed by one or more domains, or `||domain^`. Text after `#` is a comment, as are lines starting with `!`. Anything that is not a valid host name (only letters, digits, `-` and `_` in each label) is skipped.
 
 ### Weekly rebuild with systemd
 
@@ -54,6 +57,7 @@ If any list fails to download or parse, the builder exits with an error and leav
 -   `baddomains.bin`: the compiled downloaded lists.
 -   `extra.domains`, `allow.domains`: your own lists, read by CoreDNS (see [Your own lists](#your-own-lists)). Older installs kept `extra.domains` in `/etc/coredns/noads`; `install.sh` copies it over once.
 -   `sources.json`: which sources the web UI turned off or paused, and until when.
+-   `blocklists.json`: the lists to download, edited from the web UI (see `-lists`).
 -   `last-build.json`: the result of the last build (see `-status`).
 -   `rebuild.request`: touching this file starts a rebuild through `noads-builder.path`, so anything running as `coredns` can request one without root (`touch /var/lib/coredns/noads/rebuild.request`). A request made while a build is running does not start another one.
 
@@ -111,13 +115,14 @@ With `ui` set, CoreDNS serves a small admin page at `http://<address>/`. From it
 -   see when the blocklist was built and loaded, and how the last build went (from `last-build.json`);
 -   edit `allow.domains` and `extra.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
 -   pause all blocking, or pause or turn off each source on its own. Pauses last up to 24 hours;
+-   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. Before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
 -   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
 -   check whether a domain is blocked, by which source, and why a list that has it does not apply (paused, off, or not reloaded yet);
 -   see the last 200 blocked queries, kept only in memory, and add any of them to the allowlist with one click.
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
 
-There is no login. Anyone who can reach the address can change your blocklist and pause blocking, so keep the default loopback address (use an SSH tunnel to reach it remotely) unless you trust your network; CoreDNS logs a warning when it listens elsewhere. Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
+There is no login. Anyone who can reach the address can change your blocklist, pause blocking, and make CoreDNS download any http(s) URL (including addresses on your network) through the list check, so keep the default loopback address (use an SSH tunnel to reach it remotely) unless you trust your network; CoreDNS logs a warning when it listens elsewhere. Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
 
 Example:
 

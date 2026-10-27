@@ -113,6 +113,7 @@ async function refreshStatus() {
   }
   lastStatus = data;
   renderSources(data);
+  updateBlResults(data);
 
   const bl = data.blocklist;
   $("built").textContent = when(bl.built_at);
@@ -285,7 +286,10 @@ for (const tab of document.querySelectorAll(".tab")) {
 }
 
 let firstTab = "block";
-try { if (localStorage.getItem("noads-tab") === "allow") firstTab = "allow"; } catch (e) { /* storage unavailable */ }
+try {
+  const saved = localStorage.getItem("noads-tab");
+  if (document.querySelector('.tab[data-tab="' + saved + '"]')) firstTab = saved;
+} catch (e) { /* storage unavailable */ }
 showTab(firstTab);
 
 async function saveList(ed) {
@@ -333,8 +337,172 @@ function addToList(ed, domain) {
 }
 
 window.addEventListener("beforeunload", (ev) => {
-  if (Object.values(editors).some((ed) => ed.area.value !== ed.saved)) ev.preventDefault();
+  if (Object.values(editors).some((ed) => ed.area.value !== ed.saved) || blDirty()) ev.preventDefault();
 });
+
+// --- downloaded lists (blocklists.json) ---
+
+const bl = { lists: [], saved: "[]", version: "", source: "" };
+
+function blDirty() { return JSON.stringify(bl.lists) !== bl.saved; }
+
+function blMarkDirty() {
+  document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden = !blDirty();
+}
+
+async function loadBlocklists() {
+  const { ok, data } = await api("GET", "/api/blocklists");
+  if (!ok) return setMsg($("bl-msg"), "bad", "Could not load: " + (data && data.error));
+  bl.lists = data.lists;
+  bl.saved = JSON.stringify(data.lists);
+  bl.version = data.version;
+  bl.source = data.source;
+  renderBlocklists();
+}
+
+function hostOf(url) {
+  try { return new URL(url).host; } catch (e) { return url; }
+}
+
+function renderBlocklists() {
+  $("bl-source").textContent = {
+    defaults: "Showing the built-in defaults; saving stores them in blocklists.json.",
+    flags: "Showing the lists from the builder's -url flags; once saved here, blocklists.json replaces them.",
+  }[bl.source] || "";
+  const body = $("bl-rows");
+  body.textContent = "";
+  if (bl.lists.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 4;
+    td.className = "small muted";
+    td.textContent = "No lists: the builder will not download anything.";
+    tr.append(td);
+    body.append(tr);
+  }
+  bl.lists.forEach((l, i) => {
+    const tr = document.createElement("tr");
+    tr.dataset.url = l.url;
+
+    const on = document.createElement("td");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = !l.disabled;
+    box.setAttribute("aria-label", "Download " + (l.name || l.url));
+    box.addEventListener("change", () => {
+      if (box.checked) delete l.disabled; else l.disabled = true;
+      blMarkDirty();
+    });
+    on.append(box);
+
+    const name = document.createElement("td");
+    name.className = "list-url";
+    const title = document.createElement("span");
+    title.textContent = l.name || hostOf(l.url);
+    const url = document.createElement("span");
+    url.className = "small muted";
+    url.textContent = l.url;
+    name.append(title, url);
+
+    const result = document.createElement("td");
+    result.className = "hide-sm small result";
+
+    const act = document.createElement("td");
+    const rm = document.createElement("button");
+    rm.textContent = "Remove";
+    rm.addEventListener("click", () => {
+      bl.lists.splice(i, 1);
+      renderBlocklists();
+      blMarkDirty();
+    });
+    act.append(rm);
+
+    tr.append(on, name, result, act);
+    body.append(tr);
+  });
+  blMarkDirty();
+  if (lastStatus) updateBlResults(lastStatus);
+}
+
+// updateBlResults fills the "Last build" column from last-build.json.
+function updateBlResults(s) {
+  const results = {};
+  for (const r of (s.last_build && s.last_build.lists) || []) results[r.url] = r;
+  for (const tr of $("bl-rows").rows) {
+    const cell = tr.querySelector(".result");
+    if (!cell) continue;
+    const r = results[tr.dataset.url];
+    let text = "Not built yet", cls = "muted";
+    if (r) {
+      const n = r.entries.toLocaleString() + " domains";
+      ({ text, cls } = {
+        ok: { text: n, cls: "ok-text" },
+        not_modified: { text: n + " (unchanged)", cls: "ok-text" },
+        stale: { text: n + " from cache: " + r.error, cls: "warn-text" },
+        error: { text: "Failed: " + r.error, cls: "bad-text" },
+      }[r.status] || { text: r.status, cls: "" });
+    }
+    cell.textContent = text;
+    cell.className = "hide-sm small result " + cls;
+  }
+}
+
+$("bl-add").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const el = $("bl-check-msg");
+  const url = $("bl-url").value.trim();
+  const name = $("bl-name").value.trim();
+  if (!url) return;
+  if (bl.lists.some((l) => l.url === url)) return setMsg(el, "warn", "That list is already in the table.");
+  $("bl-check").disabled = true;
+  setMsg(el, "", "Downloading and checking the list…");
+  const { ok, data } = await api("POST", "/api/blocklists/check", { url }).catch(() => ({ ok: false, data: null }));
+  $("bl-check").disabled = false;
+  if (!ok) return setMsg(el, "bad", "Not added: " + ((data && data.error) || "the check failed"));
+
+  const size = data.bytes >= 1 << 20 ? (data.bytes / (1 << 20)).toFixed(1) + " MB" : Math.ceil(data.bytes / 1024) + " KB";
+  let text = data.domains.toLocaleString() + " domains in " + size;
+  if (data.rejected) text += "; " + data.rejected.toLocaleString() + (data.rejected === 1 ? " line" : " lines")
+    + " skipped (e.g. " + data.samples.slice(0, 2).join(", ") + ")";
+  text += ".";
+  if (data.domains === 0) {
+    return setMsg(el, "bad", "Not added: no domains found" + (data.looks_like_html ? "; it looks like a web page, not a list." : "."));
+  }
+  setMsg(el, data.looks_like_html || data.rejected > data.domains ? "warn" : "ok", text
+    + (data.looks_like_html ? " It looks like a web page; check the URL." : ""));
+  const add = document.createElement("button");
+  add.textContent = "Add";
+  add.style.marginLeft = "8px";
+  add.addEventListener("click", () => {
+    const l = { url };
+    if (name) l.name = name;
+    bl.lists.push(l);
+    renderBlocklists();
+    $("bl-url").value = "";
+    $("bl-name").value = "";
+    setMsg(el, "warn", "Added. Save to keep it.");
+  });
+  el.append(add);
+});
+
+async function saveBlocklists(rebuild) {
+  const el = $("bl-msg");
+  const { ok, status, data } = await api("PUT", "/api/blocklists", { lists: bl.lists, version: bl.version, rebuild });
+  if (!ok) return setMsg(el, "bad", (data && data.error) || "Save failed (HTTP " + status + ")");
+  bl.lists = data.lists;
+  bl.saved = JSON.stringify(data.lists);
+  bl.version = data.version;
+  bl.source = data.source;
+  renderBlocklists();
+  const text = rebuild ? "Saved. Rebuild requested." : "Saved. Changes apply after a rebuild.";
+  setMsg(el, "ok", text);
+  setTimeout(() => { if (el.textContent === text) setMsg(el, "", ""); }, 4000);
+  refreshStatus();
+}
+
+$("bl-save").addEventListener("click", () => saveBlocklists(false));
+$("bl-save-rebuild").addEventListener("click", () => saveBlocklists(true));
+$("bl-revert").addEventListener("click", () => { loadBlocklists(); setMsg($("bl-msg"), "", ""); setMsg($("bl-check-msg"), "", ""); });
 
 // --- recently blocked ---
 
@@ -406,5 +574,6 @@ document.addEventListener("visibilitychange", tick);
 
 refreshStatus();
 Object.values(editors).forEach(loadList);
+loadBlocklists();
 refreshRecent();
 setInterval(tick, 5000);

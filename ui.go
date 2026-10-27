@@ -43,12 +43,13 @@ type webUI struct {
 	dir   string
 	hosts map[string]bool // host names accepted besides IPs and localhost
 
-	mu  sync.Mutex // serializes changes to extra.domains
-	srv *http.Server
+	mu       sync.Mutex    // serializes changes to the files the UI writes
+	checking chan struct{} // holds a token while a blocklist is checked
+	srv      *http.Server
 }
 
 func newWebUI(na *NoAds, dir string) *webUI {
-	u := &webUI{na: na, dir: dir, hosts: map[string]bool{"localhost": true}}
+	u := &webUI{na: na, dir: dir, hosts: map[string]bool{"localhost": true}, checking: make(chan struct{}, 1)}
 	if hn, err := os.Hostname(); err == nil {
 		hn = strings.ToLower(hn)
 		u.hosts[hn] = true
@@ -106,6 +107,9 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /api/lists/{list}", u.handleGetList)
 	mux.HandleFunc("PUT /api/lists/{list}", u.handlePutList)
 	mux.HandleFunc("POST /api/rebuild", u.handleRebuild)
+	mux.HandleFunc("GET /api/blocklists", u.handleGetBlocklists)
+	mux.HandleFunc("PUT /api/blocklists", u.handlePutBlocklists)
+	mux.HandleFunc("POST /api/blocklists/check", u.handleCheckBlocklist)
 	mux.HandleFunc("POST /api/pause", u.handlePause)
 	mux.HandleFunc("POST /api/sources/{source}", u.handleSource)
 	mux.HandleFunc("GET /api/check", u.handleCheck)

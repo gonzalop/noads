@@ -14,10 +14,13 @@ CacheDirectory=noads
 ExecStart=/usr/local/bin/noads-builder \
     -o /var/lib/coredns/noads/baddomains.bin \
     -cache /var/cache/noads \
-    -status /var/lib/coredns/noads/last-build.json
+    -status /var/lib/coredns/noads/last-build.json \
+    -lists /var/lib/coredns/noads/blocklists.json
 # extra.domains and allow.domains are read by CoreDNS directly, so they are
 # not passed here.
-# To replace the default blocklists, add one -url per list, e.g.:
+# The lists to download are managed from the web UI, which saves them in
+# blocklists.json. Until that file exists, the built-in defaults are used,
+# or the -url flags if you add them in a drop-in:
 #   -url https://example.com/list1.txt -url https://example.com/list2.txt
 
 # Hardening

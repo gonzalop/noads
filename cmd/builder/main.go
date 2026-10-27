@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,16 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gonzalop/noads/blocklists"
 	"github.com/gonzalop/noads/trie"
 )
-
-var defaultLists = []string{
-	"https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews/hosts",
-	"https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
-	// "https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/hosts/pro-compressed.txt",
-	// "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt",
-	"https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.plus.txt",
-}
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
@@ -37,8 +31,9 @@ func main() {
 	allowPath := flag.String("allow", "", "file with domains never to block (default: none)")
 	cacheDir := flag.String("cache", "tmp/cache", "download cache directory")
 	statusPath := flag.String("status", "", "write a JSON summary of this run to this file")
+	listsPath := flag.String("lists", "", "blocklists.json with the lists to download; if it exists it replaces -url and the defaults")
 	var urls []string
-	flag.Func("url", "blocklist URL to download (repeatable; replaces the default list)", func(s string) error {
+	flag.Func("url", "blocklist URL to download (repeatable; replaces the default lists)", func(s string) error {
 		urls = append(urls, s)
 		return nil
 	})
@@ -47,12 +42,13 @@ func main() {
 		fmt.Println(version)
 		return
 	}
-	if len(urls) == 0 {
-		urls = defaultLists
-	}
 
 	st := buildStatus{Version: version, Started: time.Now().UTC()}
-	err := build(&st, *outFile, *extraPath, *allowPath, *cacheDir, urls)
+	lists, config, err := resolveLists(*listsPath, urls)
+	st.Config = config
+	if err == nil {
+		err = build(&st, *outFile, *extraPath, *allowPath, *cacheDir, lists)
+	}
 	st.Finished = time.Now().UTC()
 	st.OK = err == nil
 	if err != nil {
@@ -82,9 +78,53 @@ type buildStatus struct {
 	// Allowed is the number of entries in the allowlist.
 	Allowed int `json:"allowed"`
 	Nodes   int `json:"nodes"`
+	// Config says where the lists came from: "file" (-lists), "flags"
+	// (-url) or "defaults".
+	Config string       `json:"config"`
+	Lists  []listResult `json:"lists"`
 }
 
-func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, urls []string) error {
+// listResult is the outcome for one downloaded list.
+type listResult struct {
+	URL     string `json:"url"`
+	Name    string `json:"name,omitempty"`
+	Entries int    `json:"entries"`
+	// Status is "ok" (downloaded), "not_modified" (cache still current),
+	// "stale" (download failed, the cached copy was used) or "error".
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+// resolveLists picks the lists to download: blocklists.json if it exists,
+// else the -url flags, else the defaults.
+func resolveLists(listsPath string, urls []string) ([]blocklists.List, string, error) {
+	if listsPath != "" {
+		lists, err := blocklists.Load(listsPath)
+		if err == nil {
+			if len(urls) > 0 {
+				fmt.Printf("Warning: %s exists, ignoring -url flags\n", listsPath)
+			}
+			enabled := blocklists.Enabled(lists)
+			if len(enabled) == 0 {
+				fmt.Printf("Warning: no enabled lists in %s\n", listsPath)
+			}
+			return enabled, "file", nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, "file", err
+		}
+	}
+	if len(urls) > 0 {
+		var lists []blocklists.List
+		for _, u := range urls {
+			lists = append(lists, blocklists.List{URL: u})
+		}
+		return lists, "flags", blocklists.Validate(lists)
+	}
+	return blocklists.Default, "defaults", nil
+}
+
+func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, lists []blocklists.List) error {
 	builder := trie.NewBuilder()
 
 	var n int
@@ -117,22 +157,39 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, urls
 		st.Entries += n
 	}
 
-	// Fetch and parse lists. Any failure aborts so a partial list never
-	// replaces a good one.
+	// Fetch and parse lists. A list that fails to download falls back to
+	// its cached copy; without one the build fails, so a missing list
+	// never replaces a good blocklist.
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return fmt.Errorf("creating cache dir: %w", err)
 	}
-	for _, url := range urls {
-		fmt.Printf("Fetching %s...\n", url)
-		data, err := fetchWithCache(url, cacheDir)
+	for _, l := range lists {
+		res := listResult{URL: l.URL, Name: l.Name, Status: "ok"}
+		fmt.Printf("Fetching %s...\n", l.URL)
+		data, notModified, err := fetchWithCache(l.URL, cacheDir)
+		if notModified {
+			res.Status = "not_modified"
+		}
 		if err != nil {
-			return fmt.Errorf("fetching %s: %w", url, err)
+			cached, cerr := os.Open(cachePath(l.URL, cacheDir))
+			if cerr != nil {
+				res.Status, res.Error = "error", err.Error()
+				st.Lists = append(st.Lists, res)
+				return fmt.Errorf("fetching %s: %w (and no cached copy)", l.URL, err)
+			}
+			fmt.Printf("  Download failed (%v), using the cached copy\n", err)
+			res.Status, res.Error = "stale", err.Error()
+			data = cached
 		}
 		n, err := parseHosts(builder, data)
 		data.Close()
 		if err != nil {
-			return fmt.Errorf("parsing %s: %w", url, err)
+			res.Status, res.Error = "error", err.Error()
+			st.Lists = append(st.Lists, res)
+			return fmt.Errorf("parsing %s: %w", l.URL, err)
 		}
+		res.Entries = n
+		st.Lists = append(st.Lists, res)
 		st.Entries += n
 	}
 
@@ -210,14 +267,20 @@ func (r readerTo) WriteTo(w io.Writer) (int64, error) { return io.Copy(w, r.Read
 // httpClient bounds each download (connect, headers and body) to 30s.
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
-func fetchWithCache(url, cacheDir string) (io.ReadCloser, error) {
-	cacheName := strings.NewReplacer("/", "_", ":", "_").Replace(url)
-	cachePath := filepath.Join(cacheDir, cacheName)
+// cachePath is where the last good download of url is kept.
+func cachePath(url, cacheDir string) string {
+	return filepath.Join(cacheDir, strings.NewReplacer("/", "_", ":", "_").Replace(url))
+}
+
+// fetchWithCache downloads url into the cache and opens it. notModified is
+// true when the server said the cached copy is current.
+func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, err error) {
+	cachePath := cachePath(url, cacheDir)
 	etagPath := cachePath + ".etag"
 
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// Only trust the ETag if the cached body it describes exists.
 	if _, err := os.Stat(cachePath); err == nil {
@@ -228,16 +291,17 @@ func fetchWithCache(url, cacheDir string) (io.ReadCloser, error) {
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotModified {
 		fmt.Println("  (not modified, using cache)")
-		return os.Open(cachePath)
+		f, err := os.Open(cachePath)
+		return f, err == nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status: %s", resp.Status)
+		return nil, false, fmt.Errorf("unexpected status: %s", resp.Status)
 	}
 
 	// Replace the cache atomically and on disk before saving the ETag, so
@@ -246,12 +310,13 @@ func fetchWithCache(url, cacheDir string) (io.ReadCloser, error) {
 	os.Remove(etagPath)
 	syncDir(cacheDir)
 	if err := writeAtomic(cachePath, readerTo{resp.Body}); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if etag := resp.Header.Get("ETag"); etag != "" {
 		writeAtomic(etagPath, bytes.NewBufferString(etag)) // best effort: without it the list is downloaded again
 	}
-	return os.Open(cachePath)
+	f, err := os.Open(cachePath)
+	return f, false, err
 }
 
 func parseHosts(b *trie.Builder, r io.Reader) (int, error) {

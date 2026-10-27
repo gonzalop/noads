@@ -1,0 +1,57 @@
+package blocklists
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestValidate(t *testing.T) {
+	ok := []List{{URL: "https://example.com/a.txt", Name: "A"}, {URL: "http://example.com/b"}}
+	if err := Validate(ok); err != nil {
+		t.Errorf("valid lists: %v", err)
+	}
+	if err := Validate(Default); err != nil {
+		t.Errorf("defaults: %v", err)
+	}
+	bad := map[string][]List{
+		"ftp":       {{URL: "ftp://example.com/a"}},
+		"relative":  {{URL: "/a.txt"}},
+		"no host":   {{URL: "https:///a.txt"}},
+		"duplicate": {{URL: "https://example.com/a"}, {URL: "https://example.com/a"}},
+		"long name": {{URL: "https://example.com/a", Name: strings.Repeat("x", 101)}},
+	}
+	for name, lists := range bad {
+		if err := Validate(lists); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Load(filepath.Join(dir, "missing.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing file: got %v, want ErrNotExist", err)
+	}
+
+	p := filepath.Join(dir, "blocklists.json")
+	os.WriteFile(p, []byte(`{"lists":[{"url":"https://example.com/a"},{"url":"https://example.com/b","disabled":true}]}`), 0644)
+	lists, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Enabled(lists); len(got) != 1 || got[0].URL != "https://example.com/a" {
+		t.Errorf("Enabled = %+v", got)
+	}
+
+	os.WriteFile(p, []byte(`{"lists":[{"url":"gopher://x"}]}`), 0644)
+	if _, err := Load(p); err == nil {
+		t.Error("expected a validation error")
+	}
+	os.WriteFile(p, []byte(`not json`), 0644)
+	if _, err := Load(p); err == nil {
+		t.Error("expected a parse error")
+	}
+}

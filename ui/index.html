@@ -67,6 +67,9 @@ th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line
 th { color: var(--muted); font-weight: 600; }
 @keyframes arrive { from { background: var(--warn-bg); } to { background: transparent; } }
 tr.new td { animation: arrive 2.5s ease-out; }
+td.list-url { overflow-wrap: anywhere; }
+td.list-url .small { display: block; }
+.ok-text { color: var(--ok); } .warn-text { color: var(--warn); } .bad-text { color: var(--bad); }
 td button { padding: 2px 10px; font-size: 13px; }
 td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
 .scroll { max-height: 520px; overflow: auto; overflow-anchor: none; /* app.js keeps the view in place */ }
@@ -144,6 +147,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" data-tab="block">Your blocked domains<span class="dirty" hidden> •</span></button>
       <button class="tab" role="tab" data-tab="allow">Allowed domains<span class="dirty" hidden> •</span></button>
+      <button class="tab" role="tab" data-tab="blocklists">Downloaded lists<span class="dirty" hidden> •</span></button>
     </div>
     <div class="panel list" data-list="block" role="tabpanel">
       <p class="small muted" style="margin-top:0">Blocked on top of the downloaded lists. Takes the same lines as a downloaded list: a domain,
@@ -165,6 +169,28 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <button data-act="revert">Discard changes</button>
       </div>
       <div class="msg"></div>
+    </div>
+    <div class="panel" data-list="blocklists" role="tabpanel">
+      <p class="small muted" style="margin-top:0">Lists the builder downloads and compiles. Changes apply after a rebuild.
+        <span id="bl-source"></span></p>
+      <div class="scroll" style="max-height:320px">
+        <table>
+          <thead><tr><th>On</th><th>List</th><th class="hide-sm">Last build</th><th></th></tr></thead>
+          <tbody id="bl-rows"></tbody>
+        </table>
+      </div>
+      <form id="bl-add" class="row" style="margin-top:12px">
+        <input type="text" id="bl-url" placeholder="https://example.com/blocklist.txt" autocomplete="off" spellcheck="false">
+        <input type="text" id="bl-name" placeholder="Name (optional)" autocomplete="off" style="flex:0 1 180px;min-width:120px">
+        <button type="submit" id="bl-check">Check</button>
+      </form>
+      <div id="bl-check-msg" class="msg"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="primary" id="bl-save-rebuild">Save and rebuild</button>
+        <button id="bl-save">Save</button>
+        <button id="bl-revert">Discard changes</button>
+      </div>
+      <div id="bl-msg" class="msg"></div>
     </div>
   </section>
 

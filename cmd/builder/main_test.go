@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonzalop/noads/blocklists"
 	"github.com/gonzalop/noads/trie"
 )
 
@@ -65,9 +66,12 @@ func TestFetchWithCache(t *testing.T) {
 
 	dir := t.TempDir()
 	for i := range 2 {
-		rc, err := fetchWithCache(srv.URL, dir)
+		rc, notModified, err := fetchWithCache(srv.URL, dir)
 		if err != nil {
 			t.Fatalf("fetch %d: %v", i, err)
+		}
+		if notModified != (i == 1) {
+			t.Errorf("fetch %d: notModified = %v", i, notModified)
 		}
 		data, _ := io.ReadAll(rc)
 		rc.Close()
@@ -85,7 +89,7 @@ func TestFetchWithCacheErrorStatus(t *testing.T) {
 		http.Error(w, "nope", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	if _, err := fetchWithCache(srv.URL, t.TempDir()); err == nil {
+	if _, _, err := fetchWithCache(srv.URL, t.TempDir()); err == nil {
 		t.Fatal("expected error for 500 response")
 	}
 }
@@ -138,7 +142,7 @@ func TestFetchWithCacheTimeout(t *testing.T) {
 	httpClient.Timeout = 100 * time.Millisecond
 	defer func() { httpClient.Timeout = old }()
 
-	if _, err := fetchWithCache(srv.URL, t.TempDir()); err == nil {
+	if _, _, err := fetchWithCache(srv.URL, t.TempDir()); err == nil {
 		t.Fatal("expected timeout error for stalled download")
 	}
 }
@@ -161,7 +165,7 @@ func TestBuildWritesStatus(t *testing.T) {
 	statusPath := filepath.Join(dir, "last-build.json")
 
 	st := buildStatus{Started: time.Now()}
-	if err := build(&st, out, extra, filepath.Join(dir, "allow.domains"), filepath.Join(dir, "cache"), []string{srv.URL}); err != nil {
+	if err := build(&st, out, extra, filepath.Join(dir, "allow.domains"), filepath.Join(dir, "cache"), urlLists(srv.URL)); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	st.OK = true
@@ -203,7 +207,7 @@ func TestBuildMissingExtraIsOK(t *testing.T) {
 
 	dir := t.TempDir()
 	var st buildStatus
-	err := build(&st, filepath.Join(dir, "out.bin"), filepath.Join(dir, "nope"), filepath.Join(dir, "nope2"), filepath.Join(dir, "cache"), []string{srv.URL})
+	err := build(&st, filepath.Join(dir, "out.bin"), filepath.Join(dir, "nope"), filepath.Join(dir, "nope2"), filepath.Join(dir, "cache"), urlLists(srv.URL))
 	if err != nil {
 		t.Fatalf("missing extra file should not fail the build: %v", err)
 	}
@@ -236,10 +240,86 @@ func TestBuildWithoutUserLists(t *testing.T) {
 
 	dir := t.TempDir()
 	var st buildStatus
-	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", filepath.Join(dir, "cache"), []string{srv.URL}); err != nil {
+	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", filepath.Join(dir, "cache"), urlLists(srv.URL)); err != nil {
 		t.Fatal(err)
 	}
 	if st.Entries != 1 || st.Allowed != 0 {
 		t.Errorf("status = %+v", st)
+	}
+}
+
+func urlLists(urls ...string) []blocklists.List {
+	var out []blocklists.List
+	for _, u := range urls {
+		out = append(out, blocklists.List{URL: u})
+	}
+	return out
+}
+
+func TestBuildFallsBackToCache(t *testing.T) {
+	fail := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		io.WriteString(w, "ads.example.com\n")
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "cache")
+	var st buildStatus
+	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err != nil {
+		t.Fatal(err)
+	}
+	if st.Lists[0].Status != "ok" || st.Lists[0].Entries != 1 {
+		t.Errorf("first build: %+v", st.Lists)
+	}
+
+	fail = true
+	st = buildStatus{}
+	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err != nil {
+		t.Fatalf("a failed download with a cached copy should not fail the build: %v", err)
+	}
+	if r := st.Lists[0]; r.Status != "stale" || r.Entries != 1 || r.Error == "" {
+		t.Errorf("stale build: %+v", r)
+	}
+
+	// No cached copy: the build fails and the list is reported.
+	st = buildStatus{}
+	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", filepath.Join(dir, "empty-cache"), urlLists(srv.URL)); err == nil {
+		t.Fatal("expected an error without a cached copy")
+	}
+	if len(st.Lists) != 1 || st.Lists[0].Status != "error" {
+		t.Errorf("failed build: %+v", st.Lists)
+	}
+}
+
+func TestResolveLists(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "blocklists.json")
+
+	lists, config, err := resolveLists(file, nil)
+	if err != nil || config != "defaults" || len(lists) != len(blocklists.Default) {
+		t.Errorf("no file, no flags: %v %q %v", lists, config, err)
+	}
+	lists, config, err = resolveLists(file, []string{"https://example.com/a"})
+	if err != nil || config != "flags" || len(lists) != 1 {
+		t.Errorf("flags: %v %q %v", lists, config, err)
+	}
+	if _, _, err := resolveLists("", []string{"ftp://example.com/a"}); err == nil {
+		t.Error("expected an error for an ftp URL")
+	}
+
+	os.WriteFile(file, []byte(`{"lists":[{"url":"https://example.com/b"},{"url":"https://example.com/c","disabled":true}]}`), 0644)
+	lists, config, err = resolveLists(file, []string{"https://example.com/a"})
+	if err != nil || config != "file" || len(lists) != 1 || lists[0].URL != "https://example.com/b" {
+		t.Errorf("file wins over flags: %v %q %v", lists, config, err)
+	}
+
+	os.WriteFile(file, []byte(`broken`), 0644)
+	if _, _, err := resolveLists(file, nil); err == nil {
+		t.Error("expected an error for a broken file")
 	}
 }
