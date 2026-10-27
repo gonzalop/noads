@@ -34,7 +34,8 @@ Flags:
 
 -   `-o <path>`: output file (default `baddomains.bin`). It is written atomically (temp file + rename) with mode `0644`.
 -   `-url <url>`: blocklist to download. Repeat for several lists. If given, it replaces the built-in default lists.
--   `-extra <path>`: file with extra domains (default `extra.domains`, or `../extra.domains`).
+-   `-extra <path>`: file with extra domains (default `extra.domains`, or `../extra.domains`). A missing file is skipped; a file that exists but cannot be read fails the build.
+-   `-status <path>`: write a JSON summary of the run (`version`, `started`, `finished`, `ok`, `error`, `entries`, `nodes`) to this file, atomically. It is written whether the build succeeds or fails.
 -   `-cache <dir>`: download cache directory (default `tmp/cache`). Uses ETags to avoid re-downloading unchanged lists.
 -   `-version`: print the version and exit.
 
@@ -42,7 +43,12 @@ If any list fails to download or parse, the builder exits with an error and leav
 
 ### Weekly rebuild with systemd
 
-`contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `coredns` user.
+`contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `coredns` user. Everything lives in `/var/lib/coredns/noads`, owned by `coredns`:
+
+-   `baddomains.bin`: the compiled blocklist.
+-   `extra.domains`: your own domains to block, one per line (optional). Older installs kept it in `/etc/coredns/noads`; `install.sh` copies it over once.
+-   `last-build.json`: the result of the last build (see `-status`).
+-   `rebuild.request`: touching this file starts a rebuild through `noads-builder.path`, so anything running as `coredns` can request one without root (`touch /var/lib/coredns/noads/rebuild.request`). A request made while a build is running does not start another one.
 
 `make dist` packages the builder binary, both units and an install script into `dist/noads-builder-<version>.tar.gz`. On the target machine:
 
@@ -51,6 +57,7 @@ tar xzf noads-builder-*.tar.gz && cd noads-builder-*/
 ./install.sh --diff                     # optional: show what would change
 sudo ./install.sh                       # installs binary and units, runs daemon-reload
 sudo systemctl enable --now noads-builder.timer
+sudo systemctl enable --now noads-builder.path   # optional: rebuild on request
 sudo systemctl start noads-builder.service   # optional: build once now
 ```
 

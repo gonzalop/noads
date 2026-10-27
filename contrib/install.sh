@@ -4,6 +4,8 @@ set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN=/usr/local/bin/noads-builder
 UNITS=/etc/systemd/system
+STATE=/var/lib/coredns/noads
+OLD_EXTRA=/etc/coredns/noads/extra.domains
 
 diff_file() {
 	target="$1"
@@ -38,6 +40,10 @@ if [ "$1" = "--diff" ]; then
 	fi
 	diff_file "$UNITS/noads-builder.service" "$DIR/systemd/noads-builder.service" "Systemd service"
 	diff_file "$UNITS/noads-builder.timer" "$DIR/systemd/noads-builder.timer" "Systemd timer"
+	diff_file "$UNITS/noads-builder.path" "$DIR/systemd/noads-builder.path" "Systemd path unit"
+	if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then
+		echo "• $OLD_EXTRA will be copied to $STATE/extra.domains"
+	fi
 	exit 0
 fi
 
@@ -53,16 +59,33 @@ install -d -m 0755 /usr/local/bin
 install -m 0755 "$DIR/bin/noads-builder" "$BIN"
 echo "✓ Installed $BIN"
 
-# 2. Directory for the optional extra.domains file
-install -d -m 0755 /etc/coredns/noads
-echo "✓ Created /etc/coredns/noads (put extra.domains here if you want one)"
+# 2. State directory, owned by coredns so CoreDNS can edit extra.domains and
+#    request rebuilds. systemd's StateDirectory= would create it too, but only
+#    on the first build.
+if id coredns >/dev/null 2>&1; then
+	install -d -m 0755 -o coredns -g coredns "$STATE"
+else
+	install -d -m 0755 "$STATE"
+	echo "⚠  User coredns does not exist; create it and chown $STATE to it"
+fi
+echo "✓ Created $STATE (extra.domains goes here)"
+# extra.domains used to live in /etc/coredns/noads. Copy it once; the old
+# file is left in place but no longer read.
+if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then
+	cp -p "$OLD_EXTRA" "$STATE/extra.domains"
+	if id coredns >/dev/null 2>&1; then
+		chown coredns:coredns "$STATE/extra.domains"
+	fi
+	echo "✓ Copied $OLD_EXTRA to $STATE/extra.domains (the old file is no longer used)"
+fi
 
 # 3. Systemd units. Local changes belong in a drop-in
 #    (systemctl edit noads-builder.service), which this does not touch.
 install -d -m 0755 "$UNITS"
 install -m 0644 "$DIR/systemd/noads-builder.service" "$UNITS/noads-builder.service"
 install -m 0644 "$DIR/systemd/noads-builder.timer" "$UNITS/noads-builder.timer"
-echo "✓ Installed $UNITS/noads-builder.service and noads-builder.timer"
+install -m 0644 "$DIR/systemd/noads-builder.path" "$UNITS/noads-builder.path"
+echo "✓ Installed $UNITS/noads-builder.service, .timer and .path"
 
 # 4. Reload
 if command -v systemctl >/dev/null 2>&1; then
@@ -71,6 +94,11 @@ if command -v systemctl >/dev/null 2>&1; then
 		echo "✓ noads-builder.timer is enabled"
 	else
 		echo "ℹ  Timer is not enabled. Enable with: systemctl enable --now noads-builder.timer"
+	fi
+	if systemctl is-enabled --quiet noads-builder.path 2>/dev/null; then
+		echo "✓ noads-builder.path is enabled"
+	else
+		echo "ℹ  Rebuild on request is not enabled. Enable with: systemctl enable --now noads-builder.path"
 	fi
 	echo "ℹ  To build now: systemctl start noads-builder.service"
 fi

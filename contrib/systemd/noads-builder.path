@@ -1,0 +1,11 @@
+[Unit]
+Description=Rebuild the noads blocklist on request
+
+[Path]
+# Touching this file (as the coredns user) starts a rebuild. A request made
+# while a build is already running does not start a second one.
+PathModified=/var/lib/coredns/noads/rebuild.request
+Unit=noads-builder.service
+
+[Install]
+WantedBy=paths.target

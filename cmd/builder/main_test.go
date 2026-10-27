@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -139,5 +140,65 @@ func TestFetchWithCacheTimeout(t *testing.T) {
 
 	if _, err := fetchWithCache(srv.URL, t.TempDir()); err == nil {
 		t.Fatal("expected timeout error for stalled download")
+	}
+}
+
+func TestBuildWritesStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "0.0.0.0 ads.example.com\n0.0.0.0 tracker.example.com\n")
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	extra := filepath.Join(dir, "extra.domains")
+	if err := os.WriteFile(extra, []byte("mine.example.org\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "baddomains.bin")
+	statusPath := filepath.Join(dir, "last-build.json")
+
+	st := buildStatus{Started: time.Now()}
+	if err := build(&st, out, extra, filepath.Join(dir, "cache"), []string{srv.URL}); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	st.OK = true
+	if err := writeStatus(statusPath, &st); err != nil {
+		t.Fatalf("writeStatus: %v", err)
+	}
+
+	data, err := os.ReadFile(statusPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got buildStatus
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("status is not valid JSON: %v\n%s", err, data)
+	}
+	if !got.OK || got.Entries != 3 || got.Nodes == 0 {
+		t.Errorf("unexpected status: %+v", got)
+	}
+}
+
+func TestBuildMissingExtraIsOK(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ads.example.com\n")
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	var st buildStatus
+	err := build(&st, filepath.Join(dir, "out.bin"), filepath.Join(dir, "nope"), filepath.Join(dir, "cache"), []string{srv.URL})
+	if err != nil {
+		t.Fatalf("missing extra file should not fail the build: %v", err)
+	}
+}
+
+func TestBuildFailsOnUnreadableExtra(t *testing.T) {
+	dir := t.TempDir()
+	var st buildStatus
+	// A directory cannot be read as a domains file.
+	err := build(&st, filepath.Join(dir, "out.bin"), dir, filepath.Join(dir, "cache"), nil)
+	if err == nil {
+		t.Fatal("expected an error for an unreadable extra domains file")
 	}
 }

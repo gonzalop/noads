@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -30,6 +32,7 @@ func main() {
 	outFile := flag.String("o", "baddomains.bin", "output file")
 	extraPath := flag.String("extra", "", "file with extra domains (default: extra.domains or ../extra.domains)")
 	cacheDir := flag.String("cache", "tmp/cache", "download cache directory")
+	statusPath := flag.String("status", "", "write a JSON summary of this run to this file")
 	var urls []string
 	flag.Func("url", "blocklist URL to download (repeatable; replaces the default list)", func(s string) error {
 		urls = append(urls, s)
@@ -43,48 +46,94 @@ func main() {
 	if len(urls) == 0 {
 		urls = defaultLists
 	}
-
-	builder := trie.NewBuilder()
-
-	// Load extra domains
 	if *extraPath == "" {
 		*extraPath = "extra.domains"
 		if _, err := os.Stat(*extraPath); os.IsNotExist(err) {
 			*extraPath = "../extra.domains"
 		}
 	}
-	fmt.Printf("Loading extra domains from: %s\n", *extraPath)
-	if err := loadExtraDomains(builder, *extraPath); err != nil {
-		fmt.Printf("Warning: failed to load extra domains: %v\n", err)
-	} else {
-		fmt.Printf("Successfully loaded extra domains\n")
+
+	st := buildStatus{Version: version, Started: time.Now().UTC()}
+	err := build(&st, *outFile, *extraPath, *cacheDir, urls)
+	st.Finished = time.Now().UTC()
+	st.OK = err == nil
+	if err != nil {
+		st.Error = err.Error()
+	}
+	if *statusPath != "" {
+		if serr := writeStatus(*statusPath, &st); serr != nil {
+			fmt.Fprintf(os.Stderr, "Error writing status %s: %v\n", *statusPath, serr)
+		}
+	}
+	if err != nil {
+		fatalf("%v", err)
+	}
+}
+
+// buildStatus is the summary written by -status, so other tools (such as a
+// web UI) can show the outcome of the last build.
+type buildStatus struct {
+	Version  string    `json:"version"`
+	Started  time.Time `json:"started"`
+	Finished time.Time `json:"finished"`
+	OK       bool      `json:"ok"`
+	Error    string    `json:"error,omitempty"`
+	// Entries is the number of domains accepted from all sources. A domain
+	// listed in several sources is counted once per source.
+	Entries int `json:"entries"`
+	Nodes   int `json:"nodes"`
+}
+
+func build(st *buildStatus, outFile, extraPath, cacheDir string, urls []string) error {
+	builder := trie.NewBuilder()
+
+	fmt.Printf("Loading extra domains from: %s\n", extraPath)
+	n, err := loadExtraDomains(builder, extraPath)
+	switch {
+	case os.IsNotExist(err):
+		fmt.Printf("No extra domains file, skipping\n")
+	case err != nil:
+		return fmt.Errorf("loading extra domains: %w", err)
+	default:
+		st.Entries += n
 	}
 
 	// Fetch and parse lists. Any failure aborts so a partial list never
 	// replaces a good one.
-	if err := os.MkdirAll(*cacheDir, 0755); err != nil {
-		fatalf("Error creating cache dir: %v", err)
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+		return fmt.Errorf("creating cache dir: %w", err)
 	}
 	for _, url := range urls {
 		fmt.Printf("Fetching %s...\n", url)
-		data, err := fetchWithCache(url, *cacheDir)
+		data, err := fetchWithCache(url, cacheDir)
 		if err != nil {
-			fatalf("Error fetching %s: %v", url, err)
+			return fmt.Errorf("fetching %s: %w", url, err)
 		}
-		_, err = parseHosts(builder, data)
+		n, err := parseHosts(builder, data)
 		data.Close()
 		if err != nil {
-			fatalf("Error parsing %s: %v", url, err)
+			return fmt.Errorf("parsing %s: %w", url, err)
 		}
+		st.Entries += n
 	}
 
 	fmt.Println("Building trie...")
 	tr := builder.Build()
+	st.Nodes = len(tr.Nodes)
 
-	if err := writeAtomic(*outFile, tr); err != nil {
-		fatalf("Error writing %s: %v", *outFile, err)
+	if err := writeAtomic(outFile, tr); err != nil {
+		return fmt.Errorf("writing %s: %w", outFile, err)
 	}
-	fmt.Printf("Successfully created %s with %d nodes\n", *outFile, len(tr.Nodes))
+	fmt.Printf("Successfully created %s with %d nodes\n", outFile, len(tr.Nodes))
+	return nil
+}
+
+func writeStatus(path string, st *buildStatus) error {
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, bytes.NewBuffer(append(data, '\n')))
 }
 
 func fatalf(format string, args ...any) {
@@ -96,7 +145,7 @@ func fatalf(format string, args ...any) {
 // so readers never see a partially written file. The result is world-readable
 // so the DNS server can load it regardless of which user runs the builder.
 func writeAtomic(path string, w io.WriterTo) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".baddomains-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
 	}
@@ -215,13 +264,12 @@ func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
 	return count, nil
 }
 
-func loadExtraDomains(b *trie.Builder, path string) error {
+func loadExtraDomains(b *trie.Builder, path string) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer f.Close()
 
-	_, err = parseHosts(b, f)
-	return err
+	return parseHosts(b, f)
 }

@@ -14,7 +14,8 @@ CacheDirectory=noads
 ExecStart=/usr/local/bin/noads-builder \
     -o /var/lib/coredns/noads/baddomains.bin \
     -cache /var/cache/noads \
-    -extra /etc/coredns/noads/extra.domains
+    -extra /var/lib/coredns/noads/extra.domains \
+    -status /var/lib/coredns/noads/last-build.json
 # To replace the default blocklists, add one -url per list, e.g.:
 #   -url https://example.com/list1.txt -url https://example.com/list2.txt
 

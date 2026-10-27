@@ -31,7 +31,7 @@ dist:
 	@rm -rf $(DIST)
 	@mkdir -p $(DIST_PKG)/bin $(DIST_PKG)/systemd
 	@go build -ldflags "$(LDFLAGS)" -o $(DIST_PKG)/bin/noads-builder ./cmd/builder
-	@cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer $(DIST_PKG)/systemd/
+	@cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer contrib/systemd/noads-builder.path $(DIST_PKG)/systemd/
 	@install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
 	@tar -C $(DIST) -czf $(DIST)/noads-builder-$(VERSION).tar.gz noads-builder-$(VERSION)
 	@rm -rf $(DIST_PKG)
