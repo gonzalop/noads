@@ -184,6 +184,9 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, list
 		n, err := parseHosts(builder, data)
 		data.Close()
 		if err != nil {
+			// Drop the copy that does not parse, or its ETag would get a
+			// "not modified" and the same failure on every later run.
+			dropCache(l.URL, cacheDir)
 			res.Status, res.Error = "error", err.Error()
 			st.Lists = append(st.Lists, res)
 			return fmt.Errorf("parsing %s: %w", l.URL, err)
@@ -270,6 +273,14 @@ var httpClient = &http.Client{Timeout: 30 * time.Second}
 // cachePath is where the last good download of url is kept.
 func cachePath(url, cacheDir string) string {
 	return filepath.Join(cacheDir, strings.NewReplacer("/", "_", ":", "_").Replace(url))
+}
+
+// dropCache removes the cached copy of url and its validators.
+func dropCache(url, cacheDir string) {
+	p := cachePath(url, cacheDir)
+	for _, f := range []string{p + ".etag", p + ".lastmod", p} {
+		os.Remove(f)
+	}
 }
 
 // fetchWithCache downloads url into the cache and opens it. notModified is

@@ -392,3 +392,39 @@ func TestFetchWithCacheSendsBothValidators(t *testing.T) {
 		t.Errorf("sent a junk If-Modified-Since: %q", gotDate)
 	}
 }
+
+// A list that downloads but does not parse must not stay cached with its
+// ETag, or every later run gets "not modified" and fails the same way.
+func TestBuildDropsCacheThatDoesNotParse(t *testing.T) {
+	body := strings.Repeat("a", 70<<10) + "\n" // longer than the scanner's line limit
+	var sentETag bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			sentETag = true
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "cache")
+	var st buildStatus
+	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err == nil {
+		t.Fatal("expected a parse error")
+	}
+
+	body = "ads.example.com\n"
+	st = buildStatus{}
+	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err != nil {
+		t.Fatalf("second build: %v", err)
+	}
+	if sentETag {
+		t.Error("the second build sent the ETag of the copy that did not parse")
+	}
+	if st.Lists[0].Entries != 1 {
+		t.Errorf("second build: %+v", st.Lists)
+	}
+}
