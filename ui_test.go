@@ -369,6 +369,13 @@ func TestUISources(t *testing.T) {
 		t.Error("allow still paused after resume all")
 	}
 
+	// Resume all also brings back sources paused until resumed.
+	u.na.src.downloaded.disabled.Store(true)
+	do(h, http.MethodPost, "/api/pause", `{"minutes":0}`)
+	if !u.na.src.downloaded.active() {
+		t.Error("resume all left a disabled source off")
+	}
+
 	// Turning the downloaded lists off unblocks, and is saved.
 	if w := do(h, http.MethodPost, "/api/sources/lists", `{"enabled":false}`); w.Code != http.StatusOK {
 		t.Fatalf("disable lists: %d %s", w.Code, w.Body)

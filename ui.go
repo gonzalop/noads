@@ -464,8 +464,9 @@ func (u *webUI) handleRebuild(w http.ResponseWriter, r *http.Request) {
 // --- pause, on/off and named lists ---
 
 // handlePause pauses one source, or with no source every source that
-// blocks. Zero minutes resumes; with no source it resumes all of them.
-// Pauses are saved, so they survive restarts.
+// blocks. Zero minutes resumes; with no source it resumes all of them,
+// including sources paused until resumed (disabled), as the web UI shows
+// those as paused too. Pauses are saved, so they survive restarts.
 func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Minutes int    `json:"minutes"`
@@ -502,8 +503,12 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	resumeAll := d == 0 && req.Source == ""
 	for _, s := range targets {
 		s.pausedUntil.Store(until)
+		if resumeAll {
+			s.disabled.Store(false)
+		}
 		if d > 0 {
 			log.Infof("Source %q paused from the web UI for %v", s.Name(), d)
 		} else {

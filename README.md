@@ -113,10 +113,10 @@ Edits take effect at the next `reload` check, without a rebuild. Each source (th
 
 With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a Config tab (`#config`) and a Recently blocked tab (`#recent`). From it you can:
 
--   see when the blocklist was built and loaded, and how the last build went (from `last-build.json`);
+-   see when the downloaded lists were built and loaded, and how the last build went (from `last-build.json`), in the Downloaded lists tab;
 -   create, rename and delete named lists, and edit them and `allow.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
--   pause all blocking, or pause or disable each source on its own. Pauses last up to 24 hours;
--   schedule a source: give it time windows (days of the week, from and to, possibly across midnight) when it is active; outside them it is "scheduled off". Times use the clock and time zone of the machine running CoreDNS, which the page shows. Disabling or pausing a source wins over its schedule;
+-   pause all blocking from the header, or each source on its own with its Pause menu: for 5 minutes to 4 hours, or until you resume it (this disables the source and survives restarts until resumed). Resume all brings back every paused source;
+-   schedule a source: give it time windows (days of the week, from and to, possibly across midnight) when it is active; outside them it is "scheduled off". Times use the clock and time zone of the machine running CoreDNS, which the page shows. Pausing a source wins over its schedule;
 -   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. Before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
 -   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
 -   check whether a domain is blocked, by which source, and why a list that has it does not apply (paused, off, or not reloaded yet);

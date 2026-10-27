@@ -189,12 +189,35 @@ func TestBrowserLoads(t *testing.T) {
     out.tab = $$(".tabs:not(.pages) .tab").filter((x) => x.getAttribute("aria-selected") === "true").map((x) => x.dataset.tab).join();
     out.panel = $$(".panel").filter((x) => !x.hidden).map((x) => x.dataset.list).join();
     out.page = $$(".page").filter((x) => !x.hidden).map((x) => x.dataset.page).join();
-`, "", 3*time.Second)
+    // Menus open on click and close with Escape or a click elsewhere.
+    click("#header-pause");
+    out.menuOpen = !document.querySelector("#pause-all-menu .menu-list").hidden;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    out.menuClosed = document.querySelector("#pause-all-menu .menu-list").hidden;
+    click(row("lists") + ".more-menu .menu-btn");
+    click("main h2");
+    out.moreClosed = document.querySelector(row("lists") + ".more-menu .menu-list").hidden;
+    // Pause all, then Resume all.
+    click('#pause-all-menu [data-min="30"]');
+    await sleep(400);
+    out.pausedAll = text("#state") + "|" + document.getElementById("header-resume").hidden + "|" + text(row("blocked") + ".pill");
+    click("#header-resume");
+    await sleep(400);
+    out.resumedAll = text("#state") + "|" + document.getElementById("header-resume").hidden;
+    // Downloaded lists' build status lives in their tab.
+    out.buildInTab = document.getElementById("built").closest(".panel").dataset.list;
+`, "", 4*time.Second)
 	want(t, out, "pill", "Blocking")
 	want(t, out, "rows", "Downloaded lists,Blocked domains,Allowed domains")
 	want(t, out, "tab", "blocked")
 	want(t, out, "panel", "blocked")
 	want(t, out, "page", "config")
+	want(t, out, "menuOpen", "true")
+	want(t, out, "menuClosed", "true")
+	want(t, out, "moreClosed", "true")
+	want(t, out, "pausedAll", "Not blocking|false|Paused until")
+	want(t, out, "resumedAll", "Blocking|true")
+	want(t, out, "buildInTab", "blocklists")
 }
 
 func TestBrowserNamedLists(t *testing.T) {
@@ -215,9 +238,11 @@ func TestBrowserNamedLists(t *testing.T) {
     await fetch("/test/reload");
     out.checkAfter = await check("www.social.example");
 
-    click(row("social-media") + '[data-act="pause"]');
+    click(row("social-media") + '.pause-menu [data-min="5"]');
     await sleep(400);
     out.pausedPill = text(row("social-media") + ".pill");
+    out.resumeShown = !document.querySelector(row("social-media") + '[data-act="resume"]').hidden
+      && document.querySelector(row("social-media") + ".pause-menu").hidden;
     out.header = text("#state");
     out.checkPaused = await check("www.social.example");
     click(row("social-media") + '[data-act="resume"]');
@@ -249,6 +274,7 @@ func TestBrowserNamedLists(t *testing.T) {
 	want(t, out, "checkBefore", "is not blocked", "You added it to the “Social Media” list")
 	want(t, out, "checkAfter", "is blocked by the “Social Media” list")
 	want(t, out, "pausedPill", "Paused until")
+	want(t, out, "resumeShown", "true")
 	want(t, out, "header", "Social Media paused")
 	want(t, out, "checkPaused", "has it, but it is paused")
 	want(t, out, "renameOpen", "true")
@@ -307,10 +333,13 @@ func TestBrowserSchedule(t *testing.T) {
     await sleep(300);
     out.invalid = text(row("games") + ".sched-editor .msg");
     click(row("games") + '[data-act="cancel-schedule"]');
-    // Disable: grey badge, Enable button.
-    click(row("games") + '[data-act="toggle"]');
+    // Paused until resumed: amber "Paused", then Resume brings it back.
+    click(row("games") + '.pause-menu [data-min="forever"]');
     await sleep(400);
-    out.disabled = text(row("games") + ".pill") + "|" + document.querySelector(row("games") + ".pill").className + "|" + text(row("games") + '[data-act="toggle"]');
+    out.forever = text(row("games") + ".pill") + "|" + document.querySelector(row("games") + ".pill").className;
+    click(row("games") + '[data-act="resume"]');
+    await sleep(400);
+    out.resumed = text(row("games") + ".pill");
 `, "", 6*time.Second)
 	want(t, out, "offPill", "Off until")
 	want(t, out, "offClass", "bad")
@@ -320,7 +349,8 @@ func TestBrowserSchedule(t *testing.T) {
 	want(t, out, "onPill", "On until")
 	want(t, out, "checkOn", "is blocked by the “Games” list")
 	want(t, out, "invalid", "no days")
-	want(t, out, "disabled", "Disabled|pill idle|Enable")
+	want(t, out, "forever", "Paused|pill warn")
+	want(t, out, "resumed", "On until")
 }
 
 func TestBrowserRecent(t *testing.T) {
@@ -408,7 +438,7 @@ func TestBrowserAllowlist(t *testing.T) {
 	out := e.run(`
     out.exempt = await check("cdn.wild.example");
     out.blocked = await check("x.wild.example");
-    click(row("allow") + '[data-act="pause"]');
+    click(row("allow") + '.pause-menu [data-min="5"]');
     await sleep(400);
     out.paused = await check("cdn.wild.example");
 `, "", 4*time.Second)

@@ -77,7 +77,7 @@ function srcState(src) {
 function stateText(src) {
   const st = srcState(src);
   if (st === "scheduled") return "scheduled off" + (src.next_change_clock ? " until " + src.next_change_clock : "");
-  return st === "off" ? "disabled" : st;
+  return st === "off" ? "paused" : st; // "pause until I resume"
 }
 
 // --- schedules ---
@@ -98,11 +98,6 @@ function scheduleText(ws) {
 }
 
 
-const SRC_DESC = {
-  downloaded: "Blocklists fetched by the builder.",
-  list: "Your own block list (see the tabs below).",
-  allow: "Exemptions from all of the above. Pausing it blocks them again.",
-};
 
 // reloadText says when CoreDNS picks up changed files. The countdown is
 // left out of messages that are not refreshed.
@@ -122,14 +117,26 @@ function sourceRow(src) {
   const row = $("source-tpl").content.firstElementChild.cloneNode(true);
   row.dataset.source = src.id;
   row.querySelector(".src-name").textContent = src.name;
-  row.querySelector(".src-desc").textContent = SRC_DESC[src.kind];
   const btn = (act) => row.querySelector('[data-act="' + act + '"]');
-  btn("pause").addEventListener("click", () => pause(src.id, Number($("pause-for").value)));
-  btn("resume").addEventListener("click", () => pause(src.id, 0));
-  btn("toggle").addEventListener("click", async () => {
+  // "Until I resume" is the on/off switch; the rest are timed pauses.
+  for (const item of row.querySelectorAll(".pause-menu [data-min]")) {
+    item.addEventListener("click", async () => {
+      if (item.dataset.min === "forever") {
+        const { ok, data } = await api("POST", "/api/sources/" + src.id, { enabled: false });
+        if (!ok) setMsg($("sources-msg"), "bad", "Failed: " + (data && data.error));
+        refreshStatus();
+      } else {
+        pause(src.id, Number(item.dataset.min));
+      }
+    });
+  }
+  btn("resume").addEventListener("click", async () => {
     const cur = srcById(lastStatus, src.id);
-    const { ok, data } = await api("POST", "/api/sources/" + src.id, { enabled: !(cur && cur.enabled) });
-    if (!ok) setMsg($("sources-msg"), "bad", "Failed: " + (data && data.error));
+    if (cur && !cur.enabled) {
+      const { ok, data } = await api("POST", "/api/sources/" + src.id, { enabled: true });
+      if (!ok) setMsg($("sources-msg"), "bad", "Failed: " + (data && data.error));
+    }
+    if (cur && cur.paused_until) await pause(src.id, 0);
     refreshStatus();
   });
   if (src.kind === "list") {
@@ -230,26 +237,22 @@ function renderSources(s) {
     const row = document.querySelector('.source[data-source="' + src.id + '"]');
     const st = srcState(src);
     const pill = row.querySelector(".pill");
-    // Green and red follow the schedule; "Disabled" is the manual switch,
-    // in grey so it does not read like a schedule state.
+    // Green and red follow the schedule, amber is a pause (timed, or
+    // until resumed).
     const until = src.next_change_clock ? " until " + src.next_change_clock : "";
-    pill.className = "pill " + { on: "ok", paused: "warn", scheduled: "bad", off: "idle" }[st];
+    pill.className = "pill " + { on: "ok", paused: "warn", scheduled: "bad", off: "warn" }[st];
     pill.textContent = {
       on: "On" + (src.schedule.length ? until : ""),
       paused: "Paused until " + (src.paused_until && clock(src.paused_until)),
       scheduled: "Off" + until,
-      off: "Disabled",
+      off: "Paused",
     }[st];
-    // The description says when a scheduled source is on.
-    let desc = SRC_DESC[src.kind];
-    if (src.schedule.length) {
-      desc = scheduleText(src.schedule);
-    }
-    row.querySelector(".src-desc").textContent = desc;
+    // Only schedules get a description line.
+    row.querySelector(".src-desc").textContent = src.schedule.length ? scheduleText(src.schedule) : "";
     row.querySelector(".server-clock").textContent = s.clock + " " + s.zone;
-    row.querySelector('[data-act="pause"]').hidden = st !== "on";
-    row.querySelector('[data-act="resume"]').hidden = st !== "paused";
-    row.querySelector('[data-act="toggle"]').textContent = src.enabled ? "Disable" : "Enable";
+    const paused = st === "paused" || st === "off";
+    row.querySelector(".pause-menu").hidden = paused;
+    row.querySelector('[data-act="resume"]').hidden = !paused;
     const n = src.entries;
     row.querySelector(".count").textContent = "· " + n.toLocaleString() + (src.kind === "allow" ? " allowed" : n === 1 ? " entry" : " entries");
   }
@@ -268,14 +271,14 @@ function renderSources(s) {
   } else {
     state.className = "pill warn";
     state.textContent = inactive.length > 2
-      ? inactive.length + " sources paused or off"
+      ? inactive.length + " sources paused"
       : inactive.map((x) => x.name + " " + stateText(x)).join(", ");
   }
-  $("resume-all").disabled = !s.sources.some((x) => srcState(x) === "paused");
-  // The header button resumes when every blocking source is paused.
-  const allPaused = blockers.every((x) => x.paused_until);
-  $("header-pause").textContent = allPaused ? "Resume all" : "Pause all";
-  $("header-pause").dataset.resume = allPaused ? "1" : "";
+  // "Resume all" replaces the pause menu once every blocking source is
+  // paused; it also resumes the allowlist and sources paused until resumed.
+  const allPaused = blockers.every((x) => srcState(x) === "paused" || srcState(x) === "off");
+  $("pause-all-menu").hidden = allPaused;
+  $("header-resume").hidden = !allPaused;
 
   syncEditors(s);
   for (const el of document.querySelectorAll(".reload-note")) el.textContent = reloadText(s);
@@ -343,9 +346,28 @@ async function pause(source, minutes) {
   refreshStatus();
 }
 
-$("pause-all").addEventListener("click", () => pause("", Number($("pause-for").value)));
-$("header-pause").addEventListener("click", () => pause("", $("header-pause").dataset.resume ? 0 : Number($("pause-for").value)));
-$("resume-all").addEventListener("click", () => pause("", 0));
+for (const item of document.querySelectorAll("#pause-all-menu [data-min]")) {
+  item.addEventListener("click", () => pause("", Number(item.dataset.min)));
+}
+$("header-resume").addEventListener("click", () => pause("", 0));
+
+// --- menus (Pause ▾, ⋯) ---
+
+function closeMenus(except) {
+  for (const list of document.querySelectorAll(".menu-list")) if (list !== except) list.hidden = true;
+}
+
+document.addEventListener("click", (ev) => {
+  const btn = ev.target.closest(".menu-btn");
+  if (btn) {
+    const list = btn.nextElementSibling;
+    closeMenus(list);
+    list.hidden = !list.hidden;
+    return;
+  }
+  closeMenus(); // a click on an item, or anywhere else, closes menus
+});
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeMenus(); });
 
 $("new-list").addEventListener("submit", async (ev) => {
   ev.preventDefault();
