@@ -1,5 +1,9 @@
 VERSION:=0.1.0
 TAG:=v$(VERSION)
+LDFLAGS := -X main.version=$(VERSION)
+
+DIST := dist
+DIST_PKG := $(DIST)/noads-builder-$(VERSION)
 
 COVEROUT = cover.out
 GOFMTCHECK = test -z `gofmt -l -s -w *.go | tee /dev/stderr`
@@ -19,7 +23,20 @@ test:
 	@$(COVER)
 
 builder:
-	@(cd cmd/builder && go build)
+	@(cd cmd/builder && go build -ldflags "$(LDFLAGS)")
+
+# Tarball with the builder binary, systemd units and install.sh.
+.PHONY: dist
+dist:
+	@echo "Packaging $(DIST)/noads-builder-$(VERSION).tar.gz..."
+	@rm -rf $(DIST)
+	@mkdir -p $(DIST_PKG)/bin $(DIST_PKG)/systemd
+	@go build -ldflags "$(LDFLAGS)" -o $(DIST_PKG)/bin/noads-builder ./cmd/builder
+	@cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer $(DIST_PKG)/systemd/
+	@install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
+	@tar -C $(DIST) -czf $(DIST)/noads-builder-$(VERSION).tar.gz noads-builder-$(VERSION)
+	@rm -rf $(DIST_PKG)
+	@echo "Created $(DIST)/noads-builder-$(VERSION).tar.gz"
 
 count:
 	@(cd cmd/count && go build)
@@ -27,6 +44,7 @@ count:
 .PHONY: clean
 clean:
 	@rm -vf cmd/builder/builder cmd/count/count cover.out
+	@rm -rf $(DIST)
 
 .PHONY: benchmark
 benchmark:

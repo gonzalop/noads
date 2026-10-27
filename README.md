@@ -36,22 +36,25 @@ Flags:
 -   `-url <url>`: blocklist to download. Repeat for several lists. If given, it replaces the built-in default lists.
 -   `-extra <path>`: file with extra domains (default `extra.domains`, or `../extra.domains`).
 -   `-cache <dir>`: download cache directory (default `tmp/cache`). Uses ETags to avoid re-downloading unchanged lists.
+-   `-version`: print the version and exit.
 
 If any list fails to download or parse, the builder exits with an error and leaves the existing output file untouched.
 
 ### Weekly rebuild with systemd
 
-`contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `caddy` user:
+`contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `caddy` user.
+
+`make dist` packages the builder binary, both units and an install script into `dist/noads-builder-<version>.tar.gz`. On the target machine:
 
 ```bash
-go build -o /usr/local/bin/noads-builder ./cmd/builder
-cp contrib/systemd/noads-builder.{service,timer} /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now noads-builder.timer
-systemctl start noads-builder.service   # optional: build once now
+tar xzf noads-builder-*.tar.gz && cd noads-builder-*/
+./install.sh --diff                     # optional: show what would change
+sudo ./install.sh                       # installs binary and units, runs daemon-reload
+sudo systemctl enable --now noads-builder.timer
+sudo systemctl start noads-builder.service   # optional: build once now
 ```
 
-Edit the service's `ExecStart` to add `-url` flags or change paths. Combine it with `reload` in the `Corefile` (see below) so CoreDNS picks up the new file without a restart.
+`install.sh` overwrites the units on every run, so put local changes (extra `-url` flags, different paths) in a drop-in with `systemctl edit noads-builder.service` instead of editing the unit (to override `ExecStart`, add an empty `ExecStart=` line before the new one). Combine it with `reload` in the `Corefile` (see below) so CoreDNS picks up the new file without a restart.
 
 ## Configuration
 

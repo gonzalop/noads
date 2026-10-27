@@ -22,7 +22,11 @@ var defaultLists = []string{
 	"https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.plus.txt",
 }
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
+	showVersion := flag.Bool("version", false, "print version and exit")
 	outFile := flag.String("o", "baddomains.bin", "output file")
 	extraPath := flag.String("extra", "", "file with extra domains (default: extra.domains or ../extra.domains)")
 	cacheDir := flag.String("cache", "tmp/cache", "download cache directory")
@@ -32,6 +36,10 @@ func main() {
 		return nil
 	})
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	if len(urls) == 0 {
 		urls = defaultLists
 	}
