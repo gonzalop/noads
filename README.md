@@ -43,7 +43,7 @@ Flags:
 
 The `noads` plugin reads its named lists and `allow.domains` itself (see [Your own lists](#your-own-lists)), so the provided units do not pass `-extra` or `-allow`; baking the lists in would stop the plugin from pausing or turning them off. Use these flags only when the output is used without the plugin. For both, a missing file is skipped and a file that exists but cannot be read fails the build.
 -   `-status <path>`: write a JSON summary of the run (`version`, `started`, `finished`, `ok`, `error`, `entries`, `allowed`, `nodes`, `config`, and per list in `lists`: `url`, `entries`, `status`, `error`) to this file, atomically. It is written whether the build succeeds or fails.
--   `-cache <dir>`: download cache directory (default `tmp/cache`). Uses ETags to avoid re-downloading unchanged lists.
+-   `-cache <dir>`: download cache directory (default `tmp/cache`). Unchanged lists are not downloaded again: the builder sends back the server's `ETag` and `Last-Modified` (servers that get both use the ETag), and on "not modified" reuses the cached copy.
 -   `-version`: print the version and exit.
 
 If a list fails to download, the builder uses its cached copy from the last successful download and reports it as `stale`. If there is no cached copy, or a list cannot be parsed, the builder exits with an error and leaves the existing output file untouched.

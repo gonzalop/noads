@@ -277,15 +277,24 @@ func cachePath(url, cacheDir string) string {
 func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, err error) {
 	cachePath := cachePath(url, cacheDir)
 	etagPath := cachePath + ".etag"
+	lastModPath := cachePath + ".lastmod"
 
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	// Only trust the ETag if the cached body it describes exists.
+	// Only trust the validators if the cached body they describe exists.
+	// Both are sent when known; servers use the ETag and ignore the date
+	// when they get both (RFC 9110, 13.2.2), so the date only helps with
+	// servers that send no ETag.
 	if _, err := os.Stat(cachePath); err == nil {
 		if etag, _ := os.ReadFile(etagPath); len(etag) > 0 {
 			req.Header.Set("If-None-Match", string(etag))
+		}
+		if lm, _ := os.ReadFile(lastModPath); len(lm) > 0 {
+			if _, err := http.ParseTime(string(lm)); err == nil {
+				req.Header.Set("If-Modified-Since", string(lm))
+			}
 		}
 	}
 
@@ -304,16 +313,23 @@ func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, e
 		return nil, false, fmt.Errorf("unexpected status: %s", resp.Status)
 	}
 
-	// Replace the cache atomically and on disk before saving the ETag, so
-	// neither an interrupted download nor a crash can leave a stale or
-	// empty body paired with a current ETag.
+	// Replace the cache atomically and on disk before saving the
+	// validators, so neither an interrupted download nor a crash can leave
+	// a stale or empty body paired with a current ETag or date.
 	os.Remove(etagPath)
+	os.Remove(lastModPath)
 	syncDir(cacheDir)
 	if err := writeAtomic(cachePath, readerTo{resp.Body}); err != nil {
 		return nil, false, err
 	}
+	// Best effort: without them the list is just downloaded again.
 	if etag := resp.Header.Get("ETag"); etag != "" {
-		writeAtomic(etagPath, bytes.NewBufferString(etag)) // best effort: without it the list is downloaded again
+		writeAtomic(etagPath, bytes.NewBufferString(etag))
+	}
+	if lm := resp.Header.Get("Last-Modified"); lm != "" {
+		if _, err := http.ParseTime(lm); err == nil {
+			writeAtomic(lastModPath, bytes.NewBufferString(lm)) // kept verbatim, as servers expect it back
+		}
 	}
 	f, err := os.Open(cachePath)
 	return f, false, err

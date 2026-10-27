@@ -327,3 +327,68 @@ func TestResolveLists(t *testing.T) {
 		t.Error("expected an error for a broken file")
 	}
 }
+
+func TestFetchWithCacheLastModified(t *testing.T) {
+	const stamp = "Wed, 21 Oct 2026 07:28:00 GMT"
+	var conditional []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conditional = append(conditional, r.Header.Get("If-Modified-Since"))
+		if r.Header.Get("If-Modified-Since") == stamp {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("Last-Modified", stamp) // and no ETag
+		io.WriteString(w, "ads.example.com\n")
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	for i := range 2 {
+		rc, notModified, err := fetchWithCache(srv.URL, dir)
+		if err != nil {
+			t.Fatalf("fetch %d: %v", i, err)
+		}
+		data, _ := io.ReadAll(rc)
+		rc.Close()
+		if string(data) != "ads.example.com\n" || notModified != (i == 1) {
+			t.Fatalf("fetch %d: %q notModified=%v", i, data, notModified)
+		}
+	}
+	if len(conditional) != 2 || conditional[0] != "" || conditional[1] != stamp {
+		t.Errorf("If-Modified-Since sent: %q", conditional)
+	}
+}
+
+func TestFetchWithCacheSendsBothValidators(t *testing.T) {
+	var gotETag, gotDate string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotETag, gotDate = r.Header.Get("If-None-Match"), r.Header.Get("If-Modified-Since")
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Last-Modified", "Wed, 21 Oct 2026 07:28:00 GMT")
+		io.WriteString(w, "ads.example.com\n")
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	for range 2 {
+		rc, _, err := fetchWithCache(srv.URL, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rc.Close()
+	}
+	if gotETag != `"v1"` || gotDate == "" {
+		t.Errorf("second request sent If-None-Match=%q If-Modified-Since=%q", gotETag, gotDate)
+	}
+
+	// A junk date in the cache is not sent.
+	os.WriteFile(cachePath(srv.URL, dir)+".lastmod", []byte("yesterday"), 0644)
+	rc, _, err := fetchWithCache(srv.URL, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc.Close()
+	if gotDate != "" {
+		t.Errorf("sent a junk If-Modified-Since: %q", gotDate)
+	}
+}
