@@ -39,6 +39,7 @@ button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid
   background: var(--card); color: var(--fg); cursor: pointer; }
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
 .pages { margin: 0 0 16px; }
 .page[hidden] { display: none; }
@@ -111,6 +112,20 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
       <button class="primary" type="submit">Check</button>
     </form>
     <div id="check-msg" class="msg"></div>
+  </dialog>
+
+  <!-- Confirmations and name prompts, instead of the browser's own. -->
+  <dialog id="ask-dialog" aria-labelledby="ask-title">
+    <form id="ask-form" method="dialog">
+      <h2 id="ask-title" style="margin:0 0 8px"></h2>
+      <p id="ask-text" style="margin:0 0 12px"></p>
+      <input type="text" id="ask-input" maxlength="60" autocomplete="off" style="width:100%;margin-bottom:4px" hidden>
+      <div id="ask-msg" class="msg" style="margin:0 0 8px"></div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" id="ask-cancel">Cancel</button>
+        <button type="submit" id="ask-ok" class="primary"></button>
+      </div>
+    </form>
   </dialog>
 
   <nav class="tabs pages" role="tablist" aria-label="Page">

@@ -134,20 +134,36 @@ function sourceRow(src) {
   if (src.kind === "list") {
     btn("rename").hidden = false;
     btn("delete").hidden = false;
-    btn("rename").addEventListener("click", async () => {
+    btn("rename").addEventListener("click", () => {
       const cur = srcById(lastStatus, src.id);
-      const name = prompt("New name for “" + cur.name + "”:", cur.name);
-      if (name === null || name.trim() === cur.name) return;
-      const { ok, data } = await api("POST", "/api/sources/" + src.id, { name });
-      setMsg($("sources-msg"), ok ? "" : "bad", ok ? "" : "Not renamed: " + (data && data.error));
-      refreshStatus();
+      ask({
+        title: "Rename list",
+        text: "New name for “" + cur.name + "”:",
+        input: cur.name,
+        ok: "Rename",
+        // Kept open with the error if the server refuses the name.
+        action: async (name) => {
+          if (name.trim() === cur.name) return null;
+          const { ok, data } = await api("POST", "/api/sources/" + src.id, { name });
+          if (ok) refreshStatus();
+          return ok ? null : (data && data.error) || "rename failed";
+        },
+      });
     });
-    btn("delete").addEventListener("click", async () => {
+    btn("delete").addEventListener("click", () => {
       const cur = srcById(lastStatus, src.id);
-      if (!confirm("Delete the list “" + cur.name + "” and all its domains? This cannot be undone.")) return;
-      const { ok, data } = await api("DELETE", "/api/sources/" + src.id);
-      setMsg($("sources-msg"), ok ? "" : "bad", ok ? "" : "Not deleted: " + (data && data.error));
-      refreshStatus();
+      ask({
+        title: "Delete list",
+        text: "Delete the list “" + cur.name + "” and all its domains (" + cur.entries.toLocaleString()
+          + (cur.entries === 1 ? " entry" : " entries") + ")? This cannot be undone.",
+        ok: "Delete",
+        danger: true,
+        action: async () => {
+          const { ok, data } = await api("DELETE", "/api/sources/" + src.id);
+          if (ok) refreshStatus();
+          return ok ? null : (data && data.error) || "delete failed";
+        },
+      });
     });
   }
   wireScheduleEditor(row, src.id);
@@ -334,6 +350,36 @@ $("new-list").addEventListener("submit", async (ev) => {
   await refreshStatus();
   showTab(data.id); // straight to its editor
 });
+
+// --- ask (dialog for confirmations and names) ---
+
+// ask shows a dialog styled like the page. With input set it asks for a
+// text. action(value) runs on confirm and returns null to close, or an
+// error message to show while keeping the dialog open.
+function ask({ title, text, input = null, ok, danger = false, action }) {
+  const dlg = $("ask-dialog");
+  $("ask-title").textContent = title;
+  $("ask-text").textContent = text;
+  const field = $("ask-input");
+  field.hidden = input === null;
+  field.value = input || "";
+  $("ask-ok").textContent = ok;
+  $("ask-ok").className = danger ? "danger" : "primary";
+  setMsg($("ask-msg"), "", "");
+  dlg.onsubmit = async (ev) => {
+    ev.preventDefault();
+    $("ask-ok").disabled = true;
+    const err = await action(field.value).catch((e) => String(e));
+    $("ask-ok").disabled = false;
+    if (err) return setMsg($("ask-msg"), "bad", err);
+    dlg.close();
+  };
+  dlg.showModal();
+  if (input !== null) field.select(); else $("ask-cancel").focus(); // the safe choice for deletes
+}
+
+$("ask-cancel").addEventListener("click", () => $("ask-dialog").close());
+$("ask-dialog").addEventListener("click", (ev) => { if (ev.target === $("ask-dialog")) $("ask-dialog").close(); });
 
 // --- check (dialog) ---
 
@@ -862,7 +908,13 @@ window.addEventListener("hashchange", () => showPage(location.hash.slice(1)));
 
 $("recent-clear").addEventListener("click", async () => {
   const { ok, data } = await api("POST", "/api/recent/clear");
-  if (!ok) return alert("Failed: " + (data && data.error));
+  if (!ok) {
+    const b = $("recent-clear");
+    b.textContent = "Clear failed";
+    b.title = (data && data.error) || "";
+    setTimeout(() => { b.textContent = "Clear"; b.title = "Clear the list for everyone viewing it"; }, 3000);
+    return;
+  }
   refreshRecent(); // sees the new clear_id and empties the table
 });
 
