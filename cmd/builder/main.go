@@ -46,7 +46,10 @@ func main() {
 			fmt.Printf("Error fetching %s: %v\n", url, err)
 			continue
 		}
-		parseHosts(builder, data)
+		if _, err := parseHosts(builder, data); err != nil {
+			fmt.Printf("Error parsing %s: %v\n", url, err)
+		}
+		data.Close()
 	}
 
 	fmt.Println("Building trie...")
@@ -60,7 +63,7 @@ func main() {
 	}
 	defer f.Close()
 
-	if err := tr.WriteTo(f); err != nil {
+	if _, err := tr.WriteTo(f); err != nil {
 		fmt.Printf("Error writing trie: %v\n", err)
 		os.Exit(1)
 	}
@@ -68,7 +71,22 @@ func main() {
 	fmt.Printf("Successfully created %s with %d nodes\n", outFile, len(tr.Nodes))
 }
 
-func fetchWithCache(url, cacheDir string) (io.Reader, error) {
+type multiCloser struct {
+	io.Reader
+	closers []io.Closer
+}
+
+func (m *multiCloser) Close() error {
+	var firstErr error
+	for _, c := range m.closers {
+		if err := c.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func fetchWithCache(url, cacheDir string) (io.ReadCloser, error) {
 	// Simple hash or escaped name for cache file
 	cacheName := strings.NewReplacer("/", "_", ":", "_").Replace(url)
 	cachePath := filepath.Join(cacheDir, cacheName)
@@ -87,6 +105,7 @@ func fetchWithCache(url, cacheDir string) (io.Reader, error) {
 	}
 
 	if resp.StatusCode == http.StatusNotModified {
+		resp.Body.Close()
 		fmt.Println("  (not modified, using cache)")
 		return os.Open(cachePath)
 	}
@@ -109,10 +128,10 @@ func fetchWithCache(url, cacheDir string) (io.Reader, error) {
 	}
 
 	tee := io.TeeReader(resp.Body, f)
-	return tee, nil
+	return &multiCloser{Reader: tee, closers: []io.Closer{resp.Body, f}}, nil
 }
 
-func parseHosts(b *trie.Builder, r io.Reader) int {
+func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
 	scanner := bufio.NewScanner(r)
 	count := 0
 	for scanner.Scan() {
@@ -144,8 +163,11 @@ func parseHosts(b *trie.Builder, r io.Reader) int {
 			count++
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return count, fmt.Errorf("scanner error: %w", err)
+	}
 	fmt.Printf("  Added %d domains\n", count)
-	return count
+	return count, nil
 }
 
 func loadExtraDomains(b *trie.Builder, path string) error {
@@ -155,6 +177,6 @@ func loadExtraDomains(b *trie.Builder, path string) error {
 	}
 	defer f.Close()
 
-	parseHosts(b, f)
-	return nil
+	_, err = parseHosts(b, f)
+	return err
 }

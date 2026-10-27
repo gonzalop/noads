@@ -30,6 +30,9 @@ func (*NoAds) Name() string { return "noads" }
 
 // ServeDNS implements the plugin.Handler interface.
 func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+	if r == nil || len(r.Question) == 0 {
+		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
+	}
 	name := r.Question[0].Name
 	if !na.isBlocked(name) {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
@@ -92,10 +95,10 @@ func (na *NoAds) FromDir(dir string) error {
 	if f, err := os.Open(binPath); err == nil {
 		defer f.Close()
 		tr := &trie.Trie{}
-		if err := tr.ReadFrom(f); err == nil {
+		if _, err := tr.ReadFrom(f); err == nil {
 			na.blocked.Store(tr)
 			t := time.Now()
-			reloadTimestamp.WithLabelValues(t.Format(time.RFC3339)).Set(float64(t.Unix()))
+			reloadTimestamp.Set(float64(t.Unix()))
 			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 			return nil
 		}
@@ -109,7 +112,7 @@ func (na *NoAds) FromDir(dir string) error {
 	na.blocked.Store(tr)
 
 	t := time.Now()
-	reloadTimestamp.WithLabelValues(t.Format(time.RFC3339)).Set(float64(t.Unix()))
+	reloadTimestamp.Set(float64(t.Unix()))
 	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 	return nil
 }

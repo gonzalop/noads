@@ -66,7 +66,7 @@ func loadRealTrie(b *testing.B) *Trie {
 	if f, err := os.Open("../baddomains.bin"); err == nil {
 		defer f.Close()
 		tr := &Trie{}
-		if err := tr.ReadFrom(f); err == nil {
+		if _, err := tr.ReadFrom(f); err == nil {
 			b.Logf("Loaded trie from baddomains.bin: %d nodes", len(tr.Nodes))
 			return tr
 		}

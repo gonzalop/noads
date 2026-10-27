@@ -1,13 +1,13 @@
 package noads
 
 import (
-	"bytes"
 	"context"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/coredns/caddy"
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
 	"github.com/coredns/coredns/plugin/test"
 	"github.com/gonzalop/noads/trie"
@@ -69,13 +69,13 @@ func TestServeDNS(t *testing.T) {
 		}
 		if tc.qtype == dns.TypeA {
 			a := ans.(*dns.A)
-			if bytes.Compare(a.A, net.IPv4zero) != 0 {
+			if !a.A.Equal(net.IPv4zero) {
 				t.Errorf("wrong IPv4 in answer; want %v, got %v", net.IPv4zero, a.A)
 			}
 			continue
 		}
 		a := ans.(*dns.AAAA)
-		if bytes.Compare(a.AAAA, net.IPv6zero) != 0 {
+		if !a.AAAA.Equal(net.IPv6zero) {
 			t.Errorf("wrong IPv6 in answer; want %v, got %v", net.IPv6zero, a.AAAA)
 		}
 	}
@@ -110,5 +110,37 @@ func TestLoadDir(t *testing.T) {
 	// dummy root + com + one + dos + tres = 5 nodes
 	if len(tr.Nodes) != 5 {
 		t.Errorf("unexpected number of elements loaded: %v", len(tr.Nodes))
+	}
+}
+
+func TestServeDNSEmptyQuestion(t *testing.T) {
+	na := &NoAds{}
+	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+
+	for _, req := range []*dns.Msg{
+		nil,
+		{},
+		{Question: []dns.Question{}},
+	} {
+		rec := dnstest.NewRecorder(&test.ResponseWriter{})
+		code, err := na.ServeDNS(context.Background(), rec, req)
+		if err != nil {
+			t.Errorf("expected no error for empty question, got: %v", err)
+		}
+		if code != dns.RcodeSuccess {
+			t.Errorf("expected NextHandler code %d, got: %d", dns.RcodeSuccess, code)
+		}
+	}
+}
+
+func TestRegisterMetricsIdempotent(t *testing.T) {
+	c1 := caddy.NewTestController("dns", "noads")
+	c2 := caddy.NewTestController("dns", "noads")
+
+	if err := registerMetrics(c1); err != nil {
+		t.Fatalf("first registerMetrics failed: %v", err)
+	}
+	if err := registerMetrics(c2); err != nil {
+		t.Fatalf("second registerMetrics failed: %v", err)
 	}
 }

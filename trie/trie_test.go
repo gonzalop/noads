@@ -69,12 +69,12 @@ func TestSerialization(t *testing.T) {
 	tr := b.Build()
 
 	var buf bytes.Buffer
-	if err := tr.WriteTo(&buf); err != nil {
+	if _, err := tr.WriteTo(&buf); err != nil {
 		t.Fatalf("WriteTo failed: %v", err)
 	}
 
 	tr2 := &Trie{}
-	if err := tr2.ReadFrom(&buf); err != nil {
+	if _, err := tr2.ReadFrom(&buf); err != nil {
 		t.Fatalf("ReadFrom failed: %v", err)
 	}
 

@@ -1,6 +1,8 @@
 package noads
 
 import (
+	"sync"
+
 	"github.com/coredns/caddy"
 	"github.com/coredns/coredns/plugin"
 	"github.com/coredns/coredns/plugin/metrics"
@@ -8,6 +10,8 @@ import (
 )
 
 var (
+	metricsOnce sync.Once
+
 	blockedRequests = prometheus.NewCounter(prometheus.CounterOpts{
 		Namespace: plugin.Namespace,
 		Subsystem: "noads",
@@ -22,18 +26,20 @@ var (
 		Help:      "Counter of requests served a RcodeRefused by noads.",
 	}, []string{"qclass", "qtype"})
 
-	reloadTimestamp = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+	reloadTimestamp = prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: plugin.Namespace,
 		Subsystem: "noads",
 		Name:      "last_update_time_seconds",
 		Help:      "Unix time of the last data load operation.",
-	}, []string{"isodate"})
+	})
 )
 
 func registerMetrics(c *caddy.Controller) error {
-	m := metrics.New(metrics.ListenAddr)
-	m.MustRegister(blockedRequests)
-	m.MustRegister(refusedRequests)
-	m.MustRegister(reloadTimestamp)
+	metricsOnce.Do(func() {
+		m := metrics.New(metrics.ListenAddr)
+		m.MustRegister(blockedRequests)
+		m.MustRegister(refusedRequests)
+		m.MustRegister(reloadTimestamp)
+	})
 	return nil
 }

@@ -23,18 +23,34 @@ func setup(c *caddy.Controller) error {
 
 	c.OnStartup(func() error {
 		registerMetrics(c)
-		if reload > 0 {
+		return na.FromDir(dir)
+	})
+
+	if reload > 0 {
+		quit := make(chan struct{})
+		c.OnStartup(func() error {
 			go func() {
 				tick := time.NewTicker(reload)
-				for range tick.C {
-					if err := na.FromDir(dir); err != nil {
-						log.Warningf("Failed to reload blocklist: %v", err)
+				defer tick.Stop()
+				for {
+					select {
+					case <-tick.C:
+						if err := na.FromDir(dir); err != nil {
+							log.Warningf("Failed to reload blocklist: %v", err)
+						}
+					case <-quit:
+						return
 					}
 				}
 			}()
-		}
-		return na.FromDir(dir)
-	})
+			return nil
+		})
+		c.OnShutdown(func() error {
+			close(quit)
+			return nil
+		})
+	}
+
 	dnsserver.GetConfig(c).AddPlugin(na.AddPlugin)
 	return nil
 }
