@@ -108,10 +108,34 @@ func nextChange(ws []window, t time.Time) time.Time {
 	if len(ws) == 0 {
 		return time.Time{}
 	}
+	// The state depends only on the weekday and the clock, so it can only
+	// change at midnight, at a window's From or To, or where the clock
+	// jumps for daylight saving. Jump from one such minute to the next.
+	bounds := []int{0}
+	for _, w := range ws {
+		bounds = append(bounds, w.from, w.to)
+	}
+	slices.Sort(bounds)
+	bounds = slices.Compact(bounds)
+	clock := func(t time.Time) int {
+		h, m, _ := t.Clock()
+		return h*60 + m
+	}
+
 	now := scheduledOn(ws, t)
 	m := t.Truncate(time.Minute)
-	for range 8 * 24 * 60 { // a week and a day covers every pattern
-		m = m.Add(time.Minute)
+	end := m.Add(8 * 24 * time.Hour) // a week and a day covers every pattern
+	for m.Before(end) {
+		c := clock(m)
+		target := 24 * 60 // next midnight
+		if i, _ := slices.BinarySearch(bounds, c+1); i < len(bounds) {
+			target = bounds[i]
+		}
+		next := m.Add(time.Duration(target-c) * time.Minute)
+		if clock(next) != target%(24*60) {
+			next = m.Add(time.Minute) // the clock jumps on the way: go a minute at a time
+		}
+		m = next
 		if scheduledOn(ws, m) != now {
 			return m
 		}

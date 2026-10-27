@@ -80,6 +80,65 @@ func TestNextChange(t *testing.T) {
 	}
 }
 
+// nextChangeByMinute is the plain definition of nextChange: try every
+// minute for a week and a day.
+func nextChangeByMinute(ws []window, t time.Time) time.Time {
+	if len(ws) == 0 {
+		return time.Time{}
+	}
+	now := scheduledOn(ws, t)
+	m := t.Truncate(time.Minute)
+	for range 8 * 24 * 60 {
+		m = m.Add(time.Minute)
+		if scheduledOn(ws, m) != now {
+			return m
+		}
+	}
+	return time.Time{}
+}
+
+// nextChange must agree with trying every minute, also across daylight
+// saving changes, where the clock skips or repeats an hour.
+func TestNextChangeMatchesByMinute(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	schedules := [][]window{
+		mustSchedule(t, window{Days: weekdays, From: "09:00", To: "17:00"}),
+		mustSchedule(t, window{Days: []time.Weekday{time.Saturday, time.Sunday}, From: "02:30", To: "01:30"}),
+		mustSchedule(t, window{Days: []time.Weekday{time.Sunday}, From: "01:15", To: "02:45"},
+			window{Days: []time.Weekday{time.Monday}, From: "00:00", To: "00:00"}),
+		mustSchedule(t, window{Days: []time.Weekday{time.Wednesday}, From: "23:59", To: "00:01"}),
+	}
+	// Around the 2026 changes in New York: 8 March (02:00 → 03:00) and
+	// 1 November (02:00 → 01:00), plus an ordinary week.
+	starts := []time.Time{
+		time.Date(2026, 3, 6, 0, 0, 0, 0, ny),
+		time.Date(2026, 10, 30, 0, 0, 0, 0, ny),
+		time.Date(2026, 6, 1, 0, 0, 0, 0, ny),
+	}
+	for si, ws := range schedules {
+		for _, start := range starts {
+			for m := 0; m < 4*24*60; m += 37 {
+				from := start.Add(time.Duration(m) * time.Minute)
+				got, want := nextChange(ws, from), nextChangeByMinute(ws, from)
+				if !got.Equal(want) {
+					t.Fatalf("schedule %d at %v: got %v, want %v", si, from, got, want)
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkNextChange(b *testing.B) {
+	ws, _ := validateSchedule([]window{{Days: []time.Weekday{time.Monday}, From: "09:00", To: "09:01"}})
+	t := at(time.Monday, "09:05")
+	for b.Loop() {
+		nextChange(ws, t)
+	}
+}
+
 func TestValidateSchedule(t *testing.T) {
 	bad := map[string][]window{
 		"no days":     {{From: "09:00", To: "10:00"}},
