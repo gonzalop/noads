@@ -28,8 +28,9 @@ tracker.example.com
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if count != 4 {
-		t.Errorf("expected 4 domains, got %d", count)
+	// "127.0.0.1 localhost" is hosts-file boilerplate, not a block.
+	if count != 3 {
+		t.Errorf("expected 3 domains, got %d", count)
 	}
 
 	tr := b.Build()
@@ -38,6 +39,9 @@ tracker.example.com
 	}
 	if !tr.Search("adblock.example.com.") {
 		t.Errorf("expected adblock.example.com to be blocked")
+	}
+	if tr.Search("localhost.") {
+		t.Errorf("localhost must not be blocked")
 	}
 }
 

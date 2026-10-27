@@ -18,7 +18,11 @@ func TestHostsLineDomains(t *testing.T) {
 		{"  *.example.com  ", []string{"*.example.com"}},
 		{"||ads.example.com^", []string{"ads.example.com"}},
 		{"0.0.0.0 a.com b.com", []string{"a.com", "b.com"}},
-		{"127.0.0.1 localhost", []string{"localhost"}},
+		{"127.0.0.1 localhost", nil},
+		{"127.0.0.1 localhost localhost.localdomain local", nil},
+		{"0.0.0.0 0.0.0.0", nil},
+		{"0.0.0.0 LocalHost ads.example", []string{"ads.example"}},
+		{"localhost", []string{"localhost"}}, // only skipped on hosts-file lines
 		{"10.0.0.1 internal.example", nil},
 		{"two words", nil},
 		{"0.0.0.0 ads.example.com # [WebBug]", []string{"ads.example.com"}},
