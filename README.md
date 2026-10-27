@@ -42,7 +42,7 @@ If any list fails to download or parse, the builder exits with an error and leav
 
 ### Weekly rebuild with systemd
 
-`contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `caddy` user.
+`contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `coredns` user.
 
 `make dist` packages the builder binary, both units and an install script into `dist/noads-builder-<version>.tar.gz`. On the target machine:
 

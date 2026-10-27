@@ -6,8 +6,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 # Runs as the user CoreDNS runs as, so it owns (and can read) the output.
-User=caddy
-Group=caddy
+User=coredns
+Group=coredns
 # Creates /var/lib/coredns/noads and /var/cache/noads owned by User/Group.
 StateDirectory=coredns/noads
 CacheDirectory=noads
@@ -32,3 +32,17 @@ RestrictNamespaces=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+# No capabilities, no privilege changes, no visibility into other processes.
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectProc=invisible
+ProcSubset=pid
+RemoveIPC=yes
+UMask=0022
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
