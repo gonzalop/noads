@@ -563,6 +563,7 @@ func TestBrowserSuggestedBlocklists(t *testing.T) {
 	out := e.run(`
     click('.tab[data-tab="blocklists"]');
     await sleep(200);
+    out.saveDisabledInitial = document.getElementById("bl-save-rebuild").disabled ? "true" : "false";
     click('#bl-suggested');
     await sleep(300);
     const dlg = document.getElementById("suggested-dialog");
@@ -586,16 +587,19 @@ func TestBrowserSuggestedBlocklists(t *testing.T) {
     const blRow = document.querySelector('#bl-rows tr[data-url="https://big.oisd.nl"]');
     out.hasBlRow = blRow ? "true" : "false";
     out.dirty = !document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden ? "true" : "false";
+    out.saveDisabledAfter = document.getElementById("bl-save-rebuild").disabled ? "true" : "false";
 
     click('#suggested-close');
     await sleep(200);
     out.dialogClosed = !dlg.open ? "true" : "false";
 `, "", 5*time.Second)
 	want(t, out, "dialogOpen", "true")
+	want(t, out, "saveDisabledInitial", "true")
 	want(t, out, "defAdded", "Added")
 	want(t, out, "oisdInitial", "Add")
 	want(t, out, "oisdAfter", "Added")
 	want(t, out, "hasBlRow", "true")
 	want(t, out, "dirty", "true")
+	want(t, out, "saveDisabledAfter", "false")
 	want(t, out, "dialogClosed", "true")
 }

@@ -629,7 +629,11 @@ const bl = { lists: [], saved: "[]", version: "", source: "" };
 function blDirty() { return JSON.stringify(bl.lists) !== bl.saved; }
 
 function blMarkDirty() {
-  document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden = !blDirty();
+  const dirty = blDirty();
+  document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden = !dirty;
+  $("bl-save-rebuild").disabled = !dirty;
+  $("bl-save").disabled = !dirty;
+  $("bl-revert").disabled = !dirty;
 }
 
 async function loadBlocklists() {
@@ -781,6 +785,7 @@ $("bl-add").addEventListener("submit", async (ev) => {
 });
 
 async function saveBlocklists(rebuild) {
+  if (!blDirty()) return;
   const el = $("bl-msg");
   const { ok, status, data } = await api("PUT", "/api/blocklists", { lists: bl.lists, version: bl.version, rebuild });
   if (!ok) return setMsg(el, "bad", (data && data.error) || "Save failed (HTTP " + status + ")");
