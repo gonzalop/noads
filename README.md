@@ -97,7 +97,7 @@ In your `Corefile`, configure the plugin as follows:
 
 ### Your own lists
 
-Besides the downloaded lists, CoreDNS reads two optional files from the blocklist directory, one domain per line (hosts-file and `||domain^` lines work too, `#` starts a comment):
+Besides the downloaded lists, CoreDNS reads two optional files from the blocklist directory. They take the same lines as a downloaded list: a domain, `*.example.com` for a domain and all its subdomains, hosts-file lines starting with `0.0.0.0` or `127.0.0.1` (several domains per line are fine), or `||example.com^`. Lines starting with `#` or `!` are comments. Hosts-file lines with any other address are rejected by the web UI and ignored otherwise.
 
 -   `extra.domains`: domains to block.
 -   `allow.domains`: domains never to block. An allowed domain wins over the downloaded lists and `extra.domains`; `*.example.com` allows `example.com` and all its subdomains, and an exact entry such as `cdn.example.com` is honored even if a list blocks `*.example.com`.

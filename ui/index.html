@@ -124,8 +124,8 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 
   <section class="list" data-list="allow">
     <h2>Allowed domains</h2>
-    <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. <code>*.example.com</code> also allows every subdomain.
-      Use the Allow button under “Recently blocked” to add a domain here. <span class="reload-note"></span></p>
+    <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. Takes the same lines as your blocked domains below;
+      <code>*.example.com</code> allows a domain and every subdomain. Use the Allow button under “Recently blocked” to add a domain here. <span class="reload-note"></span></p>
     <textarea spellcheck="false"></textarea>
     <div class="row" style="margin-top:8px">
       <button class="primary" data-act="save">Save</button>
@@ -136,8 +136,9 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 
   <section class="list" data-list="block">
     <h2>Your blocked domains</h2>
-    <p class="small muted" style="margin-top:0">One per line, added to the downloaded lists. <code>*.example.com</code> also blocks every subdomain.
-      Lines starting with <code>#</code> are comments. <span class="reload-note"></span></p>
+    <p class="small muted" style="margin-top:0">Blocked on top of the downloaded lists. Takes the same lines as a downloaded list: a domain,
+      <code>*.example.com</code> for a domain and every subdomain, hosts-file lines such as <code>0.0.0.0 a.com b.com</code>,
+      or <code>||example.com^</code>. Lines starting with <code>#</code> or <code>!</code> are comments. <span class="reload-note"></span></p>
     <textarea spellcheck="false"></textarea>
     <div class="row" style="margin-top:8px">
       <button class="primary" data-act="save">Save</button>
