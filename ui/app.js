@@ -326,7 +326,8 @@ async function refreshStatus() {
   // A request newer than the last build start is still waiting or running.
   const req = data.rebuild_requested_at;
   const msg = $("rebuild-msg");
-  const pending = req && (!lb || new Date(req) > new Date(lb.started));
+  const pending = req && (!lb || new Date(req) > new Date(lb.started))
+    && (!bl.built_at || new Date(req) > new Date(bl.built_at));
   if (pending) {
     const waited = (Date.now() - new Date(req)) / 1000;
     msg.textContent = waited > 180

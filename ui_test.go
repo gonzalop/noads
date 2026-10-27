@@ -415,6 +415,18 @@ func TestUIStatusIgnoresEmptyRebuildRequest(t *testing.T) {
 	}
 }
 
+func TestUIStatusIgnoresOldRebuildRequest(t *testing.T) {
+	u, h := newTestUI(t)
+	p := filepath.Join(u.dir, rebuildFile)
+	os.WriteFile(p, []byte("request\n"), 0644)
+	old := time.Now().Add(-5 * time.Minute)
+	os.Chtimes(p, old, old)
+	st := decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
+	if st.RebuildRequestedAt != nil {
+		t.Errorf("old rebuild.request reported as a request at %v", st.RebuildRequestedAt)
+	}
+}
+
 func TestUIRecentAfter(t *testing.T) {
 	u, h := newTestUI(t)
 	addr := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 53}

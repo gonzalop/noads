@@ -39,9 +39,10 @@ const (
 
 // webUI serves the admin page and its JSON API.
 type webUI struct {
-	na    *NoAds
-	dir   string
-	hosts map[string]bool // host names accepted besides IPs and localhost
+	na        *NoAds
+	dir       string
+	startedAt time.Time
+	hosts     map[string]bool // host names accepted besides IPs and localhost
 
 	mu       sync.Mutex    // serializes changes to the files the UI writes
 	checking chan struct{} // holds a token while a blocklist is checked
@@ -49,7 +50,7 @@ type webUI struct {
 }
 
 func newWebUI(na *NoAds, dir string) *webUI {
-	u := &webUI{na: na, dir: dir, hosts: map[string]bool{"localhost": true}, checking: make(chan struct{}, 1)}
+	u := &webUI{na: na, dir: dir, startedAt: time.Now().Round(0), hosts: map[string]bool{"localhost": true}, checking: make(chan struct{}, 1)}
 	if hn, err := os.Hostname(); err == nil {
 		hn = strings.ToLower(hn)
 		u.hosts[hn] = true
@@ -251,10 +252,12 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 		resp.LastBuild = data
 	}
 	// install.sh creates an empty rebuild.request; real requests are not
-	// empty.
+	// empty. Requests older than this instance's startup are ignored.
 	if fi, err := os.Stat(filepath.Join(u.dir, rebuildFile)); err == nil && fi.Size() > 0 {
 		t := fi.ModTime().UTC()
-		resp.RebuildRequestedAt = &t
+		if !t.Before(u.startedAt.Add(-time.Second)) {
+			resp.RebuildRequestedAt = &t
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
