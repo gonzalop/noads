@@ -108,6 +108,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("PUT /api/lists/{list}", u.handlePutList)
 	mux.HandleFunc("POST /api/rebuild", u.handleRebuild)
 	mux.HandleFunc("GET /api/blocklists", u.handleGetBlocklists)
+	mux.HandleFunc("GET /api/blocklists/suggested", u.handleSuggestedBlocklists)
 	mux.HandleFunc("PUT /api/blocklists", u.handlePutBlocklists)
 	mux.HandleFunc("POST /api/blocklists/check", u.handleCheckBlocklist)
 	mux.HandleFunc("POST /api/pause", u.handlePause)

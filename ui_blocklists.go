@@ -90,6 +90,10 @@ func (u *webUI) lastBuildLists() ([]blocklists.List, string) {
 	return blocklists.Default, "defaults"
 }
 
+func (u *webUI) handleSuggestedBlocklists(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, blocklists.SuggestedLists)
+}
+
 func (u *webUI) handlePutBlocklists(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Lists   []blocklists.List `json:"lists"`

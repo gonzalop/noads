@@ -799,6 +799,102 @@ $("bl-save").addEventListener("click", () => saveBlocklists(false));
 $("bl-save-rebuild").addEventListener("click", () => saveBlocklists(true));
 $("bl-revert").addEventListener("click", () => { loadBlocklists(); setMsg($("bl-msg"), "", ""); setMsg($("bl-check-msg"), "", ""); });
 
+// --- suggested blocklists dialog ---
+
+const suggestedDialog = $("suggested-dialog");
+let suggestedLists = null;
+
+async function loadSuggestedLists() {
+  if (suggestedLists) return suggestedLists;
+  const { ok, data } = await api("GET", "/api/blocklists/suggested");
+  if (ok && Array.isArray(data)) {
+    suggestedLists = data;
+    return suggestedLists;
+  }
+  return [];
+}
+
+function renderSuggestedLists() {
+  const container = $("suggested-list");
+  container.textContent = "";
+  if (!suggestedLists || suggestedLists.length === 0) {
+    container.textContent = "No suggestions available.";
+    return;
+  }
+
+  const categories = {};
+  for (const item of suggestedLists) {
+    if (!categories[item.category]) categories[item.category] = [];
+    categories[item.category].push(item);
+  }
+
+  for (const [catName, items] of Object.entries(categories)) {
+    const catDiv = document.createElement("div");
+    catDiv.className = "suggested-category";
+    const title = document.createElement("h3");
+    title.textContent = catName;
+    catDiv.append(title);
+
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "suggested-item";
+
+      const details = document.createElement("div");
+      details.className = "suggested-details";
+
+      const name = document.createElement("div");
+      name.style.fontWeight = "600";
+      name.textContent = item.name;
+
+      const desc = document.createElement("div");
+      desc.className = "small muted";
+      desc.style.margin = "2px 0 4px";
+      desc.textContent = item.description;
+
+      const url = document.createElement("div");
+      url.className = "small muted";
+      url.style.overflowWrap = "anywhere";
+      url.style.fontFamily = 'ui-monospace, "SF Mono", Menlo, monospace';
+      url.style.fontSize = "12px";
+      url.textContent = item.url;
+
+      details.append(name, desc, url);
+
+      const isAdded = bl.lists.some((l) => l.url === item.url);
+      const btn = document.createElement("button");
+      if (isAdded) {
+        btn.textContent = "Added";
+        btn.disabled = true;
+      } else {
+        btn.className = "primary";
+        btn.textContent = "Add";
+        btn.addEventListener("click", () => {
+          bl.lists.push({ url: item.url, name: item.name });
+          renderBlocklists();
+          btn.className = "";
+          btn.disabled = true;
+          btn.textContent = "Added";
+        });
+      }
+
+      row.append(details, btn);
+      catDiv.append(row);
+    }
+    container.append(catDiv);
+  }
+}
+
+$("bl-suggested").addEventListener("click", async () => {
+  await loadSuggestedLists();
+  renderSuggestedLists();
+  suggestedDialog.showModal();
+});
+
+$("suggested-close").addEventListener("click", () => suggestedDialog.close());
+suggestedDialog.addEventListener("click", (ev) => {
+  if (ev.target === suggestedDialog) suggestedDialog.close();
+});
+
 // --- recently blocked ---
 
 // recentLast is the id of the newest row shown, or -1 before the first load.

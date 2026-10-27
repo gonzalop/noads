@@ -56,7 +56,15 @@ button:disabled { opacity: .5; cursor: default; }
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg);
   padding: 16px; width: min(560px, calc(100vw - 32px)); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
-#check-close { border: none; background: none; padding: 4px 8px; color: var(--muted); }
+#check-close, #suggested-close { border: none; background: none; padding: 4px 8px; color: var(--muted); cursor: pointer; }
+#suggested-dialog { width: min(640px, calc(100vw - 32px)); }
+.suggested-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.suggested-item:first-of-type { border-top: none; }
+.suggested-category { margin-top: 16px; }
+.suggested-category:first-of-type { margin-top: 0; }
+.suggested-category h3 { font-size: 14px; margin: 0 0 8px; color: var(--accent); }
+.suggested-details { flex: 1; min-width: 0; }
+.suggested-item button { flex-shrink: 0; }
 /* Rows share the columns, so badges, names and buttons line up and the
    badge column is as wide as the widest badge. */
 #source-rows { display: grid; grid-template-columns: max-content 1fr auto; column-gap: 14px; }
@@ -140,6 +148,17 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     <div id="check-msg" class="msg"></div>
   </dialog>
 
+  <dialog id="suggested-dialog" aria-labelledby="suggested-title">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 id="suggested-title" style="margin:0">Suggested blocklists</h2>
+      <button id="suggested-close" aria-label="Close">✕</button>
+    </div>
+    <p class="small muted" style="margin:0 0 12px">Popular, well-maintained public blocklists compatible with noads.</p>
+    <div class="scroll" style="max-height:60vh">
+      <div id="suggested-list"></div>
+    </div>
+  </dialog>
+
   <!-- Confirmations and name prompts, instead of the browser's own. -->
   <dialog id="ask-dialog" aria-labelledby="ask-title">
     <form id="ask-form" method="dialog">
@@ -207,6 +226,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
           <input type="text" id="bl-url" placeholder="https://example.com/blocklist.txt" autocomplete="off" spellcheck="false">
           <input type="text" id="bl-name" placeholder="Name (optional)" autocomplete="off" style="flex:0 1 180px;min-width:120px">
           <button type="submit" id="bl-check">Check</button>
+          <button type="button" id="bl-suggested">Suggested lists</button>
         </form>
         <div id="bl-check-msg" class="msg"></div>
         <div class="row" style="margin-top:12px">

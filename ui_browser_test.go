@@ -557,3 +557,45 @@ func TestBrowserListChanged(t *testing.T) {
 	want(t, out, "wraps", "1|1")
 	want(t, out, "title", "Content last changed")
 }
+
+func TestBrowserSuggestedBlocklists(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    click('.tab[data-tab="blocklists"]');
+    await sleep(200);
+    click('#bl-suggested');
+    await sleep(300);
+    const dlg = document.getElementById("suggested-dialog");
+    out.dialogOpen = dlg.open ? "true" : "false";
+    const items = dlg.querySelectorAll(".suggested-item");
+    out.itemCount = items.length.toString();
+
+    // Default list (StevenBlack Unified) should show as Added
+    const defRow = Array.from(items).find(el => el.textContent.includes("StevenBlack Unified"));
+    out.defAdded = defRow ? defRow.querySelector("button").textContent : "";
+
+    // Find an unadded list (e.g. OISD Big) and click Add
+    const oisdRow = Array.from(items).find(el => el.textContent.includes("OISD Big"));
+    const oisdBtn = oisdRow ? oisdRow.querySelector("button") : null;
+    out.oisdInitial = oisdBtn ? oisdBtn.textContent : "";
+    if (oisdBtn) oisdBtn.click();
+    await sleep(200);
+    out.oisdAfter = oisdBtn ? oisdBtn.textContent : "";
+
+    // Check that it was added to bl-rows
+    const blRow = document.querySelector('#bl-rows tr[data-url="https://big.oisd.nl"]');
+    out.hasBlRow = blRow ? "true" : "false";
+    out.dirty = !document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden ? "true" : "false";
+
+    click('#suggested-close');
+    await sleep(200);
+    out.dialogClosed = !dlg.open ? "true" : "false";
+`, "", 5*time.Second)
+	want(t, out, "dialogOpen", "true")
+	want(t, out, "defAdded", "Added")
+	want(t, out, "oisdInitial", "Add")
+	want(t, out, "oisdAfter", "Added")
+	want(t, out, "hasBlRow", "true")
+	want(t, out, "dirty", "true")
+	want(t, out, "dialogClosed", "true")
+}

@@ -44,6 +44,11 @@ func TestUIBlocklistsRoundTrip(t *testing.T) {
 		t.Errorf("after save: %+v", got)
 	}
 
+	suggested := decode[[]blocklists.Suggested](t, do(h, http.MethodGet, "/api/blocklists/suggested", ""))
+	if len(suggested) != len(blocklists.SuggestedLists) {
+		t.Errorf("suggested count: got %d, want %d", len(suggested), len(blocklists.SuggestedLists))
+	}
+
 	// The old version is stale now.
 	if w := do(h, http.MethodPut, "/api/blocklists", string(body)); w.Code != http.StatusConflict {
 		t.Errorf("stale version: got %d, want 409", w.Code)
