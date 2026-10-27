@@ -21,6 +21,13 @@ test:
 	@echo "Running tests..."
 	@$(COVER)
 
+# Web UI tests in headless Chrome or Chromium (NOADS_CHROME=/path if it is
+# not on PATH; skipped without one).
+.PHONY: test-browser
+test-browser:
+	@echo "Running browser tests..."
+	@go test -tags browser -run Browser -count=1 -v .
+
 builder:
 	@(cd cmd/builder && go build -ldflags "$(LDFLAGS)")
 

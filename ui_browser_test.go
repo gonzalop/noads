@@ -1,0 +1,418 @@
+//go:build browser
+
+// Browser tests for the web UI. They run headless Chrome (or Chromium)
+// against a real UI server: make test-browser, or
+// go test -tags browser -run Browser . Set NOADS_CHROME to the browser's
+// path if it is not on PATH; without one the tests are skipped.
+//
+// Each test serves the page with a script added after app.js. The script
+// drives the page and stores what it saw in `out`, which ends up as JSON
+// in the page title; Chrome's --dump-dom hands it back. --virtual-time-budget
+// makes the script's sleeps instant while waiting for network requests.
+package noads
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+)
+
+func findChrome(t *testing.T) string {
+	if p := os.Getenv("NOADS_CHROME"); p != "" {
+		return p
+	}
+	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+	}
+	t.Skip("no Chrome or Chromium found; set NOADS_CHROME")
+	return ""
+}
+
+type browserEnv struct {
+	t      *testing.T
+	chrome string
+	dir    string
+	na     *NoAds
+	base   string
+	script string // added to the page by /test.html
+}
+
+// newBrowserEnv starts the UI with the downloaded lists blocking
+// ads.example.com and *.wild.example. setup, if not nil, runs before the
+// lists are loaded.
+func newBrowserEnv(t *testing.T, setup func(e *browserEnv)) *browserEnv {
+	t.Helper()
+	e := &browserEnv{t: t, chrome: findChrome(t), dir: t.TempDir()}
+	os.WriteFile(filepath.Join(e.dir, "lists.txt"), []byte("ads.example.com\n*.wild.example\n"), 0644)
+	e.na = &NoAds{reloadEvery: time.Minute, recent: newRecentLog(50)}
+	e.na.loadSettings(e.dir)
+	if setup != nil {
+		setup(e)
+	}
+	e.na.FromDir(e.dir)
+	e.na.lastCheck.Store(time.Now().UnixNano())
+	u := newWebUI(e.na, e.dir)
+
+	page, err := uiFiles.ReadFile("ui/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", u.handler())
+	mux.HandleFunc("/test.html", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.Replace(string(page), `<script src="app.js"></script>`, harness(e.script), 1)))
+	})
+	// Test hooks the scripts call: reload the lists, add a blocked query.
+	mux.HandleFunc("/test/reload", func(w http.ResponseWriter, r *http.Request) { e.na.FromDir(e.dir) })
+	mux.HandleFunc("/test/block", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		e.na.recent.add(dns.Fqdn(q.Get("name")), dns.TypeA, &net.UDPAddr{IP: net.ParseIP("192.0.2.7")}, q.Get("source"))
+	})
+	mux.HandleFunc("/fixture/list.txt", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "# a list\n0.0.0.0 a.example b.example\n||c.example^\njunk line\n")
+	})
+	mux.HandleFunc("/fixture/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<html><body>not a list</body></html>")
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	e.base = "http://" + ln.Addr().String()
+	return e
+}
+
+// harness wraps a test script. Before app.js it records JavaScript errors
+// and any use of the browser's own dialogs; after it, it runs the script
+// and reports out (plus those) in the title.
+func harness(script string) string {
+	return `<script>
+const __errors = [];
+window.addEventListener("error", (e) => __errors.push(String(e.message)));
+window.addEventListener("unhandledrejection", (e) => __errors.push("unhandled: " + String(e.reason)));
+for (const f of ["alert", "confirm", "prompt"]) window[f] = () => { __errors.push("browser " + f + " used"); return null; };
+</script>
+<script src="app.js"></script>
+<script>
+const out = {};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+const text = (sel) => (document.querySelector(sel) || {}).textContent || "";
+const click = (sel) => document.querySelector(sel).click();
+const row = (id) => '.source[data-source="' + id + '"] ';
+async function check(domain) {
+  document.getElementById("check-domain").value = domain;
+  document.getElementById("check-form").requestSubmit();
+  await sleep(300);
+  const t = text("#check-msg");
+  document.getElementById("check-dialog").close();
+  return t;
+}
+(async () => {
+  try {
+    await sleep(800); // first status, lists and tabs
+` + script + `
+  } catch (e) {
+    __errors.push("test script: " + e);
+  }
+  out.errors = __errors;
+  document.title = "RESULT:" + JSON.stringify(out);
+})();
+</script>`
+}
+
+var titleRE = regexp.MustCompile(`<title>RESULT:(.*?)</title>`)
+
+// run loads /test.html with script (and hash, e.g. "#recent") and returns
+// out. It fails the test on JavaScript errors or browser dialogs.
+func (e *browserEnv) run(script, hash string, budget time.Duration) map[string]any {
+	e.t.Helper()
+	e.script = script
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, e.chrome, "--headless=new", "--disable-gpu", "--no-sandbox",
+		"--user-data-dir="+e.t.TempDir(), fmt.Sprintf("--virtual-time-budget=%d", budget.Milliseconds()),
+		"--dump-dom", e.base+"/test.html"+hash)
+	dom, err := cmd.Output()
+	if err != nil {
+		e.t.Fatalf("chrome: %v", err)
+	}
+	m := titleRE.FindSubmatch(dom)
+	if m == nil {
+		e.t.Fatalf("no result in the page; did the script finish within the budget?")
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(html.UnescapeString(string(m[1]))), &out); err != nil {
+		e.t.Fatalf("result %s: %v", m[1], err)
+	}
+	if errs, _ := out["errors"].([]any); len(errs) > 0 {
+		e.t.Errorf("page errors: %v", errs)
+	}
+	return out
+}
+
+// want checks that out[key] contains each substring.
+func want(t *testing.T, out map[string]any, key string, subs ...string) {
+	t.Helper()
+	got := fmt.Sprint(out[key])
+	for _, sub := range subs {
+		if !strings.Contains(got, sub) {
+			t.Errorf("%s = %q, want it to contain %q", key, got, sub)
+		}
+	}
+}
+
+func TestBrowserLoads(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    out.pill = text("#state");
+    out.rows = $$("#source-rows .src-name").map((x) => x.textContent).join(",");
+    out.tab = $$(".tabs:not(.pages) .tab").filter((x) => x.getAttribute("aria-selected") === "true").map((x) => x.dataset.tab).join();
+    out.panel = $$(".panel").filter((x) => !x.hidden).map((x) => x.dataset.list).join();
+    out.page = $$(".page").filter((x) => !x.hidden).map((x) => x.dataset.page).join();
+`, "", 3*time.Second)
+	want(t, out, "pill", "Blocking")
+	want(t, out, "rows", "Downloaded lists,Blocked domains,Allowed domains")
+	want(t, out, "tab", "blocked")
+	want(t, out, "panel", "blocked")
+	want(t, out, "page", "config")
+}
+
+func TestBrowserNamedLists(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    document.getElementById("new-list-name").value = "Social Media";
+    document.getElementById("new-list").requestSubmit();
+    await sleep(500);
+    out.tabAfterCreate = text(".tab[aria-selected=true]");
+    const ta = document.querySelector('.panel[data-list="social-media"] textarea');
+    ta.value = "*.social.example\n";
+    ta.dispatchEvent(new Event("input"));
+    out.dirty = !document.querySelector('.tab[data-tab="social-media"] .dirty').hidden;
+    click('.panel[data-list="social-media"] [data-act="save"]');
+    await sleep(300);
+    out.saved = text('.panel[data-list="social-media"] .msg');
+    out.checkBefore = await check("www.social.example");
+    await fetch("/test/reload");
+    out.checkAfter = await check("www.social.example");
+
+    click(row("social-media") + '[data-act="pause"]');
+    await sleep(400);
+    out.pausedPill = text(row("social-media") + ".pill");
+    out.header = text("#state");
+    out.checkPaused = await check("www.social.example");
+    click(row("social-media") + '[data-act="resume"]');
+    await sleep(400);
+
+    click(row("social-media") + '[data-act="rename"]');
+    await sleep(100);
+    out.renameOpen = document.getElementById("ask-dialog").open;
+    document.getElementById("ask-input").value = "Blocked domains";
+    document.getElementById("ask-form").requestSubmit();
+    await sleep(300);
+    out.renameTaken = text("#ask-msg");
+    document.getElementById("ask-input").value = "Social";
+    document.getElementById("ask-form").requestSubmit();
+    await sleep(400);
+    out.tabsAfterRename = $$(".tabs:not(.pages) .tab-name").map((x) => x.textContent).join(",");
+
+    click(row("social-media") + '[data-act="delete"]');
+    await sleep(100);
+    out.deleteText = text("#ask-text");
+    out.deleteFocus = document.activeElement.id;
+    document.getElementById("ask-form").requestSubmit();
+    await sleep(400);
+    out.rowsAfterDelete = $$("#source-rows .src-name").map((x) => x.textContent).join(",");
+`, "", 8*time.Second)
+	want(t, out, "tabAfterCreate", "Social Media")
+	want(t, out, "dirty", "true")
+	want(t, out, "saved", "Saved.")
+	want(t, out, "checkBefore", "is not blocked", "You added it to the “Social Media” list")
+	want(t, out, "checkAfter", "is blocked by the “Social Media” list")
+	want(t, out, "pausedPill", "Paused until")
+	want(t, out, "header", "Social Media paused")
+	want(t, out, "checkPaused", "has it, but it is paused")
+	want(t, out, "renameOpen", "true")
+	want(t, out, "renameTaken", "already a list called")
+	want(t, out, "tabsAfterRename", "Blocked domains,Social")
+	want(t, out, "deleteText", "Delete the list “Social”", "1 entry")
+	want(t, out, "deleteFocus", "ask-cancel")
+	want(t, out, "rowsAfterDelete", "Downloaded lists,Blocked domains,Allowed domains")
+	if _, err := os.Stat(filepath.Join(e.dir, listsDir, "social-media.domains")); !os.IsNotExist(err) {
+		t.Error("the deleted list's file still exists")
+	}
+}
+
+func TestBrowserSchedule(t *testing.T) {
+	e := newBrowserEnv(t, func(e *browserEnv) {
+		s, err := e.na.createList(e.dir, "Games")
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(listPath(e.dir, s), []byte("*.games.example\n"), 0644)
+	})
+	out := e.run(`
+    const hhmm = (h) => String((new Date().getHours() + h + 24) % 24).padStart(2, "0") + ":00";
+    async function schedule(fill) {
+      click(row("games") + '[data-act="schedule"]');
+      await sleep(100);
+      fill(document.querySelector(row("games") + ".sched-editor"));
+      click(row("games") + '[data-act="save-schedule"]');
+      await sleep(400);
+    }
+    // Every day, from 2 to 3 hours from now: off now.
+    await schedule((ed) => {
+      const w = ed.querySelector(".window");
+      w.querySelectorAll('.day[aria-pressed="false"]').forEach((b) => b.click());
+      w.querySelector(".from").value = hhmm(2);
+      w.querySelector(".to").value = hhmm(3);
+    });
+    out.offPill = text(row("games") + ".pill");
+    out.offClass = document.querySelector(row("games") + ".pill").className;
+    out.desc = text(row("games") + ".src-desc");
+    out.header = text("#state");
+    out.checkOff = await check("x.games.example");
+    // From an hour ago to 2 hours from now: on.
+    await schedule((ed) => {
+      const w = ed.querySelector(".window");
+      w.querySelector(".from").value = hhmm(-1);
+      w.querySelector(".to").value = hhmm(2);
+    });
+    out.onPill = text(row("games") + ".pill");
+    out.checkOn = await check("x.games.example");
+    // No days: refused.
+    click(row("games") + '[data-act="schedule"]');
+    await sleep(100);
+    $$(row("games") + '.day[aria-pressed="true"]').forEach((b) => b.click());
+    click(row("games") + '[data-act="save-schedule"]');
+    await sleep(300);
+    out.invalid = text(row("games") + ".sched-editor .msg");
+    click(row("games") + '[data-act="cancel-schedule"]');
+    // Disable: grey badge, Enable button.
+    click(row("games") + '[data-act="toggle"]');
+    await sleep(400);
+    out.disabled = text(row("games") + ".pill") + "|" + document.querySelector(row("games") + ".pill").className + "|" + text(row("games") + '[data-act="toggle"]');
+`, "", 6*time.Second)
+	want(t, out, "offPill", "Off until")
+	want(t, out, "offClass", "bad")
+	want(t, out, "desc", "Daily")
+	want(t, out, "header", "Blocking") // being outside a schedule is not flagged
+	want(t, out, "checkOff", "is not blocked", "scheduled off until")
+	want(t, out, "onPill", "On until")
+	want(t, out, "checkOn", "is blocked by the “Games” list")
+	want(t, out, "invalid", "no days")
+	want(t, out, "disabled", "Disabled|pill idle|Enable")
+}
+
+func TestBrowserRecent(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    await fetch("/test/block?name=ads.example.com&source=lists");
+    await fetch("/test/block?name=mine.example&source=blocked");
+    await sleep(5500); // next update
+    out.badge = text("#unseen");
+    click('.ptab[data-page="recent"]');
+    await sleep(200);
+    out.hash = location.hash;
+    out.badgeHidden = document.getElementById("unseen").hidden;
+    out.rows = $$("#recent .link").map((x) => x.textContent).join(",");
+    out.sources = $$("#recent td:nth-child(5)").map((x) => x.textContent).join(",");
+    click("#recent .link");
+    await sleep(400);
+    out.check = text("#check-msg");
+    document.getElementById("check-dialog").close();
+    // Copy cannot reach the clipboard from a script; it must fall back
+    // to selecting the name.
+    const copy = document.querySelector("#recent td:last-child button");
+    copy.click();
+    await sleep(1300);
+    out.copy = copy.textContent + "|" + getSelection().toString();
+    click("#recent-clear");
+    await sleep(400);
+    out.afterClear = $$("#recent tr").length + "|" + text("#recent-empty");
+    history.back();
+    await sleep(200);
+    out.back = location.hash + "|" + $$(".page").filter((x) => !x.hidden).map((x) => x.dataset.page).join();
+`, "", 12*time.Second)
+	want(t, out, "badge", "2")
+	want(t, out, "hash", "#recent")
+	want(t, out, "badgeHidden", "true")
+	want(t, out, "rows", "mine.example,ads.example.com")
+	want(t, out, "sources", "Blocked domains,Lists")
+	want(t, out, "check", "mine.example")
+	want(t, out, "copy", "mine.example")
+	want(t, out, "afterClear", "0|Nothing blocked since the list was cleared.")
+	want(t, out, "back", "|config")
+}
+
+func TestBrowserDownloadedLists(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    click('.tab[data-tab="blocklists"]');
+    out.rows = $$("#bl-rows tr").length;
+    out.note = text("#bl-source");
+    document.getElementById("bl-url").value = location.origin + "/fixture/list.txt";
+    document.getElementById("bl-name").value = "Mine";
+    document.getElementById("bl-add").requestSubmit();
+    await sleep(500);
+    out.check = text("#bl-check-msg");
+    document.querySelector("#bl-check-msg button").click();
+    await sleep(100);
+    out.dirty = !document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden;
+    click("#bl-save-rebuild");
+    await sleep(400);
+    out.saved = text("#bl-msg");
+    document.getElementById("bl-url").value = location.origin + "/fixture/page";
+    document.getElementById("bl-add").requestSubmit();
+    await sleep(500);
+    out.html = text("#bl-check-msg");
+`, "", 5*time.Second)
+	want(t, out, "rows", "3")
+	want(t, out, "note", "built-in defaults")
+	want(t, out, "check", "3 domains", "1 line skipped")
+	want(t, out, "dirty", "true")
+	want(t, out, "saved", "Rebuild requested")
+	want(t, out, "html", "Not added", "web page")
+	data, err := os.ReadFile(filepath.Join(e.dir, "blocklists.json"))
+	if err != nil || !strings.Contains(string(data), `"name": "Mine"`) {
+		t.Errorf("blocklists.json: %s %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, rebuildFile)); err != nil {
+		t.Errorf("no rebuild requested: %v", err)
+	}
+}
+
+func TestBrowserAllowlist(t *testing.T) {
+	e := newBrowserEnv(t, func(e *browserEnv) {
+		os.WriteFile(filepath.Join(e.dir, allowFile), []byte("cdn.wild.example\n"), 0644)
+	})
+	out := e.run(`
+    out.exempt = await check("cdn.wild.example");
+    out.blocked = await check("x.wild.example");
+    click(row("allow") + '[data-act="pause"]');
+    await sleep(400);
+    out.paused = await check("cdn.wild.example");
+`, "", 4*time.Second)
+	want(t, out, "exempt", "is not blocked: your allowed list exempts it")
+	want(t, out, "blocked", "is blocked by the downloaded lists")
+	want(t, out, "paused", "is blocked by the downloaded lists", "Your allowed list has it, but it is paused")
+}

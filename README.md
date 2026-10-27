@@ -180,6 +180,10 @@ make test
 # Check code formatting
 make fmt
 
+# Test the web UI in headless Chrome or Chromium (skipped if neither is
+# installed; set NOADS_CHROME=/path/to/chrome if it is not on PATH)
+make test-browser
+
 # Build builder tool
 make builder
 
