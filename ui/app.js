@@ -178,7 +178,27 @@ for (const row of document.querySelectorAll(".source")) {
   });
 }
 
-// --- check ---
+// --- check (dialog) ---
+
+const checkDialog = $("check-dialog");
+
+function openCheck() {
+  if (!checkDialog.open) checkDialog.showModal();
+  $("check-domain").select();
+}
+
+$("check-open").addEventListener("click", openCheck);
+$("check-close").addEventListener("click", () => checkDialog.close());
+// Clicking the backdrop (outside the box) closes it too.
+checkDialog.addEventListener("click", (ev) => { if (ev.target === checkDialog) checkDialog.close(); });
+// "/" opens it, unless the user is typing somewhere.
+document.addEventListener("keydown", (ev) => {
+  const t = ev.target.tagName;
+  if (ev.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && t !== "SELECT" && !ev.ctrlKey && !ev.metaKey) {
+    ev.preventDefault();
+    openCheck();
+  }
+});
 
 $("check-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
@@ -218,7 +238,7 @@ $("check-form").addEventListener("submit", async (ev) => {
 
 const editors = {};
 
-for (const sec of document.querySelectorAll("section.list")) {
+for (const sec of document.querySelectorAll(".list")) {
   const name = sec.dataset.list;
   const ed = {
     name,
@@ -226,8 +246,10 @@ for (const sec of document.querySelectorAll("section.list")) {
     msg: sec.querySelector(".msg"),
     version: "",
     saved: "",
+    dirty: document.querySelector('.tab[data-tab="' + name + '"] .dirty'),
   };
   editors[name] = ed;
+  ed.area.addEventListener("input", () => markDirty(ed));
   sec.querySelector('[data-act="save"]').addEventListener("click", () => saveList(ed));
   sec.querySelector('[data-act="revert"]').addEventListener("click", () => { loadList(ed); setMsg(ed.msg, "", ""); });
 }
@@ -238,7 +260,31 @@ async function loadList(ed) {
   ed.version = data.version;
   ed.saved = data.content;
   ed.area.value = data.content;
+  markDirty(ed);
 }
+
+// markDirty shows a dot on the tab of a list with unsaved changes.
+function markDirty(ed) {
+  ed.dirty.hidden = ed.area.value === ed.saved;
+}
+
+// --- tabs ---
+
+function showTab(name) {
+  for (const tab of document.querySelectorAll(".tab")) {
+    tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
+  }
+  for (const panel of document.querySelectorAll(".panel")) panel.hidden = panel.dataset.list !== name;
+  try { localStorage.setItem("noads-tab", name); } catch (e) { /* storage unavailable */ }
+}
+
+for (const tab of document.querySelectorAll(".tab")) {
+  tab.addEventListener("click", () => showTab(tab.dataset.tab));
+}
+
+let firstTab = "block";
+try { if (localStorage.getItem("noads-tab") === "allow") firstTab = "allow"; } catch (e) { /* storage unavailable */ }
+showTab(firstTab);
 
 async function saveList(ed) {
   const { ok, status, data } = await api("PUT", "/api/lists/" + ed.name, {
@@ -248,6 +294,7 @@ async function saveList(ed) {
     ed.version = data.version;
     ed.saved = data.content;
     ed.area.value = data.content;
+    markDirty(ed);
     setMsg(ed.msg, "ok", "Saved. " + reloadText(lastStatus));
     refreshStatus();
     return;
@@ -272,6 +319,8 @@ function addToList(ed, domain) {
     const v = ed.area.value;
     ed.area.value = v + (v && !v.endsWith("\n") ? "\n" : "") + domain + "\n";
   }
+  markDirty(ed);
+  showTab(ed.name);
   setMsg(ed.msg, "warn", "Added " + domain + ". Save to keep it.");
   ed.area.scrollTop = ed.area.scrollHeight;
   ed.area.closest("section").scrollIntoView({ behavior: "smooth", block: "center" });

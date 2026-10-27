@@ -40,6 +40,16 @@ button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 button:disabled { opacity: .5; cursor: default; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -6px 0 12px; }
+.tab { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+  padding: 6px 12px 8px; color: var(--muted); font-weight: 600; }
+.tab:hover { color: var(--fg); }
+.tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.panel[hidden] { display: none; }
+dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg);
+  padding: 16px; width: min(560px, calc(100vw - 32px)); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
+dialog::backdrop { background: rgb(0 0 0 / .35); }
+#check-close { border: none; background: none; padding: 4px 8px; color: var(--muted); }
 .source { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
   gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
 .source .pill { min-width: 64px; text-align: center; }
@@ -47,7 +57,7 @@ select { font: inherit; color: var(--fg); background: var(--bg); border: 1px sol
 input[type=text], textarea { font: inherit; color: var(--fg); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
 input[type=text] { flex: 1; min-width: 200px; }
-textarea { width: 100%; min-height: 260px; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; resize: vertical; }
+textarea { width: 100%; min-height: 200px; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; resize: vertical; }
 .msg { margin-top: 8px; font-size: 14px; }
 .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); } .msg.warn { color: var(--warn); }
 .msg ul { margin: 4px 0 0; padding-left: 20px; }
@@ -57,7 +67,7 @@ th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line
 th { color: var(--muted); font-weight: 600; }
 td button { padding: 2px 10px; font-size: 13px; }
 td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
-.scroll { max-height: 360px; overflow: auto; }
+.scroll { max-height: 520px; overflow: auto; }
 @media (max-width: 560px) { .hide-sm { display: none; } }
 </style>
 </head>
@@ -65,8 +75,23 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 <main>
   <header>
     <h1>noads</h1>
-    <span id="state" class="pill">…</span>
+    <div class="row">
+      <span id="state" class="pill">…</span>
+      <button id="check-open" title="Check a domain (/)">Check a domain</button>
+    </div>
   </header>
+
+  <dialog id="check-dialog" aria-labelledby="check-title">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 id="check-title" style="margin:0">Check a domain</h2>
+      <button id="check-close" aria-label="Close">✕</button>
+    </div>
+    <form id="check-form" class="row">
+      <input type="text" id="check-domain" placeholder="ads.example.com" autocomplete="off" spellcheck="false">
+      <button class="primary" type="submit">Check</button>
+    </form>
+    <div id="check-msg" class="msg"></div>
+  </dialog>
 
   <section>
     <h2>Downloaded lists</h2>
@@ -101,7 +126,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
     </div>
     <div class="source" data-source="block">
-      <div><b>Your blocked domains</b> <span class="count small muted"></span><div class="small muted">Domains you block yourself (below).</div></div>
+      <div><b>Your blocked domains</b> <span class="count small muted"></span><div class="small muted">Domains you block yourself (see the tabs below).</div></div>
       <div class="row"><span class="pill"></span>
         <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
     </div>
@@ -114,37 +139,31 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
   </section>
 
   <section>
-    <h2>Check a domain</h2>
-    <form id="check-form" class="row">
-      <input type="text" id="check-domain" placeholder="ads.example.com" autocomplete="off" spellcheck="false">
-      <button class="primary" type="submit">Check</button>
-    </form>
-    <div id="check-msg" class="msg"></div>
-  </section>
-
-  <section class="list" data-list="allow">
-    <h2>Allowed domains</h2>
-    <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. Takes the same lines as your blocked domains below;
-      <code>*.example.com</code> allows a domain and every subdomain. Use the Allow button under “Recently blocked” to add a domain here. <span class="reload-note"></span></p>
-    <textarea spellcheck="false"></textarea>
-    <div class="row" style="margin-top:8px">
-      <button class="primary" data-act="save">Save</button>
-      <button data-act="revert">Discard changes</button>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="block">Your blocked domains<span class="dirty" hidden> •</span></button>
+      <button class="tab" role="tab" data-tab="allow">Allowed domains<span class="dirty" hidden> •</span></button>
     </div>
-    <div class="msg"></div>
-  </section>
-
-  <section class="list" data-list="block">
-    <h2>Your blocked domains</h2>
-    <p class="small muted" style="margin-top:0">Blocked on top of the downloaded lists. Takes the same lines as a downloaded list: a domain,
-      <code>*.example.com</code> for a domain and every subdomain, hosts-file lines such as <code>0.0.0.0 a.com b.com</code>,
-      or <code>||example.com^</code>. Lines starting with <code>#</code> or <code>!</code> are comments. <span class="reload-note"></span></p>
-    <textarea spellcheck="false"></textarea>
-    <div class="row" style="margin-top:8px">
-      <button class="primary" data-act="save">Save</button>
-      <button data-act="revert">Discard changes</button>
+    <div class="panel list" data-list="block" role="tabpanel">
+      <p class="small muted" style="margin-top:0">Blocked on top of the downloaded lists. Takes the same lines as a downloaded list: a domain,
+        <code>*.example.com</code> for a domain and every subdomain, hosts-file lines such as <code>0.0.0.0 a.com b.com</code>,
+        or <code>||example.com^</code>. Lines starting with <code>#</code> or <code>!</code> are comments. <span class="reload-note"></span></p>
+      <textarea spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" data-act="save">Save</button>
+        <button data-act="revert">Discard changes</button>
+      </div>
+      <div class="msg"></div>
     </div>
-    <div class="msg"></div>
+    <div class="panel list" data-list="allow" role="tabpanel">
+      <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. Takes the same lines as your blocked domains;
+        <code>*.example.com</code> allows a domain and every subdomain. Use the Allow button under “Recently blocked” to add a domain here. <span class="reload-note"></span></p>
+      <textarea spellcheck="false"></textarea>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" data-act="save">Save</button>
+        <button data-act="revert">Discard changes</button>
+      </div>
+      <div class="msg"></div>
+    </div>
   </section>
 
   <section>
