@@ -222,16 +222,22 @@ func TestUIStatusReadsBuildFiles(t *testing.T) {
 
 func TestRecentLog(t *testing.T) {
 	l := newRecentLog(3)
-	if got := l.entries(); len(got) != 0 {
-		t.Fatalf("empty log returned %d entries", len(got))
+	if got, last := l.since(0); len(got) != 0 || last != 0 {
+		t.Fatalf("empty log returned %d entries, last %d", len(got), last)
 	}
 	addr := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 5353}
 	for _, n := range []string{"a.", "b.", "c.", "d."} {
 		l.add(n, dns.TypeA, addr, srcBlock)
 	}
-	got := l.entries()
-	if len(got) != 3 || got[0].Name != "d." || got[2].Name != "b." {
-		t.Errorf("entries = %+v, want d, c, b", got)
+	got, last := l.since(0)
+	if len(got) != 3 || got[0].Name != "d." || got[2].Name != "b." || last != 4 || got[0].ID != 4 {
+		t.Errorf("since(0) = %+v, %d; want d, c, b and 4", got, last)
+	}
+	if got, _ := l.since(2); len(got) != 2 || got[1].Name != "c." {
+		t.Errorf("since(2) = %+v, want d, c", got)
+	}
+	if got, _ := l.since(4); len(got) != 0 {
+		t.Errorf("since(4) = %+v, want none", got)
 	}
 	if got[0].Client != "192.0.2.1" || got[0].Type != "A" || got[0].Source != "block" {
 		t.Errorf("entry = %+v", got[0])
@@ -384,5 +390,27 @@ func TestUIStatusIgnoresEmptyRebuildRequest(t *testing.T) {
 	st := decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
 	if st.RebuildRequestedAt != nil {
 		t.Errorf("empty rebuild.request reported as a request at %v", st.RebuildRequestedAt)
+	}
+}
+
+func TestUIRecentAfter(t *testing.T) {
+	u, h := newTestUI(t)
+	addr := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 53}
+	u.na.recent.add("a.", dns.TypeA, addr, srcLists)
+	u.na.recent.add("b.", dns.TypeA, addr, srcLists)
+
+	type resp struct {
+		LastID  uint64        `json:"last_id"`
+		Size    int           `json:"size"`
+		Entries []recentEntry `json:"entries"`
+	}
+	r := decode[resp](t, do(h, http.MethodGet, "/api/recent", ""))
+	if r.LastID != 2 || len(r.Entries) != 2 || r.Size != 3 {
+		t.Fatalf("first fetch = %+v", r)
+	}
+	u.na.recent.add("c.", dns.TypeA, addr, srcBlock)
+	r = decode[resp](t, do(h, http.MethodGet, "/api/recent?after=2", ""))
+	if r.LastID != 3 || len(r.Entries) != 1 || r.Entries[0].Name != "c." {
+		t.Errorf("after=2 = %+v", r)
 	}
 }

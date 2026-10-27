@@ -338,40 +338,73 @@ window.addEventListener("beforeunload", (ev) => {
 
 // --- recently blocked ---
 
-async function refreshRecent() {
-  const { ok, data } = await api("GET", "/api/recent");
-  if (!ok) return;
-  const body = $("recent");
-  body.textContent = "";
-  for (const e of data) {
-    const tr = document.createElement("tr");
-    const cells = [
-      [new Date(e.time).toLocaleTimeString(), ""],
-      [e.name.replace(/\.$/, ""), "name"],
-      [e.type, "hide-sm"],
-      [e.client, "hide-sm"],
-      [e.source === "block" ? "Your list" : "Lists", "hide-sm"],
-    ];
-    for (const [text, cls] of cells) {
-      const td = document.createElement("td");
-      td.textContent = text;
-      if (cls) td.className = cls;
-      tr.append(td);
-    }
+// recentLast is the id of the newest row shown, or -1 before the first load.
+let recentLast = -1;
+
+function recentRow(e) {
+  const tr = document.createElement("tr");
+  const cells = [
+    [new Date(e.time).toLocaleTimeString(), ""],
+    [e.name.replace(/\.$/, ""), "name"],
+    [e.type, "hide-sm"],
+    [e.client, "hide-sm"],
+    [e.source === "block" ? "Your list" : "Lists", "hide-sm"],
+  ];
+  for (const [text, cls] of cells) {
     const td = document.createElement("td");
-    const btn = document.createElement("button");
-    btn.textContent = "Allow";
-    btn.addEventListener("click", () => addToList(editors.allow, e.name.replace(/\.$/, "")));
-    td.append(btn);
+    td.textContent = text;
+    if (cls) td.className = cls;
     tr.append(td);
-    body.append(tr);
   }
-  $("recent-empty").hidden = data.length > 0;
+  const td = document.createElement("td");
+  const btn = document.createElement("button");
+  btn.textContent = "Allow";
+  btn.addEventListener("click", () => addToList(editors.allow, e.name.replace(/\.$/, "")));
+  td.append(btn);
+  tr.append(td);
+  return tr;
 }
 
-$("recent-refresh").addEventListener("click", refreshRecent);
+// refreshRecent adds rows blocked since the last call at the top, so the
+// table keeps its scroll position and buttons while it updates.
+async function refreshRecent() {
+  const { ok, data } = await api("GET", "/api/recent?after=" + Math.max(recentLast, 0)).catch(() => ({ ok: false }));
+  if (!ok) return;
+  const body = $("recent");
+  if (data.last_id < recentLast) {
+    // CoreDNS restarted and its ids started over.
+    recentLast = -1;
+    body.textContent = "";
+    return refreshRecent();
+  }
+  const first = recentLast < 0;
+  recentLast = data.last_id;
+  if (data.entries.length) {
+    const rows = document.createDocumentFragment();
+    for (const e of data.entries) {
+      const tr = recentRow(e);
+      if (!first) tr.className = "new";
+      rows.append(tr);
+    }
+    // Keep what the user is looking at in place if they scrolled down.
+    const box = body.closest(".scroll");
+    const before = box.scrollHeight;
+    body.prepend(rows);
+    if (box.scrollTop > 0) box.scrollTop += box.scrollHeight - before;
+    while (body.rows.length > data.size) body.lastElementChild.remove();
+  }
+  $("recent-empty").hidden = body.rows.length > 0;
+}
+
+function tick() {
+  if (document.hidden) return; // nothing to update while the tab is in the background
+  refreshStatus();
+  refreshRecent();
+}
+
+document.addEventListener("visibilitychange", tick);
 
 refreshStatus();
 Object.values(editors).forEach(loadList);
 refreshRecent();
-setInterval(refreshStatus, 5000);
+setInterval(tick, 5000);

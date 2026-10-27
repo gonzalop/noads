@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -541,11 +542,22 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 
 // --- recently blocked ---
 
+// handleRecent returns the blocked queries newer than ?after= (an id from a
+// previous response), newest first, so the page can add only new rows.
+// LastID is the newest id; if it is lower than an id the page has seen,
+// CoreDNS restarted and the page should start over.
 func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, u.na.recent.entries())
+	after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
+	entries, last := u.na.recent.since(after)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"last_id": last,
+		"size":    len(u.na.recent.buf),
+		"entries": entries,
+	})
 }
 
 type recentEntry struct {
+	ID     uint64    `json:"id"` // increases by one per entry, from 1
 	Time   time.Time `json:"time"`
 	Name   string    `json:"name"`
 	Type   string    `json:"type"`
@@ -559,6 +571,7 @@ type recentLog struct {
 	buf  []recentEntry
 	next int
 	full bool
+	seq  uint64 // id of the newest entry
 }
 
 func newRecentLog(n int) *recentLog { return &recentLog{buf: make([]recentEntry, n)} }
@@ -572,6 +585,8 @@ func (l *recentLog) add(name string, qtype uint16, client net.Addr, by source) {
 		}
 	}
 	l.mu.Lock()
+	l.seq++
+	e.ID = l.seq
 	l.buf[l.next] = e
 	l.next = (l.next + 1) % len(l.buf)
 	if l.next == 0 {
@@ -580,19 +595,24 @@ func (l *recentLog) add(name string, qtype uint16, client net.Addr, by source) {
 	l.mu.Unlock()
 }
 
-// entries returns the logged queries, newest first.
-func (l *recentLog) entries() []recentEntry {
+// since returns the logged queries with an id above after, newest first,
+// and the id of the newest one.
+func (l *recentLog) since(after uint64) ([]recentEntry, uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n := l.next
 	if l.full {
 		n = len(l.buf)
 	}
-	out := make([]recentEntry, 0, n)
+	out := []recentEntry{}
 	for i := 1; i <= n; i++ {
-		out = append(out, l.buf[(l.next-i+len(l.buf))%len(l.buf)])
+		e := l.buf[(l.next-i+len(l.buf))%len(l.buf)]
+		if e.ID <= after {
+			break
+		}
+		out = append(out, e)
 	}
-	return out
+	return out, l.seq
 }
 
 // --- helpers ---
