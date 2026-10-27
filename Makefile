@@ -5,7 +5,7 @@ DIST := dist
 DIST_PKG := $(DIST)/noads-builder-$(VERSION)
 
 COVEROUT = cover.out
-GOFMTCHECK = test -z `gofmt -l -s -w *.go | tee /dev/stderr`
+GOFMTCHECK = test -z `gofmt -l -s -w . | tee /dev/stderr`
 GOTEST = go test -v
 COVER = $(GOTEST) -coverprofile=$(COVEROUT) -covermode=atomic -race ./...
 
