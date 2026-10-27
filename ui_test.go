@@ -100,7 +100,7 @@ func TestUIExtraRoundTrip(t *testing.T) {
 		t.Fatalf("expected empty content, got %q", got.Content)
 	}
 
-	body, _ := json.Marshal(listRequest{Content: "mine.example.org\r\n*.track.example", Version: got.Version, Rebuild: true})
+	body, _ := json.Marshal(listRequest{Content: "mine.example.org\r\n*.track.example", Version: got.Version})
 	w = do(h, http.MethodPut, "/api/lists/block", string(body))
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %s", w.Code, w.Body)
@@ -113,9 +113,6 @@ func TestUIExtraRoundTrip(t *testing.T) {
 	}
 	if want := "mine.example.org\n*.track.example\n"; string(data) != want {
 		t.Errorf("file = %q, want %q", data, want)
-	}
-	if _, err := os.Stat(filepath.Join(u.dir, rebuildFile)); err != nil {
-		t.Errorf("rebuild was not requested: %v", err)
 	}
 
 	// Saving again with the stale version must not overwrite the file.
@@ -172,8 +169,8 @@ func TestUIPause(t *testing.T) {
 		t.Error("expected no block while paused")
 	}
 	st := decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
-	if st.PausedUntil == nil {
-		t.Error("status does not report the pause")
+	if st.Sources["lists"].PausedUntil == nil || st.Sources["block"].PausedUntil == nil || st.Sources["allow"].PausedUntil != nil {
+		t.Errorf("status does not report the pause: %+v", st.Sources)
 	}
 	do(h, http.MethodPost, "/api/pause", `{"minutes":0}`)
 	if query() != 1 {
@@ -189,22 +186,19 @@ func TestUICheck(t *testing.T) {
 	os.WriteFile(filepath.Join(u.dir, extraFile), []byte("ads.example.com\n"), 0644)
 	os.WriteFile(filepath.Join(u.dir, allowFile), []byte("*.example.com\n"), 0644)
 
-	type checkResp struct {
-		Blocked bool `json:"blocked"`
-		InBlock bool `json:"in_block"`
-		InAllow bool `json:"in_allow"`
-	}
-	r := decode[checkResp](t, do(h, http.MethodGet, "/api/check?domain=ADS.example.com.", ""))
-	if !r.Blocked || !r.InBlock || !r.InAllow {
+	r := decode[checkResponse](t, do(h, http.MethodGet, "/api/check?domain=ADS.example.com.", ""))
+	if !r.Blocked || r.By != "lists" || !r.Loaded["lists"] || r.Loaded["allow"] || !r.Saved["block"] || !r.Saved["allow"] {
 		t.Errorf("ads.example.com: %+v", r)
 	}
-	r = decode[checkResp](t, do(h, http.MethodGet, "/api/check?domain=example.com", ""))
-	if r.Blocked || r.InBlock || !r.InAllow {
+	r = decode[checkResponse](t, do(h, http.MethodGet, "/api/check?domain=example.com", ""))
+	if r.Blocked || r.By != "" || r.Saved["block"] || !r.Saved["allow"] {
 		t.Errorf("example.com: %+v", r)
 	}
-	r = decode[checkResp](t, do(h, http.MethodGet, "/api/check?domain=example.org", ""))
-	if r.Blocked || r.InBlock || r.InAllow {
-		t.Errorf("example.org: %+v", r)
+	// Once loaded, the allowlist wins.
+	u.na.FromDir(u.dir)
+	r = decode[checkResponse](t, do(h, http.MethodGet, "/api/check?domain=ads.example.com", ""))
+	if r.Blocked || !r.Loaded["allow"] || !r.Loaded["block"] {
+		t.Errorf("ads.example.com after load: %+v", r)
 	}
 	if w := do(h, http.MethodGet, "/api/check?domain=", ""); w.Code != http.StatusBadRequest {
 		t.Errorf("empty domain: got %d", w.Code)
@@ -233,13 +227,13 @@ func TestRecentLog(t *testing.T) {
 	}
 	addr := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 5353}
 	for _, n := range []string{"a.", "b.", "c.", "d."} {
-		l.add(n, dns.TypeA, addr)
+		l.add(n, dns.TypeA, addr, srcBlock)
 	}
 	got := l.entries()
 	if len(got) != 3 || got[0].Name != "d." || got[2].Name != "b." {
 		t.Errorf("entries = %+v, want d, c, b", got)
 	}
-	if got[0].Client != "192.0.2.1" || got[0].Type != "A" {
+	if got[0].Client != "192.0.2.1" || got[0].Type != "A" || got[0].Source != "block" {
 		t.Errorf("entry = %+v", got[0])
 	}
 }
@@ -314,13 +308,9 @@ func TestUIStatusReload(t *testing.T) {
 	if st.Reload != nil {
 		t.Errorf("reload reported without a reload interval: %+v", st.Reload)
 	}
-	if len(st.ListsModified) != 0 {
-		t.Errorf("lists_modified = %v, want empty", st.ListsModified)
-	}
 
 	u.na.reloadEvery = time.Minute
 	u.na.lastCheck.Store(time.Now().Add(-20 * time.Second).UnixNano())
-	os.WriteFile(filepath.Join(u.dir, allowFile), []byte("a.example\n"), 0644)
 	st = decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
 	if st.Reload == nil || st.Reload.EverySeconds != 60 {
 		t.Fatalf("reload = %+v", st.Reload)
@@ -328,7 +318,62 @@ func TestUIStatusReload(t *testing.T) {
 	if left := time.Until(st.Reload.NextCheck); left < 30*time.Second || left > 41*time.Second {
 		t.Errorf("next check in %v, want about 40s", left)
 	}
-	if _, ok := st.ListsModified["allow"]; !ok {
-		t.Errorf("lists_modified = %v, want allow", st.ListsModified)
+}
+
+func TestUISources(t *testing.T) {
+	u, h := newTestUI(t)
+	blocked := func() bool { return u.na.isBlocked("ads.example.com.") }
+
+	// Pause only the allowlist: nothing changes for a blocked name.
+	if w := do(h, http.MethodPost, "/api/pause", `{"minutes":5,"source":"allow"}`); w.Code != http.StatusOK {
+		t.Fatalf("pause allow: %d %s", w.Code, w.Body)
+	}
+	st := decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
+	if st.Sources["allow"].PausedUntil == nil || st.Sources["lists"].PausedUntil != nil {
+		t.Errorf("sources = %+v", st.Sources)
+	}
+	saved := &NoAds{}
+	saved.loadSettings(u.dir)
+	if saved.active(srcAllow) {
+		t.Error("the pause was not saved to sources.json")
+	}
+	// Resume everything.
+	do(h, http.MethodPost, "/api/pause", `{"minutes":0}`)
+	saved = &NoAds{}
+	saved.loadSettings(u.dir)
+	if !saved.active(srcAllow) {
+		t.Error("resuming did not clear the saved pause")
+	}
+	if !u.na.active(srcAllow) {
+		t.Error("allow still paused after resume all")
+	}
+
+	// Turning the downloaded lists off unblocks, and is saved.
+	if w := do(h, http.MethodPost, "/api/sources/lists", `{"enabled":false}`); w.Code != http.StatusOK {
+		t.Fatalf("disable lists: %d %s", w.Code, w.Body)
+	}
+	if blocked() {
+		t.Error("blocked with the lists off")
+	}
+	fresh := &NoAds{}
+	fresh.loadSettings(u.dir)
+	if fresh.active(srcLists) || !fresh.active(srcBlock) || !fresh.active(srcAllow) {
+		t.Error("sources.json did not keep the lists off")
+	}
+	do(h, http.MethodPost, "/api/sources/lists", `{"enabled":true}`)
+	if !blocked() {
+		t.Error("not blocked after turning the lists back on")
+	}
+
+	for path, body := range map[string]string{
+		"/api/sources/nope":  `{"enabled":true}`,
+		"/api/sources/lists": `{}`,
+	} {
+		if w := do(h, http.MethodPost, path, body); w.Code == http.StatusOK {
+			t.Errorf("POST %s %s: got 200", path, body)
+		}
+	}
+	if w := do(h, http.MethodPost, "/api/pause", `{"minutes":5,"source":"nope"}`); w.Code != http.StatusBadRequest {
+		t.Errorf("pause unknown source: got %d", w.Code)
 	}
 }

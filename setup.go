@@ -27,6 +27,7 @@ func setup(c *caddy.Controller) error {
 
 	c.OnStartup(func() error {
 		registerMetrics(c)
+		na.loadSettings(dir)
 		return na.FromDir(dir)
 	})
 

@@ -30,8 +30,11 @@ var version = "dev"
 func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	outFile := flag.String("o", "baddomains.bin", "output file")
-	extraPath := flag.String("extra", "", "file with extra domains (default: extra.domains or ../extra.domains)")
-	allowPath := flag.String("allow", "", "file with domains never to block (default: allow.domains or ../allow.domains)")
+	// The noads plugin reads extra.domains and allow.domains itself, so it
+	// can turn them on and off. These flags bake them into the output
+	// instead, for other uses of the file.
+	extraPath := flag.String("extra", "", "file with extra domains to block (default: none)")
+	allowPath := flag.String("allow", "", "file with domains never to block (default: none)")
 	cacheDir := flag.String("cache", "tmp/cache", "download cache directory")
 	statusPath := flag.String("status", "", "write a JSON summary of this run to this file")
 	var urls []string
@@ -46,12 +49,6 @@ func main() {
 	}
 	if len(urls) == 0 {
 		urls = defaultLists
-	}
-	if *extraPath == "" {
-		*extraPath = localFile("extra.domains")
-	}
-	if *allowPath == "" {
-		*allowPath = localFile("allow.domains")
 	}
 
 	st := buildStatus{Version: version, Started: time.Now().UTC()}
@@ -87,20 +84,18 @@ type buildStatus struct {
 	Nodes   int `json:"nodes"`
 }
 
-// localFile returns name, or ../name if name does not exist.
-func localFile(name string) string {
-	if _, err := os.Stat(name); os.IsNotExist(err) {
-		return "../" + name
-	}
-	return name
-}
 
 func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, urls []string) error {
 	builder := trie.NewBuilder()
 
-	fmt.Printf("Loading allowed domains from: %s\n", allowPath)
-	n, err := loadAllowDomains(builder, allowPath)
+	var n int
+	var err error
+	if allowPath != "" {
+		fmt.Printf("Loading allowed domains from: %s\n", allowPath)
+		n, err = loadAllowDomains(builder, allowPath)
+	}
 	switch {
+	case allowPath == "":
 	case os.IsNotExist(err):
 		fmt.Printf("No allowed domains file, skipping\n")
 	case err != nil:
@@ -109,9 +104,12 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, urls
 		st.Allowed = n
 	}
 
-	fmt.Printf("Loading extra domains from: %s\n", extraPath)
-	n, err = loadExtraDomains(builder, extraPath)
+	if extraPath != "" {
+		fmt.Printf("Loading extra domains from: %s\n", extraPath)
+		n, err = loadExtraDomains(builder, extraPath)
+	}
 	switch {
+	case extraPath == "":
 	case os.IsNotExist(err):
 		fmt.Printf("No extra domains file, skipping\n")
 	case err != nil:
@@ -163,9 +161,10 @@ func fatalf(format string, args ...any) {
 	os.Exit(1)
 }
 
-// writeAtomic writes to a temp file next to path and renames it into place,
-// so readers never see a partially written file. The result is world-readable
-// so the DNS server can load it regardless of which user runs the builder.
+// writeAtomic writes to a temp file next to path, flushes it to disk and
+// renames it into place, so readers never see a partially written file,
+// even after a crash. The result is world-readable so the DNS server can
+// load it regardless of which user runs the builder.
 func writeAtomic(path string, w io.WriterTo) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
@@ -187,8 +186,27 @@ func writeAtomic(path string, w io.WriterTo) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	syncDir(filepath.Dir(path))
+	return nil
 }
+
+// syncDir flushes a directory so a rename into it survives a power loss.
+// It is best effort: some filesystems cannot sync directories, and the
+// rename has already happened.
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		d.Sync()
+		d.Close()
+	}
+}
+
+// readerTo lets writeAtomic stream from a reader.
+type readerTo struct{ io.Reader }
+
+func (r readerTo) WriteTo(w io.Writer) (int64, error) { return io.Copy(w, r.Reader) }
 
 // httpClient bounds each download (connect, headers and body) to 30s.
 var httpClient = &http.Client{Timeout: 30 * time.Second}
@@ -223,26 +241,16 @@ func fetchWithCache(url, cacheDir string) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("unexpected status: %s", resp.Status)
 	}
 
-	// Download fully to a temp file before replacing the cache, and save the
-	// ETag only afterwards, so an interrupted download is never reused.
+	// Replace the cache atomically and on disk before saving the ETag, so
+	// neither an interrupted download nor a crash can leave a stale or
+	// empty body paired with a current ETag.
 	os.Remove(etagPath)
-	tmp, err := os.CreateTemp(cacheDir, ".download-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.Remove(tmp.Name()) // no-op after a successful rename
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
-		tmp.Close()
-		return nil, err
-	}
-	if err := tmp.Close(); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(tmp.Name(), cachePath); err != nil {
+	syncDir(cacheDir)
+	if err := writeAtomic(cachePath, readerTo{resp.Body}); err != nil {
 		return nil, err
 	}
 	if etag := resp.Header.Get("ETag"); etag != "" {
-		os.WriteFile(etagPath, []byte(etag), 0644)
+		writeAtomic(etagPath, bytes.NewBufferString(etag)) // best effort: without it the list is downloaded again
 	}
 	return os.Open(cachePath)
 }

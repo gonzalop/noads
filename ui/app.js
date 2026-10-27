@@ -49,47 +49,66 @@ function setMsg(el, kind, text) {
 
 let lastStatus = null;
 
-// reloadText says when CoreDNS will load a newly built blocklist.
+const SOURCES = {
+  lists: { label: "Downloaded lists", ref: "the downloaded lists" },
+  block: { label: "Your blocked domains", ref: "your blocked list" },
+  allow: { label: "Allowed domains", ref: "your allowed list" },
+};
+
+// sourceState returns "on", "paused" or "off" for a source.
+function sourceState(s, name) {
+  const src = s.sources[name];
+  if (!src.enabled) return "off";
+  return src.paused_until ? "paused" : "on";
+}
+
+// reloadText says when CoreDNS picks up changed files.
 function reloadText(s) {
-  if (!s.reload) return "CoreDNS only loads it at startup; add “reload” to the Corefile to pick it up sooner.";
+  if (!s || !s.reload) return "CoreDNS only reads changes at startup; add “reload” to the Corefile to pick them up sooner.";
   const left = Math.max(0, Math.round((new Date(s.reload.next_check) - Date.now()) / 1000));
-  return "CoreDNS checks for a new list every " + span(Math.round(s.reload.every_seconds))
+  return "CoreDNS picks up changes every " + span(Math.round(s.reload.every_seconds))
     + (left > 0 ? " (next check in " + span(left) + ")." : " (next check due now).");
 }
 
-// pendingText explains why a list edit is not in effect yet, or returns ""
-// if the loaded blocklist already includes the latest saved list.
-function pendingText(s, list) {
-  const lb = s.last_build;
-  const mod = s.lists_modified && s.lists_modified[list];
-  const req = s.rebuild_requested_at;
-  if (mod && (!lb || new Date(mod) > new Date(lb.started))) {
-    if (req && new Date(req) >= new Date(mod)) return "A rebuild is pending. When it finishes, " + reloadText(s);
-    return "Your list changed since the last build; rebuild to apply it.";
+function renderSources(s) {
+  for (const row of document.querySelectorAll(".source")) {
+    const name = row.dataset.source;
+    const st = sourceState(s, name);
+    const pill = row.querySelector(".pill");
+    pill.className = "pill " + { on: "ok", paused: "warn", off: "bad" }[st];
+    pill.textContent = st === "paused" ? "Paused until " + clock(s.sources[name].paused_until) : st === "on" ? "On" : "Off";
+    row.querySelector('[data-act="pause"]').hidden = st !== "on";
+    row.querySelector('[data-act="resume"]').hidden = st !== "paused";
+    row.querySelector('[data-act="toggle"]').textContent = s.sources[name].enabled ? "Turn off" : "Turn on";
   }
-  if (lb && !lb.ok) return "The last build failed, so CoreDNS still uses the previous list.";
-  const loaded = s.blocklist.loaded_at;
-  if (lb && (!loaded || new Date(loaded) < new Date(lb.finished))) return "The new list is built. " + reloadText(s);
-  return "";
+
+  // Header: what is not running, if anything.
+  const state = $("state");
+  const inactive = Object.keys(SOURCES).filter((n) => sourceState(s, n) !== "on");
+  if (inactive.length === 0) {
+    state.className = "pill ok";
+    state.textContent = "Blocking";
+  } else if (inactive.includes("lists") && inactive.includes("block")) {
+    state.className = "pill warn";
+    state.textContent = "Not blocking";
+  } else {
+    state.className = "pill warn";
+    state.textContent = inactive.map((n) => SOURCES[n].label + " " + sourceState(s, n)).join(", ");
+  }
+  $("resume-all").disabled = !Object.keys(SOURCES).some((n) => sourceState(s, n) === "paused");
+
+  for (const el of document.querySelectorAll(".reload-note")) el.textContent = reloadText(s);
 }
 
 async function refreshStatus() {
   const { ok, data } = await api("GET", "/api/status").catch(() => ({ ok: false }));
-  const state = $("state");
   if (!ok) {
-    state.className = "pill bad";
-    state.textContent = "Cannot reach CoreDNS";
+    $("state").className = "pill bad";
+    $("state").textContent = "Cannot reach CoreDNS";
     return null;
   }
   lastStatus = data;
-  if (data.paused_until) {
-    state.className = "pill warn";
-    state.textContent = "Paused until " + clock(data.paused_until);
-  } else {
-    state.className = "pill ok";
-    state.textContent = "Blocking";
-  }
-  $("resume").disabled = !data.paused_until;
+  renderSources(data);
 
   const bl = data.blocklist;
   $("built").textContent = when(bl.built_at);
@@ -102,8 +121,7 @@ async function refreshStatus() {
   if (!lb) {
     lbEl.textContent = "No build status yet";
   } else if (lb.ok) {
-    lbEl.textContent = "Succeeded " + ago(lb.finished) + ", " + lb.entries.toLocaleString() + " entries"
-      + (lb.allowed ? ", " + lb.allowed.toLocaleString() + " allowed" : "");
+    lbEl.textContent = "Succeeded " + ago(lb.finished) + ", " + lb.entries.toLocaleString() + " entries";
   } else {
     const b = document.createElement("span");
     b.style.color = "var(--bad)";
@@ -135,12 +153,28 @@ $("rebuild").addEventListener("click", async () => {
   refreshStatus();
 });
 
-document.querySelectorAll("[data-pause]").forEach((btn) => {
-  btn.addEventListener("click", async () => {
-    await api("POST", "/api/pause", { minutes: Number(btn.dataset.pause) });
+// --- sources ---
+
+async function pause(source, minutes) {
+  const { ok, data } = await api("POST", "/api/pause", { source, minutes });
+  if (!ok) alert("Failed: " + (data && data.error));
+  refreshStatus();
+}
+
+$("pause-all").addEventListener("click", () => pause("", Number($("pause-for").value)));
+$("resume-all").addEventListener("click", () => pause("", 0));
+
+for (const row of document.querySelectorAll(".source")) {
+  const name = row.dataset.source;
+  row.querySelector('[data-act="pause"]').addEventListener("click", () => pause(name, Number($("pause-for").value)));
+  row.querySelector('[data-act="resume"]').addEventListener("click", () => pause(name, 0));
+  row.querySelector('[data-act="toggle"]').addEventListener("click", async () => {
+    const on = lastStatus && !lastStatus.sources[name].enabled;
+    const { ok, data } = await api("POST", "/api/sources/" + name, { enabled: on });
+    if (!ok) alert("Failed: " + (data && data.error));
     refreshStatus();
   });
-});
+}
 
 // --- check ---
 
@@ -149,26 +183,33 @@ $("check-form").addEventListener("submit", async (ev) => {
   const el = $("check-msg");
   const domain = $("check-domain").value.trim();
   if (!domain) return;
-  const [{ ok, data }, s] = await Promise.all([
+  const [{ ok, data: r }, s] = await Promise.all([
     api("GET", "/api/check?domain=" + encodeURIComponent(domain)),
     refreshStatus(),
   ]);
-  if (!ok) return setMsg(el, "bad", data && data.error);
-  // The answer comes from the blocklist CoreDNS has loaded, which may not
-  // include the latest list edits yet.
-  let text, list = "";
-  if (data.blocked) {
-    text = data.domain + " is blocked" + (data.in_block ? " by your list." : " by the downloaded lists.");
-    if (data.in_allow) { text += " It is in your allowed list, but that is not in effect yet."; list = "allow"; }
+  if (!ok) return setMsg(el, "bad", r && r.error);
+  if (!s) return setMsg(el, r.blocked ? "warn" : "ok", r.domain + (r.blocked ? " is blocked." : " is not blocked."));
+
+  const inactive = (n) => sourceState(s, n) !== "on";
+  const has = (n) => SOURCES[n].ref.charAt(0).toUpperCase() + SOURCES[n].ref.slice(1)
+    + (n === "lists" ? " have it, but they are " : " has it, but it is ") + sourceState(s, n) + ".";
+  const out = [];
+  if (r.blocked) {
+    out.push(r.domain + " is blocked by " + SOURCES[r.by].ref + ".");
+    if (r.loaded.allow && inactive("allow")) out.push(has("allow"));
   } else {
-    text = data.domain + " is not blocked" + (data.in_allow ? " (it is in your allowed list)." : ".");
-    if (data.in_block && !data.in_allow) { text += " It is in your blocked list, but that is not in effect yet."; list = "block"; }
+    const wouldBlock = ["lists", "block"].some((n) => r.loaded[n] && !inactive(n));
+    out.push(r.domain + (wouldBlock && r.loaded.allow ? " is not blocked: your allowed list exempts it." : " is not blocked."));
+    for (const n of ["lists", "block"]) if (r.loaded[n] && inactive(n)) out.push(has(n));
   }
-  if (list && s) {
-    const why = pendingText(s, list);
-    text += " " + (why || "If you just saved it, rebuild to apply it.");
+  // Saved list files that CoreDNS has not loaded yet.
+  const unsaved = [];
+  for (const n of ["block", "allow"]) {
+    if (r.saved[n] && !r.loaded[n]) unsaved.push("You added it to " + SOURCES[n].ref + ".");
+    if (!r.saved[n] && r.loaded[n]) unsaved.push("You removed it from " + SOURCES[n].ref + ".");
   }
-  setMsg(el, data.blocked ? "warn" : "ok", text);
+  if (unsaved.length) out.push(...unsaved, reloadText(s));
+  setMsg(el, r.blocked ? "warn" : "ok", out.join(" "));
 });
 
 // --- list editors (allow.domains and extra.domains) ---
@@ -185,8 +226,7 @@ for (const sec of document.querySelectorAll("section.list")) {
     saved: "",
   };
   editors[name] = ed;
-  sec.querySelector('[data-act="save"]').addEventListener("click", () => saveList(ed, false));
-  sec.querySelector('[data-act="save-rebuild"]').addEventListener("click", () => saveList(ed, true));
+  sec.querySelector('[data-act="save"]').addEventListener("click", () => saveList(ed));
   sec.querySelector('[data-act="revert"]').addEventListener("click", () => { loadList(ed); setMsg(ed.msg, "", ""); });
 }
 
@@ -198,15 +238,15 @@ async function loadList(ed) {
   ed.area.value = data.content;
 }
 
-async function saveList(ed, rebuild) {
+async function saveList(ed) {
   const { ok, status, data } = await api("PUT", "/api/lists/" + ed.name, {
-    content: ed.area.value, version: ed.version, rebuild,
+    content: ed.area.value, version: ed.version,
   });
   if (ok) {
     ed.version = data.version;
     ed.saved = data.content;
     ed.area.value = data.content;
-    setMsg(ed.msg, "ok", rebuild ? "Saved. Rebuild requested." : "Saved. Rebuild to apply.");
+    setMsg(ed.msg, "ok", "Saved. " + reloadText(lastStatus));
     refreshStatus();
     return;
   }
@@ -253,6 +293,7 @@ async function refreshRecent() {
       [e.name.replace(/\.$/, ""), "name"],
       [e.type, "hide-sm"],
       [e.client, "hide-sm"],
+      [e.source === "block" ? "Your list" : "Lists", "hide-sm"],
     ];
     for (const [text, cls] of cells) {
       const td = document.createElement("td");

@@ -22,12 +22,14 @@ var log = clog.NewWithPlugin("noads")
 
 type NoAds struct {
 	next    plugin.Handler
-	blocked atomic.Value // *trie.Trie
+	blocked atomic.Value              // *trie.Trie of the downloaded lists
+	extra   atomic.Pointer[trie.Trie] // extra.domains
+	allow   atomic.Pointer[trie.Trie] // allow.domains
+	src     [numSources]sourceState
 	verbose bool
 	stamp   string // dirStamp of the last load, used by ReloadIfChanged
 
 	loadedAt    atomic.Int64 // unix time of the last successful load
-	pausedUntil atomic.Int64 // unix nanoseconds; blocking is off until then
 	uiAddr      string       // listen address of the web UI; empty disables it
 	reloadEvery time.Duration
 	lastCheck   atomic.Int64 // unix nanoseconds of the last reload check
@@ -43,12 +45,13 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	name := r.Question[0].Name
-	if na.paused() || !na.isBlocked(name) {
+	by := na.blockedBy(name)
+	if by == srcNone {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	blockedRequests.Inc()
 	if na.recent != nil {
-		na.recent.add(name, r.Question[0].Qtype, w.RemoteAddr())
+		na.recent.add(name, r.Question[0].Qtype, w.RemoteAddr(), by)
 	}
 	if na.verbose {
 		log.Infof("Blocking %q from client at %v", name, w.RemoteAddr())
@@ -88,27 +91,16 @@ func answer(name string, rtype uint16) dns.RR {
 	}
 }
 
-// paused reports whether blocking is temporarily turned off.
-func (na *NoAds) paused() bool {
-	p := na.pausedUntil.Load()
-	return p != 0 && time.Now().UnixNano() < p
-}
-
-func (na *NoAds) isBlocked(name string) bool {
-	tr, ok := na.blocked.Load().(*trie.Trie)
-	if !ok || tr == nil {
-		return false
-	}
-	return tr.Search(name)
-}
+func (na *NoAds) isBlocked(name string) bool { return na.blockedBy(name) != srcNone }
 
 func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 	na.next = next
 	return na
 }
 
-// ReloadIfChanged reloads the blocklist only if baddomains.bin or any .txt
-// file in dir was added, removed or modified since the last load.
+// ReloadIfChanged reloads the blocklists only if baddomains.bin, a .txt
+// file or a user list in dir was added, removed or modified since the last
+// load.
 func (na *NoAds) ReloadIfChanged(dir string) error {
 	if dirStamp(dir) == na.stamp {
 		return nil
@@ -125,7 +117,7 @@ func dirStamp(dir string) string {
 	var sb strings.Builder
 	for _, e := range entries {
 		n := e.Name()
-		if n != "baddomains.bin" && !strings.HasSuffix(n, ".txt") {
+		if n != "baddomains.bin" && n != extraFile && n != allowFile && !strings.HasSuffix(n, ".txt") {
 			continue
 		}
 		fi, err := e.Info()
@@ -137,29 +129,38 @@ func dirStamp(dir string) string {
 	return sb.String()
 }
 
+// FromDir loads the downloaded lists and the user's lists from dir.
 func (na *NoAds) FromDir(dir string) error {
 	// Take the stamp before reading, so a change made while loading is
 	// picked up on the next reload.
 	na.stamp = dirStamp(dir)
+	if !na.loadDownloaded(dir) || !na.loadUserLists(dir) {
+		na.stamp = "" // retry on the next reload
+	}
+	t := time.Now()
+	na.loadedAt.Store(t.Unix())
+	reloadTimestamp.Set(float64(t.Unix()))
+	return nil
+}
 
-	// Try loading baddomains.bin first
+// loadDownloaded loads baddomains.bin, or the .txt files if it is missing
+// or unreadable. It returns false if the load should be retried.
+func (na *NoAds) loadDownloaded(dir string) bool {
 	binPath := filepath.Join(dir, "baddomains.bin")
+	ok := true
 	if f, err := os.Open(binPath); err == nil {
 		defer f.Close()
 		tr := &trie.Trie{}
 		if _, err := tr.ReadFrom(f); err == nil {
 			na.blocked.Store(tr)
-			t := time.Now()
-			na.loadedAt.Store(t.Unix())
-			reloadTimestamp.Set(float64(t.Unix()))
 			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
-			return nil
+			return true
 		}
 		log.Warningf("Failed to read trie from %s, falling back to text files", binPath)
-		na.stamp = "" // retry on the next reload
+		ok = false
 	} else if !os.IsNotExist(err) {
 		log.Warningf("Failed to open %s, falling back to text files: %v", binPath, err)
-		na.stamp = "" // retry on the next reload
+		ok = false
 	}
 
 	// Fallback to text files (for backward compatibility or debugging)
@@ -167,12 +168,8 @@ func (na *NoAds) FromDir(dir string) error {
 	loadDirToBuilder(dir, builder)
 	tr := builder.Build()
 	na.blocked.Store(tr)
-
-	t := time.Now()
-	na.loadedAt.Store(t.Unix())
-	reloadTimestamp.Set(float64(t.Unix()))
 	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
-	return nil
+	return ok
 }
 
 func loadDirToBuilder(dir string, b *trie.Builder) {

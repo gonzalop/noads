@@ -32,8 +32,6 @@ const (
 	maxPause    = 24 * time.Hour
 
 	// Files shared with the builder and noads-builder.path.
-	extraFile   = "extra.domains"
-	allowFile   = "allow.domains"
 	statusFile  = "last-build.json"
 	rebuildFile = "rebuild.request"
 )
@@ -108,6 +106,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("PUT /api/lists/{list}", u.handlePutList)
 	mux.HandleFunc("POST /api/rebuild", u.handleRebuild)
 	mux.HandleFunc("POST /api/pause", u.handlePause)
+	mux.HandleFunc("POST /api/sources/{source}", u.handleSource)
 	mux.HandleFunc("GET /api/check", u.handleCheck)
 	mux.HandleFunc("GET /api/recent", u.handleRecent)
 	// Rejects writes sent by browsers from other sites (CSRF).
@@ -156,22 +155,30 @@ type reloadInfo struct {
 	NextCheck    time.Time `json:"next_check"`
 }
 
+type sourceInfo struct {
+	Enabled     bool       `json:"enabled"`
+	PausedUntil *time.Time `json:"paused_until,omitempty"`
+}
+
 type statusResponse struct {
-	Now                time.Time       `json:"now"`
-	PausedUntil        *time.Time      `json:"paused_until,omitempty"`
-	Blocklist          blocklistInfo   `json:"blocklist"`
-	Reload             *reloadInfo     `json:"reload,omitempty"`
-	LastBuild          json.RawMessage `json:"last_build,omitempty"`
-	RebuildRequestedAt *time.Time      `json:"rebuild_requested_at,omitempty"`
-	// ListsModified holds when each list file was last saved, by list name.
-	ListsModified map[string]time.Time `json:"lists_modified"`
+	Now time.Time `json:"now"`
+	// Sources holds the state of "lists", "block" and "allow".
+	Sources            map[string]sourceInfo `json:"sources"`
+	Blocklist          blocklistInfo         `json:"blocklist"`
+	Reload             *reloadInfo           `json:"reload,omitempty"`
+	LastBuild          json.RawMessage       `json:"last_build,omitempty"`
+	RebuildRequestedAt *time.Time            `json:"rebuild_requested_at,omitempty"`
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
-	resp := statusResponse{Now: time.Now().UTC()}
-	if u.na.paused() {
-		t := time.Unix(0, u.na.pausedUntil.Load()).UTC()
-		resp.PausedUntil = &t
+	resp := statusResponse{Now: time.Now().UTC(), Sources: map[string]sourceInfo{}}
+	for s := range numSources {
+		info := sourceInfo{Enabled: !u.na.src[s].disabled.Load()}
+		if t := u.na.pauseEnd(s); !t.IsZero() {
+			t = t.UTC()
+			info.PausedUntil = &t
+		}
+		resp.Sources[s.String()] = info
 	}
 	if ts := u.na.loadedAt.Load(); ts != 0 {
 		t := time.Unix(ts, 0).UTC()
@@ -190,12 +197,6 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 			next = now // a check is due now
 		}
 		resp.Reload = &reloadInfo{EverySeconds: every.Seconds(), NextCheck: next.UTC()}
-	}
-	resp.ListsModified = map[string]time.Time{}
-	for name, file := range lists {
-		if fi, err := os.Stat(filepath.Join(u.dir, file)); err == nil {
-			resp.ListsModified[name] = fi.ModTime().UTC()
-		}
 	}
 	if data, err := os.ReadFile(filepath.Join(u.dir, statusFile)); err == nil && json.Valid(data) {
 		resp.LastBuild = data
@@ -222,7 +223,6 @@ type listRequest struct {
 	// Version is the one returned by the last GET. A save is rejected if
 	// the file changed since, so concurrent edits are not lost.
 	Version string `json:"version"`
-	Rebuild bool   `json:"rebuild"`
 }
 
 type lineError struct {
@@ -323,12 +323,6 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if req.Rebuild {
-		if err := u.requestRebuild(); err != nil {
-			writeError(w, http.StatusInternalServerError, "saved, but requesting a rebuild failed: "+err.Error())
-			return
-		}
-	}
 	writeJSON(w, http.StatusOK, listResponse{Content: content, Version: version(content)})
 }
 
@@ -360,8 +354,8 @@ func validateList(content string) []lineError {
 	return errs
 }
 
-// writeFileAtomic replaces path with data via a temp file and rename, so the
-// builder never reads a half-written file.
+// writeFileAtomic replaces path with data via a flushed temp file and a
+// rename, so no reader sees a half-written file, even after a crash.
 func writeFileAtomic(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
@@ -383,7 +377,15 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	// Best effort: make the rename itself survive a power loss.
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // --- rebuild ---
@@ -404,11 +406,15 @@ func (u *webUI) handleRebuild(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"requested_at": time.Now().UTC()})
 }
 
-// --- pause ---
+// --- pause and on/off ---
 
+// handlePause pauses one source, or with no source the downloaded lists and
+// the user's blocked list together. Zero minutes resumes; with no source it
+// resumes all three. Pauses are saved, so they survive restarts.
 func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Minutes int `json:"minutes"`
+		Minutes int    `json:"minutes"`
+		Source  string `json:"source"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -420,19 +426,85 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("minutes must be between 0 and %d", int(maxPause.Minutes())))
 		return
 	}
+	targets := []source{srcLists, srcBlock}
 	if d == 0 {
-		u.na.pausedUntil.Store(0)
-		log.Infof("Blocking resumed from the web UI")
-		writeJSON(w, http.StatusOK, map[string]any{"paused_until": nil})
+		targets = append(targets, srcAllow)
+	}
+	if req.Source != "" {
+		s, ok := parseSource(req.Source)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "unknown source")
+			return
+		}
+		targets = []source{s}
+	}
+	var until int64
+	if d > 0 {
+		until = time.Now().Add(d).UnixNano()
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	for _, s := range targets {
+		u.na.src[s].pausedUntil.Store(until)
+		if d > 0 {
+			log.Infof("Source %s paused from the web UI for %v", s, d)
+		} else {
+			log.Infof("Source %s resumed from the web UI", s)
+		}
+	}
+	// The pause applies even if saving fails; it is then lost on restart.
+	if err := u.na.saveSettings(u.dir); err != nil {
+		writeError(w, http.StatusInternalServerError, "applied, but not saved: "+err.Error())
 		return
 	}
-	until := time.Now().Add(d)
-	u.na.pausedUntil.Store(until.UnixNano())
-	log.Infof("Blocking paused from the web UI until %s", until.Format(time.RFC3339))
-	writeJSON(w, http.StatusOK, map[string]any{"paused_until": until.UTC()})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleSource turns a source on or off. The choice is saved, so it
+// survives restarts.
+func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
+	s, ok := parseSource(r.PathValue("source"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown source")
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Enabled == nil {
+		writeError(w, http.StatusBadRequest, `invalid request: want {"enabled": true|false}`)
+		return
+	}
+	u.mu.Lock()
+	was := !u.na.src[s].disabled.Load()
+	u.na.src[s].disabled.Store(!*req.Enabled)
+	err := u.na.saveSettings(u.dir)
+	if err != nil {
+		u.na.src[s].disabled.Store(!was) // keep memory and file in agreement
+	}
+	u.mu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	log.Infof("Source %s turned %s from the web UI", s, map[bool]string{true: "on", false: "off"}[*req.Enabled])
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": *req.Enabled})
 }
 
 // --- check ---
+
+type checkResponse struct {
+	Domain  string `json:"domain"`
+	Blocked bool   `json:"blocked"`
+	// By is the source that blocks it: "lists" or "block".
+	By string `json:"by,omitempty"`
+	// Loaded says which loaded source covers the name, whether or not that
+	// source is on. Saved says the same for the list files, which CoreDNS
+	// loads on its next reload check.
+	Loaded map[string]bool `json:"loaded"`
+	Saved  map[string]bool `json:"saved"`
+}
 
 func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 	name := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
@@ -441,17 +513,24 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "not a valid domain name")
 		return
 	}
-	resp := map[string]any{
-		"domain":  name,
-		"blocked": u.na.isBlocked(dns.Fqdn(name)),
+	fqdn := dns.Fqdn(name)
+	resp := checkResponse{Domain: name, Loaded: map[string]bool{}, Saved: map[string]bool{}}
+	by := u.na.blockedBy(fqdn)
+	resp.Blocked = by != srcNone
+	resp.By = by.String()
+	if tr, _ := u.na.blocked.Load().(*trie.Trie); tr != nil {
+		resp.Loaded["lists"] = tr.Search(fqdn)
 	}
-	// Whether the user's lists cover it, i.e. whether editing them can
-	// change the answer. They may not be built into the blocklist yet.
-	if tr, err := u.listTrie(extraFile); err == nil {
-		resp["in_block"] = tr.Search(name)
+	if tr := u.na.extra.Load(); tr != nil {
+		resp.Loaded["block"] = tr.Search(fqdn)
 	}
-	if tr, err := u.listTrie(allowFile); err == nil {
-		resp["in_allow"] = tr.Search(name)
+	if tr := u.na.allow.Load(); tr != nil {
+		resp.Loaded["allow"] = tr.Search(fqdn)
+	}
+	for name, file := range lists {
+		if tr, err := u.listTrie(file); err == nil {
+			resp.Saved[name] = tr.Search(fqdn)
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -467,6 +546,7 @@ type recentEntry struct {
 	Name   string    `json:"name"`
 	Type   string    `json:"type"`
 	Client string    `json:"client"`
+	Source string    `json:"source"` // "lists" or "block"
 }
 
 // recentLog keeps the last few blocked queries in a ring buffer.
@@ -479,8 +559,8 @@ type recentLog struct {
 
 func newRecentLog(n int) *recentLog { return &recentLog{buf: make([]recentEntry, n)} }
 
-func (l *recentLog) add(name string, qtype uint16, client net.Addr) {
-	e := recentEntry{Time: time.Now().UTC(), Name: name, Type: dns.TypeToString[qtype]}
+func (l *recentLog) add(name string, qtype uint16, client net.Addr, by source) {
+	e := recentEntry{Time: time.Now().UTC(), Name: name, Type: dns.TypeToString[qtype], Source: by.String()}
 	if client != nil {
 		e.Client = client.String()
 		if host, _, err := net.SplitHostPort(e.Client); err == nil {

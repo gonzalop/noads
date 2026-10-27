@@ -40,6 +40,10 @@ button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid
 button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 button:disabled { opacity: .5; cursor: default; }
+.source { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.source .pill { min-width: 64px; text-align: center; }
+select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 input[type=text], textarea { font: inherit; color: var(--fg); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
 input[type=text] { flex: 1; min-width: 200px; }
@@ -65,7 +69,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
   </header>
 
   <section>
-    <h2>Blocklist</h2>
+    <h2>Downloaded lists</h2>
     <dl>
       <dt>Built</dt><dd id="built">–</dd>
       <dt>Loaded by CoreDNS</dt><dd id="loaded">–</dd>
@@ -79,13 +83,34 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
   </section>
 
   <section>
-    <h2>Pause blocking</h2>
-    <div class="row">
-      <button data-pause="5">5 minutes</button>
-      <button data-pause="30">30 minutes</button>
-      <button data-pause="60">1 hour</button>
-      <button data-pause="0" id="resume">Resume</button>
+    <h2>Sources</h2>
+    <div class="row" style="margin-bottom:6px">
+      <label for="pause-for" class="small muted">Pause for</label>
+      <select id="pause-for">
+        <option value="5">5 minutes</option>
+        <option value="30">30 minutes</option>
+        <option value="60">1 hour</option>
+        <option value="240">4 hours</option>
+      </select>
+      <button id="pause-all">Pause all blocking</button>
+      <button id="resume-all">Resume all</button>
     </div>
+    <div class="source" data-source="lists">
+      <div><b>Downloaded lists</b><div class="small muted">Blocklists fetched by the builder.</div></div>
+      <div class="row"><span class="pill"></span>
+        <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
+    </div>
+    <div class="source" data-source="block">
+      <div><b>Your blocked domains</b><div class="small muted">Domains you block yourself (below).</div></div>
+      <div class="row"><span class="pill"></span>
+        <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
+    </div>
+    <div class="source" data-source="allow">
+      <div><b>Allowed domains</b><div class="small muted">Exemptions from both of the above. Pausing it blocks them again.</div></div>
+      <div class="row"><span class="pill"></span>
+        <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
+    </div>
+    <p class="small muted" style="margin-bottom:0">Pauses end by themselves. Turning a source off lasts until you turn it back on. Both survive CoreDNS restarts.</p>
   </section>
 
   <section>
@@ -100,11 +125,10 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
   <section class="list" data-list="allow">
     <h2>Allowed domains</h2>
     <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. <code>*.example.com</code> also allows every subdomain.
-      Use the Allow button under “Recently blocked” to add a domain here. Changes take effect after a rebuild.</p>
+      Use the Allow button under “Recently blocked” to add a domain here. <span class="reload-note"></span></p>
     <textarea spellcheck="false"></textarea>
     <div class="row" style="margin-top:8px">
-      <button class="primary" data-act="save-rebuild">Save and rebuild</button>
-      <button data-act="save">Save</button>
+      <button class="primary" data-act="save">Save</button>
       <button data-act="revert">Discard changes</button>
     </div>
     <div class="msg"></div>
@@ -113,11 +137,10 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
   <section class="list" data-list="block">
     <h2>Your blocked domains</h2>
     <p class="small muted" style="margin-top:0">One per line, added to the downloaded lists. <code>*.example.com</code> also blocks every subdomain.
-      Lines starting with <code>#</code> are comments. Changes take effect after a rebuild.</p>
+      Lines starting with <code>#</code> are comments. <span class="reload-note"></span></p>
     <textarea spellcheck="false"></textarea>
     <div class="row" style="margin-top:8px">
-      <button class="primary" data-act="save-rebuild">Save and rebuild</button>
-      <button data-act="save">Save</button>
+      <button class="primary" data-act="save">Save</button>
       <button data-act="revert">Discard changes</button>
     </div>
     <div class="msg"></div>
@@ -130,7 +153,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     </div>
     <div class="scroll">
       <table>
-        <thead><tr><th>Time</th><th>Domain</th><th class="hide-sm">Type</th><th class="hide-sm">Client</th><th></th></tr></thead>
+        <thead><tr><th>Time</th><th>Domain</th><th class="hide-sm">Type</th><th class="hide-sm">Client</th><th class="hide-sm">Source</th><th></th></tr></thead>
         <tbody id="recent"></tbody>
       </table>
     </div>

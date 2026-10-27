@@ -6,8 +6,9 @@
 
 -   **Fast Lookups**: Uses a packed Trie structure for O(L) lookup time where L is the number of labels.
 -   **Wildcard Support**: Ability to block a domain and all its subdomains using `*.domain.com`.
--   **Allowlist**: Domains in `allow.domains` are never blocked, even below a wildcard block.
--   **Web Interface**: Optional local admin page to edit your block and allow lists, rebuild, pause blocking and see recent blocks.
+-   **Your Own Lists**: `extra.domains` adds blocks and `allow.domains` exempts domains, even below a wildcard block. CoreDNS reads both directly, so edits apply without a rebuild.
+-   **Sources**: The downloaded lists, your blocked list and your allowlist can each be paused or turned off.
+-   **Web Interface**: Optional local admin page to edit your lists, pause or turn off sources, rebuild and see recent blocks.
 -   **Binary Format**: Supports loading a pre-compiled binary blocklist for near-instant startup.
 -   **Metrics**: Prometheus metrics for blocked and refused requests.
 -   **Weekly Rebuilds**: systemd units to rebuild the blocklist on a timer or on request.
@@ -23,22 +24,23 @@
 A Go-based builder tool is provided in `cmd/builder` to fetch blocklists and compile them into the binary Trie format.
 
 To use the builder:
-1.  Optionally, put your own domains to block in `extra.domains` and domains never to block in `allow.domains`, in the project root or the `noads` directory.
-2.  Run the builder:
+1.  Run the builder:
     ```bash
     go run cmd/builder/main.go
     # or build the binary:
     make builder
     ./cmd/builder/builder
     ```
-3.  This will create `baddomains.bin`, which you should place in the directory configured in your `Corefile`.
+2.  This will create `baddomains.bin`, which you should place in the directory configured in your `Corefile`.
 
 Flags:
 
 -   `-o <path>`: output file (default `baddomains.bin`). It is written atomically (temp file + rename) with mode `0644`.
 -   `-url <url>`: blocklist to download. Repeat for several lists. If given, it replaces the built-in default lists.
--   `-extra <path>`: file with extra domains (default `extra.domains`, or `../extra.domains`). A missing file is skipped; a file that exists but cannot be read fails the build.
--   `-allow <path>`: file with domains never to block (default `allow.domains`, or `../allow.domains`), in the same format. An allowed domain wins over every list, including `extra.domains`: `cdn.example.com` is unblocked even if a list has `*.example.com`, and `*.example.com` in the allowlist unblocks `example.com` and all its subdomains. A missing file is skipped; a file that exists but cannot be read fails the build.
+-   `-extra <path>`: also compile the domains in this file into the output (default: none).
+-   `-allow <path>`: exempt the domains in this file, in the same format (default: none). An allowed domain wins over every list: `cdn.example.com` is unblocked even if a list has `*.example.com`, and `*.example.com` in the allowlist unblocks `example.com` and all its subdomains.
+
+The `noads` plugin reads `extra.domains` and `allow.domains` itself (see [Your own lists](#your-own-lists)), so the provided units do not pass `-extra` or `-allow`; baking the lists in would stop the plugin from pausing or turning them off. Use these flags only when the output is used without the plugin. For both, a missing file is skipped and a file that exists but cannot be read fails the build.
 -   `-status <path>`: write a JSON summary of the run (`version`, `started`, `finished`, `ok`, `error`, `entries`, `allowed`, `nodes`) to this file, atomically. It is written whether the build succeeds or fails.
 -   `-cache <dir>`: download cache directory (default `tmp/cache`). Uses ETags to avoid re-downloading unchanged lists.
 -   `-version`: print the version and exit.
@@ -49,9 +51,9 @@ If any list fails to download or parse, the builder exits with an error and leav
 
 `contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `coredns` user. Everything lives in `/var/lib/coredns/noads`, owned by `coredns`:
 
--   `baddomains.bin`: the compiled blocklist.
--   `allow.domains`: domains never to block, one per line (optional).
--   `extra.domains`: your own domains to block, one per line (optional). Older installs kept it in `/etc/coredns/noads`; `install.sh` copies it over once.
+-   `baddomains.bin`: the compiled downloaded lists.
+-   `extra.domains`, `allow.domains`: your own lists, read by CoreDNS (see [Your own lists](#your-own-lists)). Older installs kept `extra.domains` in `/etc/coredns/noads`; `install.sh` copies it over once.
+-   `sources.json`: which sources the web UI turned off or paused, and until when.
 -   `last-build.json`: the result of the last build (see `-status`).
 -   `rebuild.request`: touching this file starts a rebuild through `noads-builder.path`, so anything running as `coredns` can request one without root (`touch /var/lib/coredns/noads/rebuild.request`). A request made while a build is running does not start another one.
 
@@ -90,8 +92,17 @@ In your `Corefile`, configure the plugin as follows:
 
 -   `</path/to/blocklists>` is the directory containing your blocklist files. If not provided, it defaults to `/var/lib/coredns/noads`. If specified, it must be an absolute path.
 -   `log` is an optional parameter that enables verbose logging for blocked domains.
--   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The blocklist is reloaded only if `baddomains.bin` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. If not specified, the blocklist is only loaded at startup.
+-   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The files are reloaded only if `baddomains.bin`, `extra.domains`, `allow.domains` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. If not specified, they are only loaded at startup.
 -   `ui [address]` starts a web interface, by default on `127.0.0.1:8053`. See below.
+
+### Your own lists
+
+Besides the downloaded lists, CoreDNS reads two optional files from the blocklist directory, one domain per line (hosts-file and `||domain^` lines work too, `#` starts a comment):
+
+-   `extra.domains`: domains to block.
+-   `allow.domains`: domains never to block. An allowed domain wins over the downloaded lists and `extra.domains`; `*.example.com` allows `example.com` and all its subdomains, and an exact entry such as `cdn.example.com` is honored even if a list blocks `*.example.com`.
+
+Edits take effect at the next `reload` check, without a rebuild. These three sources (downloaded lists, `extra.domains`, `allow.domains`) can each be paused or turned off from the web interface; both are saved in `sources.json`, so they survive restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored.
 
 ### Web interface
 
@@ -99,12 +110,12 @@ With `ui` set, CoreDNS serves a small admin page at `http://<address>/`. From it
 
 -   see when the blocklist was built and loaded, and how the last build went (from `last-build.json`);
 -   edit `allow.domains` and `extra.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
--   request a rebuild (by touching `rebuild.request`, so `noads-builder.path` must be enabled);
--   pause blocking for a few minutes, up to 24 hours. A pause is not saved and ends if CoreDNS restarts;
--   check whether a domain is blocked, and whether your lists mention it;
+-   pause all blocking, or pause or turn off each source on its own. Pauses last up to 24 hours;
+-   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
+-   check whether a domain is blocked, by which source, and why a list that has it does not apply (paused, off, or not reloaded yet);
 -   see the last 200 blocked queries, kept only in memory, and add any of them to the allowlist with one click.
 
-The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so rebuilt lists are picked up.
+The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
 
 There is no login. Anyone who can reach the address can change your blocklist and pause blocking, so keep the default loopback address (use an SSH tunnel to reach it remotely) unless you trust your network; CoreDNS logs a warning when it listens elsewhere. Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
 
@@ -119,6 +130,10 @@ Example:
     forward . 1.1.1.1
 }
 ```
+
+## Upgrading from 0.3.0
+
+0.3.0 compiled `extra.domains` and `allow.domains` into `baddomains.bin`. Now CoreDNS reads them itself and the units no longer pass them to the builder. Install the new units and rebuild once (`sudo systemctl start noads-builder.service`), or entries from your lists stay in `baddomains.bin` until the next weekly build and cannot be paused or turned off.
 
 ## Metrics
 
@@ -141,7 +156,7 @@ ads.google.com
 ...
 ```
 
-Text files are a fallback: they are only read when `baddomains.bin` is missing or unreadable, and `allow.domains` does not apply to them.
+Text files are a fallback for the downloaded lists: they are only read when `baddomains.bin` is missing or unreadable. `extra.domains` and `allow.domains` apply either way.
 
 ## Building and Testing
 
@@ -180,7 +195,7 @@ Each node is bit-packed to fit into exactly 12 bytes to maximize cache locality:
     -   `Flags` (2 bits): Status flags (`FlagBlocked` and `FlagBlockSubdomains`).
 
 ### Allowlist exceptions
-A node that blocks its subdomains normally has no children. When the allowlist exempts names below it, the builder keeps only the nodes leading to those exceptions, and the flags of nodes below a blocking ancestor change meaning: `01` means "allowed, subdomains still blocked", `11` means "allowed with all subdomains", and `00` is just a path. Outside a blocked subtree, `10` means "subdomains blocked, the name itself allowed". The file version did not change: older plugins read new files and simply ignore the allowlist.
+This applies to files built with the builder's `-allow` flag; the plugin keeps `allow.domains` in a separate trie instead. A node that blocks its subdomains normally has no children. When the allowlist exempts names below it, the builder keeps only the nodes leading to those exceptions, and the flags of nodes below a blocking ancestor change meaning: `01` means "allowed, subdomains still blocked", `11` means "allowed with all subdomains", and `00` is just a path. Outside a blocked subtree, `10` means "subdomains blocked, the name itself allowed". The file version did not change: older plugins read new files and simply ignore the allowlist.
 
 ### Optimizations
 -   **Contiguous Children**: All children of a parent node are stored consecutively in the Nodes array. This allows the parent to point to them using a single `FirstChildIdx` and `ChildrenLen`, eliminating the need for a separate indirection table or pointers.

@@ -227,3 +227,19 @@ func TestBuildFailsOnUnreadableAllow(t *testing.T) {
 		t.Fatal("expected an error for an unreadable allowed domains file")
 	}
 }
+
+func TestBuildWithoutUserLists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ads.example.com\n")
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	var st buildStatus
+	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", filepath.Join(dir, "cache"), []string{srv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if st.Entries != 1 || st.Allowed != 0 {
+		t.Errorf("status = %+v", st)
+	}
+}
