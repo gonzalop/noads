@@ -587,13 +587,16 @@ for (const tab of document.querySelectorAll(".tab")) {
 showTab(firstListTab());
 
 async function saveList(ed) {
+  const sent = ed.area.value;
   const { ok, status, data } = await api("PUT", "/api/lists/" + ed.name, {
-    content: ed.area.value, version: ed.version,
+    content: sent, version: ed.version,
   });
   if (ok) {
     ed.version = data.version;
     ed.saved = data.content;
-    ed.area.value = data.content;
+    // Show the saved text (the server may add a final newline), unless the
+    // user typed more while it was saving.
+    if (ed.area.value === sent) ed.area.value = data.content;
     markDirty(ed);
     const text = "Saved. " + reloadText(lastStatus, false);
     setMsg(ed.msg, "ok", text);
@@ -844,9 +847,28 @@ function recentRow(e) {
   return tr;
 }
 
-// refreshRecent adds rows blocked since the last call at the top, so the
+// refreshRecent runs loadRecent, one call at a time: two at once would ask
+// for the same rows and add them twice. A call made while one runs makes it
+// run once more afterwards.
+let recentBusy = null;
+let recentAgain = false;
+function refreshRecent() {
+  if (recentBusy) {
+    recentAgain = true;
+    return recentBusy;
+  }
+  recentBusy = (async () => {
+    do {
+      recentAgain = false;
+      await loadRecent();
+    } while (recentAgain);
+  })().finally(() => { recentBusy = null; });
+  return recentBusy;
+}
+
+// loadRecent adds rows blocked since the last call at the top, so the
 // table keeps its scroll position and buttons while it updates.
-async function refreshRecent() {
+async function loadRecent() {
   const { ok, data } = await api("GET", "/api/recent?after=" + Math.max(recentLast, 0)).catch(() => ({ ok: false }));
   if (!ok) return;
   const body = $("recent");
@@ -854,7 +876,7 @@ async function refreshRecent() {
     // CoreDNS restarted (its ids started over) or the list was cleared.
     recentLast = -1;
     body.textContent = "";
-    return refreshRecent();
+    return loadRecent();
   }
   const first = recentLast < 0;
   recentLast = data.last_id;

@@ -477,3 +477,38 @@ func TestBrowserAllowlist(t *testing.T) {
 	want(t, out, "blocked", "is blocked by the downloaded lists")
 	want(t, out, "paused", "is blocked by the downloaded lists", "Your allowed list has it, but it is paused")
 }
+
+// Updates that overlap (the timer, the tab coming back, Clear) must not add
+// the same rows twice.
+func TestBrowserRecentOverlappingUpdates(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    await sleep(300);
+    await fetch("/test/block?name=ads.example.com&source=lists");
+    await Promise.all([refreshRecent(), refreshRecent(), refreshRecent()]);
+    out.rows = $$("#recent .link").map((x) => x.textContent).join(",");
+`, "", 4*time.Second)
+	if got := out["rows"]; got != "ads.example.com" {
+		t.Errorf("rows = %q, want one ads.example.com", got)
+	}
+}
+
+// Text typed while a save is in flight is kept.
+func TestBrowserSaveKeepsTyping(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    const ta = document.querySelector('.panel[data-list="allow"] textarea');
+    ta.value = "a.example";
+    ta.dispatchEvent(new Event("input"));
+    click('.panel[data-list="allow"] [data-act="save"]');
+    ta.value += "\nb.example"; // typed before the answer arrives
+    ta.dispatchEvent(new Event("input"));
+    await sleep(400);
+    out.text = ta.value;
+    out.msg = text('.panel[data-list="allow"] .msg');
+`, "", 4*time.Second)
+	if got := out["text"]; got != "a.example\nb.example" {
+		t.Errorf("text = %q, want the typing kept", got)
+	}
+	want(t, out, "msg", "Saved.")
+}
