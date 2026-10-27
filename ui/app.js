@@ -49,18 +49,32 @@ function setMsg(el, kind, text) {
 
 let lastStatus = null;
 
-const SOURCES = {
-  lists: { label: "Downloaded lists", ref: "the downloaded lists" },
-  block: { label: "Your blocked domains", ref: "your blocked list" },
-  allow: { label: "Allowed domains", ref: "your allowed list" },
-};
+// srcById finds a source in a status response.
+function srcById(s, id) {
+  return s && s.sources.find((x) => x.id === id);
+}
 
-// sourceState returns "on", "paused" or "off" for a source.
-function sourceState(s, name) {
-  const src = s.sources[name];
+// srcRef names a source inside a sentence.
+function srcRef(src) {
+  if (!src) return "a list that no longer exists";
+  if (src.kind === "downloaded") return "the downloaded lists";
+  if (src.kind === "allow") return "your allowed list";
+  return "the “" + src.name + "” list";
+}
+
+function capitalize(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+
+// srcState returns "on", "paused" or "off".
+function srcState(src) {
   if (!src.enabled) return "off";
   return src.paused_until ? "paused" : "on";
 }
+
+const SRC_DESC = {
+  downloaded: "Blocklists fetched by the builder.",
+  list: "Your own block list (see the tabs below).",
+  allow: "Exemptions from all of the above. Pausing it blocks them again.",
+};
 
 // reloadText says when CoreDNS picks up changed files. The countdown is
 // left out of messages that are not refreshed.
@@ -72,39 +86,88 @@ function reloadText(s, countdown = true) {
   return every + (left > 0 ? " (next check in " + span(left) + ")." : " (next check due now).");
 }
 
+// sourceRows builds one row per source; rows are rebuilt only when the
+// set of sources or their names change.
+let rowsKey = "";
+
+function sourceRow(src) {
+  const row = $("source-tpl").content.firstElementChild.cloneNode(true);
+  row.dataset.source = src.id;
+  row.querySelector(".src-name").textContent = src.name;
+  row.querySelector(".src-desc").textContent = SRC_DESC[src.kind];
+  const btn = (act) => row.querySelector('[data-act="' + act + '"]');
+  btn("pause").addEventListener("click", () => pause(src.id, Number($("pause-for").value)));
+  btn("resume").addEventListener("click", () => pause(src.id, 0));
+  btn("toggle").addEventListener("click", async () => {
+    const cur = srcById(lastStatus, src.id);
+    const { ok, data } = await api("POST", "/api/sources/" + src.id, { enabled: !(cur && cur.enabled) });
+    if (!ok) setMsg($("sources-msg"), "bad", "Failed: " + (data && data.error));
+    refreshStatus();
+  });
+  if (src.kind === "list") {
+    btn("rename").hidden = false;
+    btn("delete").hidden = false;
+    btn("rename").addEventListener("click", async () => {
+      const cur = srcById(lastStatus, src.id);
+      const name = prompt("New name for “" + cur.name + "”:", cur.name);
+      if (name === null || name.trim() === cur.name) return;
+      const { ok, data } = await api("POST", "/api/sources/" + src.id, { name });
+      setMsg($("sources-msg"), ok ? "" : "bad", ok ? "" : "Not renamed: " + (data && data.error));
+      refreshStatus();
+    });
+    btn("delete").addEventListener("click", async () => {
+      const cur = srcById(lastStatus, src.id);
+      if (!confirm("Delete the list “" + cur.name + "” and all its domains? This cannot be undone.")) return;
+      const { ok, data } = await api("DELETE", "/api/sources/" + src.id);
+      setMsg($("sources-msg"), ok ? "" : "bad", ok ? "" : "Not deleted: " + (data && data.error));
+      refreshStatus();
+    });
+  }
+  return row;
+}
+
 function renderSources(s) {
-  for (const row of document.querySelectorAll(".source")) {
-    const name = row.dataset.source;
-    const st = sourceState(s, name);
+  const key = s.sources.map((x) => x.id + "=" + x.name).join("|");
+  if (key !== rowsKey) {
+    rowsKey = key;
+    $("source-rows").replaceChildren(...s.sources.map(sourceRow));
+  }
+  for (const src of s.sources) {
+    const row = document.querySelector('.source[data-source="' + src.id + '"]');
+    const st = srcState(src);
     const pill = row.querySelector(".pill");
     pill.className = "pill " + { on: "ok", paused: "warn", off: "bad" }[st];
-    pill.textContent = st === "paused" ? "Paused until " + clock(s.sources[name].paused_until) : st === "on" ? "On" : "Off";
+    pill.textContent = st === "paused" ? "Paused until " + clock(src.paused_until) : st === "on" ? "On" : "Off";
     row.querySelector('[data-act="pause"]').hidden = st !== "on";
     row.querySelector('[data-act="resume"]').hidden = st !== "paused";
-    row.querySelector('[data-act="toggle"]').textContent = s.sources[name].enabled ? "Turn off" : "Turn on";
-    const n = s.sources[name].entries;
-    row.querySelector(".count").textContent = "· " + n.toLocaleString() + (name === "allow" ? " allowed" : n === 1 ? " entry" : " entries");
+    row.querySelector('[data-act="toggle"]').textContent = src.enabled ? "Turn off" : "Turn on";
+    const n = src.entries;
+    row.querySelector(".count").textContent = "· " + n.toLocaleString() + (src.kind === "allow" ? " allowed" : n === 1 ? " entry" : " entries");
   }
 
   // Header: what is not running, if anything.
   const state = $("state");
-  const inactive = Object.keys(SOURCES).filter((n) => sourceState(s, n) !== "on");
+  const blockers = s.sources.filter((x) => x.kind !== "allow");
+  const inactive = s.sources.filter((x) => srcState(x) !== "on");
   if (inactive.length === 0) {
     state.className = "pill ok";
     state.textContent = "Blocking";
-  } else if (inactive.includes("lists") && inactive.includes("block")) {
+  } else if (blockers.every((x) => srcState(x) !== "on")) {
     state.className = "pill warn";
     state.textContent = "Not blocking";
   } else {
     state.className = "pill warn";
-    state.textContent = inactive.map((n) => SOURCES[n].label + " " + sourceState(s, n)).join(", ");
+    state.textContent = inactive.length > 2
+      ? inactive.length + " sources paused or off"
+      : inactive.map((x) => x.name + " " + srcState(x)).join(", ");
   }
-  $("resume-all").disabled = !Object.keys(SOURCES).some((n) => sourceState(s, n) === "paused");
-  // The header button resumes when both blocking sources are paused.
-  const allPaused = ["lists", "block"].every((n) => s.sources[n].paused_until);
+  $("resume-all").disabled = !s.sources.some((x) => srcState(x) === "paused");
+  // The header button resumes when every blocking source is paused.
+  const allPaused = blockers.every((x) => x.paused_until);
   $("header-pause").textContent = allPaused ? "Resume all" : "Pause all";
   $("header-pause").dataset.resume = allPaused ? "1" : "";
 
+  syncEditors(s);
   for (const el of document.querySelectorAll(".reload-note")) el.textContent = reloadText(s);
 }
 
@@ -166,7 +229,7 @@ $("rebuild").addEventListener("click", async () => {
 
 async function pause(source, minutes) {
   const { ok, data } = await api("POST", "/api/pause", { source, minutes });
-  if (!ok) alert("Failed: " + (data && data.error));
+  if (!ok) setMsg($("sources-msg"), "bad", "Failed: " + (data && data.error));
   refreshStatus();
 }
 
@@ -174,17 +237,17 @@ $("pause-all").addEventListener("click", () => pause("", Number($("pause-for").v
 $("header-pause").addEventListener("click", () => pause("", $("header-pause").dataset.resume ? 0 : Number($("pause-for").value)));
 $("resume-all").addEventListener("click", () => pause("", 0));
 
-for (const row of document.querySelectorAll(".source")) {
-  const name = row.dataset.source;
-  row.querySelector('[data-act="pause"]').addEventListener("click", () => pause(name, Number($("pause-for").value)));
-  row.querySelector('[data-act="resume"]').addEventListener("click", () => pause(name, 0));
-  row.querySelector('[data-act="toggle"]').addEventListener("click", async () => {
-    const on = lastStatus && !lastStatus.sources[name].enabled;
-    const { ok, data } = await api("POST", "/api/sources/" + name, { enabled: on });
-    if (!ok) alert("Failed: " + (data && data.error));
-    refreshStatus();
-  });
-}
+$("new-list").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const name = $("new-list-name").value.trim();
+  if (!name) return;
+  const { ok, data } = await api("POST", "/api/sources", { name });
+  if (!ok) return setMsg($("sources-msg"), "bad", "Not created: " + (data && data.error));
+  $("new-list-name").value = "";
+  setMsg($("sources-msg"), "", "");
+  await refreshStatus();
+  showTab(data.id); // straight to its editor
+});
 
 // --- check (dialog) ---
 
@@ -227,46 +290,88 @@ $("check-form").addEventListener("submit", async (ev) => {
   if (!ok) return setMsg(el, "bad", r && r.error);
   if (!s) return setMsg(el, r.blocked ? "warn" : "ok", r.domain + (r.blocked ? " is blocked." : " is not blocked."));
 
-  const inactive = (n) => sourceState(s, n) !== "on";
-  const has = (n) => SOURCES[n].ref.charAt(0).toUpperCase() + SOURCES[n].ref.slice(1)
-    + (n === "lists" ? " have it, but they are " : " has it, but it is ") + sourceState(s, n) + ".";
+  const allow = s.sources.find((x) => x.kind === "allow");
+  const blockers = s.sources.filter((x) => x.kind !== "allow");
+  // "Your allowed list has it, but it is paused." and the like.
+  const has = (src) => capitalize(srcRef(src)) + (src.kind === "downloaded" ? " have it, but they are " : " has it, but it is ") + srcState(src) + ".";
   const out = [];
   if (r.blocked) {
-    out.push(r.domain + " is blocked by " + SOURCES[r.by].ref + ".");
-    if (r.loaded.allow && inactive("allow")) out.push(has("allow"));
+    out.push(r.domain + " is blocked by " + srcRef(srcById(s, r.by)) + ".");
+    if (r.loaded.allow && srcState(allow) !== "on") out.push(has(allow));
   } else {
-    const wouldBlock = ["lists", "block"].some((n) => r.loaded[n] && !inactive(n));
+    const wouldBlock = blockers.some((x) => r.loaded[x.id] && srcState(x) === "on");
     out.push(r.domain + (wouldBlock && r.loaded.allow ? " is not blocked: your allowed list exempts it." : " is not blocked."));
-    for (const n of ["lists", "block"]) if (r.loaded[n] && inactive(n)) out.push(has(n));
+    for (const x of blockers) if (r.loaded[x.id] && srcState(x) !== "on") out.push(has(x));
   }
   // Saved list files that CoreDNS has not loaded yet.
   const unsaved = [];
-  for (const n of ["block", "allow"]) {
-    if (r.saved[n] && !r.loaded[n]) unsaved.push("You added it to " + SOURCES[n].ref + ".");
-    if (!r.saved[n] && r.loaded[n]) unsaved.push("You removed it from " + SOURCES[n].ref + ".");
+  for (const x of s.sources) {
+    if (!(x.id in r.saved)) continue;
+    if (r.saved[x.id] && !r.loaded[x.id]) unsaved.push("You added it to " + srcRef(x) + ".");
+    if (!r.saved[x.id] && r.loaded[x.id]) unsaved.push("You removed it from " + srcRef(x) + ".");
   }
   if (unsaved.length) out.push(...unsaved, reloadText(s));
   setMsg(el, r.blocked ? "warn" : "ok", out.join(" "));
 });
 
-// --- list editors (allow.domains and extra.domains) ---
+// --- list editors (named lists and allow.domains) ---
 
 const editors = {};
 
-for (const sec of document.querySelectorAll(".list")) {
-  const name = sec.dataset.list;
+// makeEditor wires up a list panel; its tab must exist.
+function makeEditor(panel, id) {
   const ed = {
-    name,
-    area: sec.querySelector("textarea"),
-    msg: sec.querySelector(".msg"),
+    name: id,
+    panel,
+    area: panel.querySelector("textarea"),
+    msg: panel.querySelector(".msg"),
     version: "",
     saved: "",
-    dirty: document.querySelector('.tab[data-tab="' + name + '"] .dirty'),
+    dirty: document.querySelector('.tab[data-tab="' + id + '"] .dirty'),
   };
-  editors[name] = ed;
+  editors[id] = ed;
   ed.area.addEventListener("input", () => markDirty(ed));
-  sec.querySelector('[data-act="save"]').addEventListener("click", () => saveList(ed));
-  sec.querySelector('[data-act="revert"]').addEventListener("click", () => { loadList(ed); setMsg(ed.msg, "", ""); });
+  panel.querySelector('[data-act="save"]').addEventListener("click", () => saveList(ed));
+  panel.querySelector('[data-act="revert"]').addEventListener("click", () => { loadList(ed); setMsg(ed.msg, "", ""); });
+  return ed;
+}
+
+makeEditor(document.querySelector('.panel[data-list="allow"]'), "allow");
+
+// syncEditors adds a tab and editor for each named list, in order before
+// "Allowed domains", renames tabs and removes those of deleted lists.
+function syncEditors(s) {
+  const named = s.sources.filter((x) => x.kind === "list");
+  const allowTab = document.querySelector('.tab[data-tab="allow"]');
+  const allowPanel = editors.allow.panel;
+  for (const src of named) {
+    let tab = document.querySelector('.tab[data-tab="' + src.id + '"]');
+    if (!tab) {
+      tab = $("list-tab-tpl").content.firstElementChild.cloneNode(true);
+      tab.dataset.tab = src.id;
+      tab.addEventListener("click", () => showTab(src.id));
+      const panel = $("list-panel-tpl").content.firstElementChild.cloneNode(true);
+      panel.dataset.list = src.id;
+      panel.hidden = true;
+      allowTab.before(tab);
+      allowPanel.before(panel);
+      loadList(makeEditor(panel, src.id));
+      if (pendingTab === src.id) showTab(src.id);
+    }
+    tab.querySelector(".tab-name").textContent = src.name;
+  }
+  // Without a remembered tab, or if it was deleted, open the first list.
+  if (pendingTab && (pendingTab === "first" || !named.some((x) => x.id === pendingTab))) {
+    showTab(named.length ? named[0].id : "allow");
+  }
+  for (const id of Object.keys(editors)) {
+    if (id === "allow" || named.some((x) => x.id === id)) continue;
+    const wasShown = !editors[id].panel.hidden;
+    document.querySelector('.tab[data-tab="' + id + '"]').remove();
+    editors[id].panel.remove();
+    delete editors[id];
+    if (wasShown) showTab(firstListTab());
+  }
 }
 
 async function loadList(ed) {
@@ -285,7 +390,16 @@ function markDirty(ed) {
 
 // --- tabs ---
 
+// pendingTab is a tab to show once it exists (named lists' tabs appear
+// with the first status).
+let pendingTab = "";
+
 function showTab(name) {
+  if (!document.querySelector('.tab[data-tab="' + name + '"]')) {
+    pendingTab = name;
+    return;
+  }
+  pendingTab = "";
   for (const tab of document.querySelectorAll(".tab")) {
     tab.setAttribute("aria-selected", String(tab.dataset.tab === name));
   }
@@ -293,16 +407,22 @@ function showTab(name) {
   try { localStorage.setItem("noads-tab", name); } catch (e) { /* storage unavailable */ }
 }
 
+function firstListTab() {
+  const t = document.querySelector(".tab");
+  return t ? t.dataset.tab : "allow";
+}
+
 for (const tab of document.querySelectorAll(".tab")) {
   tab.addEventListener("click", () => showTab(tab.dataset.tab));
 }
 
-let firstTab = "block";
-try {
-  const saved = localStorage.getItem("noads-tab");
-  if (document.querySelector('.tab[data-tab="' + saved + '"]')) firstTab = saved;
-} catch (e) { /* storage unavailable */ }
-showTab(firstTab);
+{
+  let first = "";
+  try { first = localStorage.getItem("noads-tab") || ""; } catch (e) { /* storage unavailable */ }
+  showTab("allow"); // something visible until named lists load
+  if (first && first !== "allow") showTab(first); // waits for its tab if it is a named list
+  else if (!first) pendingTab = "first";
+}
 
 async function saveList(ed) {
   const { ok, status, data } = await api("PUT", "/api/lists/" + ed.name, {
@@ -507,6 +627,13 @@ $("bl-revert").addEventListener("click", () => { loadBlocklists(); setMsg($("bl-
 let recentLast = -1;
 let recentCleared = 0; // clear_id when the rows were loaded
 
+// sourceLabel is a short name for the source column.
+function sourceLabel(id) {
+  if (id === "lists") return "Lists";
+  const src = srcById(lastStatus, id);
+  return src ? src.name : id;
+}
+
 function recentRow(e) {
   const tr = document.createElement("tr");
   const name = e.name.replace(/\.$/, "");
@@ -515,7 +642,7 @@ function recentRow(e) {
     [name, "name"],
     [e.type, "hide-sm"],
     [e.client, "hide-sm"],
-    [e.source === "block" ? "Your list" : "Lists", "hide-sm"],
+    [sourceLabel(e.source), "hide-sm"],
   ];
   for (const [text, cls] of cells) {
     const td = document.createElement("td");
@@ -661,8 +788,8 @@ function tick() {
 
 document.addEventListener("visibilitychange", tick);
 
-refreshStatus();
 Object.values(editors).forEach(loadList);
 loadBlocklists();
-refreshRecent();
+// Status first, so recent rows can show source names.
+refreshStatus().finally(refreshRecent);
 setInterval(tick, 5000);

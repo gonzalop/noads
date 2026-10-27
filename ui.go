@@ -111,7 +111,9 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("PUT /api/blocklists", u.handlePutBlocklists)
 	mux.HandleFunc("POST /api/blocklists/check", u.handleCheckBlocklist)
 	mux.HandleFunc("POST /api/pause", u.handlePause)
+	mux.HandleFunc("POST /api/sources", u.handleCreateSource)
 	mux.HandleFunc("POST /api/sources/{source}", u.handleSource)
+	mux.HandleFunc("DELETE /api/sources/{source}", u.handleDeleteSource)
 	mux.HandleFunc("GET /api/check", u.handleCheck)
 	mux.HandleFunc("GET /api/recent", u.handleRecent)
 	mux.HandleFunc("POST /api/recent/clear", u.handleClearRecent)
@@ -162,37 +164,45 @@ type reloadInfo struct {
 }
 
 type sourceInfo struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"` // "downloaded", "list" or "allow"
 	Enabled     bool       `json:"enabled"`
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
 	// Entries is the number of distinct entries CoreDNS has loaded.
 	Entries int64 `json:"entries"`
 }
 
+func infoOf(s *source) sourceInfo {
+	info := sourceInfo{ID: s.id, Name: s.Name(), Kind: s.kind.String(), Enabled: !s.disabled.Load(), Entries: s.entries.Load()}
+	if t := s.pauseEnd(); !t.IsZero() {
+		t = t.UTC()
+		info.PausedUntil = &t
+	}
+	return info
+}
+
 type statusResponse struct {
 	Now time.Time `json:"now"`
-	// Sources holds the state of "lists", "block" and "allow".
-	Sources            map[string]sourceInfo `json:"sources"`
-	Blocklist          blocklistInfo         `json:"blocklist"`
-	Reload             *reloadInfo           `json:"reload,omitempty"`
-	LastBuild          json.RawMessage       `json:"last_build,omitempty"`
-	RebuildRequestedAt *time.Time            `json:"rebuild_requested_at,omitempty"`
+	// Sources lists the downloaded lists, the named lists and the
+	// allowlist, in that order.
+	Sources            []sourceInfo    `json:"sources"`
+	Blocklist          blocklistInfo   `json:"blocklist"`
+	Reload             *reloadInfo     `json:"reload,omitempty"`
+	LastBuild          json.RawMessage `json:"last_build,omitempty"`
+	RebuildRequestedAt *time.Time      `json:"rebuild_requested_at,omitempty"`
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
-	resp := statusResponse{Now: time.Now().UTC(), Sources: map[string]sourceInfo{}}
-	for s := range numSources {
-		info := sourceInfo{Enabled: !u.na.src[s].disabled.Load(), Entries: u.na.src[s].entries.Load()}
-		if t := u.na.pauseEnd(s); !t.IsZero() {
-			t = t.UTC()
-			info.PausedUntil = &t
-		}
-		resp.Sources[s.String()] = info
+	resp := statusResponse{Now: time.Now().UTC()}
+	for _, s := range u.na.src.all() {
+		resp.Sources = append(resp.Sources, infoOf(s))
 	}
 	if ts := u.na.loadedAt.Load(); ts != 0 {
 		t := time.Unix(ts, 0).UTC()
 		resp.Blocklist.LoadedAt = &t
 	}
-	if tr, ok := u.na.blocked.Load().(*trie.Trie); ok && tr != nil {
+	if tr := u.na.src.downloaded.tr.Load(); tr != nil {
 		resp.Blocklist.Nodes = len(tr.Nodes)
 		if tr.BuildTime != 0 {
 			t := time.Unix(tr.BuildTime, 0).UTC()
@@ -218,10 +228,7 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// --- extra.domains and allow.domains ---
-
-// lists maps the API name of each editable list to its file.
-var lists = map[string]string{"block": extraFile, "allow": allowFile}
+// --- named lists and allow.domains ---
 
 type listResponse struct {
 	Content string `json:"content"`
@@ -270,16 +277,19 @@ func version(content string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-func listFile(w http.ResponseWriter, r *http.Request) (string, bool) {
-	file, ok := lists[r.PathValue("list")]
-	if !ok {
+// listFile returns the file, relative to the blocklist directory, of the
+// editable list named in the URL: "allow" or a named list's id.
+func (u *webUI) listFile(w http.ResponseWriter, r *http.Request) (string, bool) {
+	s := u.na.src.get(r.PathValue("list"))
+	if s == nil || s.kind == kindDownloaded {
 		writeError(w, http.StatusNotFound, "unknown list")
+		return "", false
 	}
-	return file, ok
+	return listRel(s), true
 }
 
 func (u *webUI) handleGetList(w http.ResponseWriter, r *http.Request) {
-	file, ok := listFile(w, r)
+	file, ok := u.listFile(w, r)
 	if !ok {
 		return
 	}
@@ -292,7 +302,7 @@ func (u *webUI) handleGetList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
-	file, ok := listFile(w, r)
+	file, ok := u.listFile(w, r)
 	if !ok {
 		return
 	}
@@ -329,7 +339,12 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := writeFileAtomic(filepath.Join(u.dir, file), []byte(content)); err != nil {
+	path := filepath.Join(u.dir, file)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := writeFileAtomic(path, []byte(content)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -416,11 +431,11 @@ func (u *webUI) handleRebuild(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"requested_at": time.Now().UTC()})
 }
 
-// --- pause and on/off ---
+// --- pause, on/off and named lists ---
 
-// handlePause pauses one source, or with no source the downloaded lists and
-// the user's blocked list together. Zero minutes resumes; with no source it
-// resumes all three. Pauses are saved, so they survive restarts.
+// handlePause pauses one source, or with no source every source that
+// blocks. Zero minutes resumes; with no source it resumes all of them.
+// Pauses are saved, so they survive restarts.
 func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Minutes int    `json:"minutes"`
@@ -436,17 +451,20 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("minutes must be between 0 and %d", int(maxPause.Minutes())))
 		return
 	}
-	targets := []source{srcLists, srcBlock}
-	if d == 0 {
-		targets = append(targets, srcAllow)
-	}
+	var targets []*source
 	if req.Source != "" {
-		s, ok := parseSource(req.Source)
-		if !ok {
+		s := u.na.src.get(req.Source)
+		if s == nil {
 			writeError(w, http.StatusBadRequest, "unknown source")
 			return
 		}
-		targets = []source{s}
+		targets = []*source{s}
+	} else {
+		for _, s := range u.na.src.all() {
+			if s.kind != kindAllow || d == 0 {
+				targets = append(targets, s)
+			}
+		}
 	}
 	var until int64
 	if d > 0 {
@@ -455,11 +473,11 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for _, s := range targets {
-		u.na.src[s].pausedUntil.Store(until)
+		s.pausedUntil.Store(until)
 		if d > 0 {
-			log.Infof("Source %s paused from the web UI for %v", s, d)
+			log.Infof("Source %q paused from the web UI for %v", s.Name(), d)
 		} else {
-			log.Infof("Source %s resumed from the web UI", s)
+			log.Infof("Source %q resumed from the web UI", s.Name())
 		}
 	}
 	// The pause applies even if saving fails; it is then lost on restart.
@@ -470,36 +488,87 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-// handleSource turns a source on or off. The choice is saved, so it
-// survives restarts.
+// handleCreateSource adds a named block list.
+func (u *webUI) handleCreateSource(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	u.mu.Lock()
+	s, err := u.na.createList(u.dir, req.Name)
+	u.mu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	log.Infof("List %q created from the web UI", s.Name())
+	writeJSON(w, http.StatusOK, infoOf(s))
+}
+
+// handleSource turns a source on or off and, for named lists, renames it.
+// On/off is saved, so it survives restarts.
 func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
-	s, ok := parseSource(r.PathValue("source"))
-	if !ok {
+	s := u.na.src.get(r.PathValue("source"))
+	if s == nil {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return
 	}
 	var req struct {
-		Enabled *bool `json:"enabled"`
+		Enabled *bool   `json:"enabled"`
+		Name    *string `json:"name"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Enabled == nil {
-		writeError(w, http.StatusBadRequest, `invalid request: want {"enabled": true|false}`)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Enabled == nil && req.Name == nil) {
+		writeError(w, http.StatusBadRequest, `invalid request: want {"enabled": true|false} and/or {"name": "..."}`)
+		return
+	}
+	if req.Name != nil && s.kind != kindList {
+		writeError(w, http.StatusBadRequest, "only named lists can be renamed")
 		return
 	}
 	u.mu.Lock()
-	was := !u.na.src[s].disabled.Load()
-	u.na.src[s].disabled.Store(!*req.Enabled)
-	err := u.na.saveSettings(u.dir)
-	if err != nil {
-		u.na.src[s].disabled.Store(!was) // keep memory and file in agreement
+	defer u.mu.Unlock()
+	if req.Name != nil {
+		old := s.Name()
+		if err := u.na.renameList(u.dir, s, *req.Name); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		log.Infof("List %q renamed to %q from the web UI", old, s.Name())
 	}
+	if req.Enabled != nil {
+		was := !s.disabled.Load()
+		s.disabled.Store(!*req.Enabled)
+		if err := u.na.saveSettings(u.dir); err != nil {
+			s.disabled.Store(!was) // keep memory and file in agreement
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		log.Infof("Source %q turned %s from the web UI", s.Name(), map[bool]string{true: "on", false: "off"}[*req.Enabled])
+	}
+	writeJSON(w, http.StatusOK, infoOf(s))
+}
+
+// handleDeleteSource deletes a named list and its file.
+func (u *webUI) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
+	s := u.na.src.get(r.PathValue("source"))
+	if s == nil || s.kind != kindList {
+		writeError(w, http.StatusNotFound, "unknown list")
+		return
+	}
+	u.mu.Lock()
+	err := u.na.deleteList(u.dir, s)
 	u.mu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	log.Infof("Source %s turned %s from the web UI", s, map[bool]string{true: "on", false: "off"}[*req.Enabled])
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": *req.Enabled})
+	log.Infof("List %q deleted from the web UI", s.Name())
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // --- check ---
@@ -507,11 +576,11 @@ func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 type checkResponse struct {
 	Domain  string `json:"domain"`
 	Blocked bool   `json:"blocked"`
-	// By is the source that blocks it: "lists" or "block".
+	// By is the id of the source that blocks it.
 	By string `json:"by,omitempty"`
-	// Loaded says which loaded source covers the name, whether or not that
-	// source is on. Saved says the same for the list files, which CoreDNS
-	// loads on its next reload check.
+	// Loaded says, by source id, which loaded source covers the name,
+	// whether or not that source is on. Saved says the same for the list
+	// files, which CoreDNS loads on its next reload check.
 	Loaded map[string]bool `json:"loaded"`
 	Saved  map[string]bool `json:"saved"`
 }
@@ -525,21 +594,17 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	fqdn := dns.Fqdn(name)
 	resp := checkResponse{Domain: name, Loaded: map[string]bool{}, Saved: map[string]bool{}}
-	by := u.na.blockedBy(fqdn)
-	resp.Blocked = by != srcNone
-	resp.By = by.String()
-	if tr, _ := u.na.blocked.Load().(*trie.Trie); tr != nil {
-		resp.Loaded["lists"] = tr.Search(fqdn)
+	if by := u.na.blockedBy(fqdn); by != nil {
+		resp.Blocked, resp.By = true, by.id
 	}
-	if tr := u.na.extra.Load(); tr != nil {
-		resp.Loaded["block"] = tr.Search(fqdn)
-	}
-	if tr := u.na.allow.Load(); tr != nil {
-		resp.Loaded["allow"] = tr.Search(fqdn)
-	}
-	for name, file := range lists {
-		if tr, err := u.listTrie(file); err == nil {
-			resp.Saved[name] = tr.Search(fqdn)
+	for _, s := range u.na.src.all() {
+		if tr := s.tr.Load(); tr != nil {
+			resp.Loaded[s.id] = tr.Search(fqdn)
+		}
+		if s.kind != kindDownloaded {
+			if tr, err := u.listTrie(listRel(s)); err == nil {
+				resp.Saved[s.id] = tr.Search(fqdn)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -575,7 +640,7 @@ type recentEntry struct {
 	Name   string    `json:"name"`
 	Type   string    `json:"type"`
 	Client string    `json:"client"`
-	Source string    `json:"source"` // "lists" or "block"
+	Source string    `json:"source"` // id of the source that blocked it
 }
 
 // recentLog keeps the last few blocked queries in a ring buffer.
@@ -592,8 +657,8 @@ type recentLog struct {
 
 func newRecentLog(n int) *recentLog { return &recentLog{buf: make([]recentEntry, n)} }
 
-func (l *recentLog) add(name string, qtype uint16, client net.Addr, by source) {
-	e := recentEntry{Time: time.Now().UTC(), Name: name, Type: dns.TypeToString[qtype], Source: by.String()}
+func (l *recentLog) add(name string, qtype uint16, client net.Addr, by string) {
+	e := recentEntry{Time: time.Now().UTC(), Name: name, Type: dns.TypeToString[qtype], Source: by}
 	if client != nil {
 		e.Client = client.String()
 		if host, _, err := net.SplitHostPort(e.Client); err == nil {

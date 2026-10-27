@@ -59,6 +59,8 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 .source { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
   gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
 .source .pill { min-width: 64px; text-align: center; }
+.new-list { padding-top: 10px; border-top: 1px solid var(--line); }
+.new-list input { flex: 1; min-width: 180px; }
 select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 input[type=text], textarea { font: inherit; color: var(--fg); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
@@ -138,43 +140,22 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <button id="pause-all">Pause all blocking</button>
         <button id="resume-all">Resume all</button>
       </div>
-      <div class="source" data-source="lists">
-        <div><b>Downloaded lists</b> <span class="count small muted"></span><div class="small muted">Blocklists fetched by the builder.</div></div>
-        <div class="row"><span class="pill"></span>
-          <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
-      </div>
-      <div class="source" data-source="block">
-        <div><b>Your blocked domains</b> <span class="count small muted"></span><div class="small muted">Domains you block yourself (see the tabs below).</div></div>
-        <div class="row"><span class="pill"></span>
-          <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
-      </div>
-      <div class="source" data-source="allow">
-        <div><b>Allowed domains</b> <span class="count small muted"></span><div class="small muted">Exemptions from both of the above. Pausing it blocks them again.</div></div>
-        <div class="row"><span class="pill"></span>
-          <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button></div>
-      </div>
+      <div id="source-rows"></div>
+      <form id="new-list" class="row new-list">
+        <input type="text" id="new-list-name" placeholder="New list, e.g. Social Media" maxlength="60" autocomplete="off">
+        <button type="submit">Create list</button>
+      </form>
+      <div id="sources-msg" class="msg"></div>
       <p class="small muted" style="margin-bottom:0">Pauses end by themselves. Turning a source off lasts until you turn it back on. Both survive CoreDNS restarts.</p>
     </section>
 
     <section>
       <div class="tabs" role="tablist">
-        <button class="tab" role="tab" data-tab="block">Your blocked domains<span class="dirty" hidden> •</span></button>
         <button class="tab" role="tab" data-tab="allow">Allowed domains<span class="dirty" hidden> •</span></button>
         <button class="tab" role="tab" data-tab="blocklists">Downloaded lists<span class="dirty" hidden> •</span></button>
       </div>
-      <div class="panel list" data-list="block" role="tabpanel">
-        <p class="small muted" style="margin-top:0">Blocked on top of the downloaded lists. Takes the same lines as a downloaded list: a domain,
-          <code>*.example.com</code> for a domain and every subdomain, hosts-file lines such as <code>0.0.0.0 a.com b.com</code>,
-          or <code>||example.com^</code>. Lines starting with <code>#</code> or <code>!</code> are comments. <span class="reload-note"></span></p>
-        <textarea spellcheck="false"></textarea>
-        <div class="row" style="margin-top:8px">
-          <button class="primary" data-act="save">Save</button>
-          <button data-act="revert">Discard changes</button>
-        </div>
-        <div class="msg"></div>
-      </div>
       <div class="panel list" data-list="allow" role="tabpanel">
-        <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. Takes the same lines as your blocked domains;
+        <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. Takes the same lines as the block lists;
           <code>*.example.com</code> allows a domain and every subdomain. The Copy button under “Recently blocked” copies a name to paste here. <span class="reload-note"></span></p>
         <textarea spellcheck="false"></textarea>
         <div class="row" style="margin-top:8px">
@@ -224,6 +205,30 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     </section>
   </div>
 </main>
+<template id="source-tpl">
+  <div class="source">
+    <div><b class="src-name"></b> <span class="count small muted"></span><div class="small muted src-desc"></div></div>
+    <div class="row"><span class="pill"></span>
+      <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button>
+      <button data-act="rename" hidden>Rename</button><button data-act="delete" hidden>Delete</button></div>
+  </div>
+</template>
+<template id="list-tab-tpl">
+  <button class="tab" role="tab"><span class="tab-name"></span><span class="dirty" hidden> •</span></button>
+</template>
+<template id="list-panel-tpl">
+  <div class="panel list" role="tabpanel">
+    <p class="small muted" style="margin-top:0">Blocked on top of the downloaded lists. Takes the same lines as a downloaded list: a domain,
+      <code>*.example.com</code> for a domain and every subdomain, hosts-file lines such as <code>0.0.0.0 a.com b.com</code>,
+      or <code>||example.com^</code>. Lines starting with <code>#</code> or <code>!</code> are comments. <span class="reload-note"></span></p>
+    <textarea spellcheck="false"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="primary" data-act="save">Save</button>
+      <button data-act="revert">Discard changes</button>
+    </div>
+    <div class="msg"></div>
+  </div>
+</template>
 <script src="app.js"></script>
 </body>
 </html>

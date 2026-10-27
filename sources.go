@@ -4,109 +4,186 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/gonzalop/noads/trie"
 )
 
 // Files in the blocklist directory besides baddomains.bin.
 const (
-	extraFile    = "extra.domains" // the user's own blocked domains
 	allowFile    = "allow.domains" // domains never blocked
-	settingsFile = "sources.json"  // which sources are off or paused
+	listsDir     = "lists"         // named block lists, <id>.domains
+	settingsFile = "sources.json"  // named lists, and which sources are off or paused
+
+	// extraFile was the single user block list before named lists. It is
+	// copied into the first named list once and no longer read.
+	extraFile = "extra.domains"
 )
 
-// source is where a block (or an exemption) comes from.
-type source int
+// Ids of the fixed sources. Named lists get ids derived from their names.
+const (
+	idDownloaded = "lists"
+	idAllow      = "allow"
+)
+
+type sourceKind int
 
 const (
-	srcNone  source = -1
-	srcLists source = iota - 1 // downloaded lists, from baddomains.bin or *.txt
-	srcBlock                   // extra.domains
-	srcAllow                   // allow.domains
-	numSources
+	kindDownloaded sourceKind = iota // baddomains.bin or *.txt
+	kindList                         // a named block list
+	kindAllow                        // allow.domains
 )
 
-var sourceNames = [numSources]string{"lists", "block", "allow"}
-
-func (s source) String() string {
-	if s < 0 || s >= numSources {
-		return ""
-	}
-	return sourceNames[s]
+func (k sourceKind) String() string {
+	return [...]string{"downloaded", "list", "allow"}[k]
 }
 
-func parseSource(name string) (source, bool) {
-	i := slices.Index(sourceNames[:], name)
-	return source(i), i >= 0
-}
+// source is one place blocks, or exemptions, come from. Its state is safe
+// for concurrent use; the zero value is on and not paused.
+type source struct {
+	id   string
+	kind sourceKind
+	name atomic.Pointer[string]
+	tr   atomic.Pointer[trie.Trie]
 
-// sourceState is safe for concurrent use; the zero value means on and not
-// paused.
-type sourceState struct {
 	disabled    atomic.Bool
 	pausedUntil atomic.Int64 // unix nanoseconds; 0 when not paused
 	entries     atomic.Int64 // distinct entries in the loaded list
 }
 
-// active reports whether source s is on and not paused.
-func (na *NoAds) active(s source) bool {
-	st := &na.src[s]
-	if st.disabled.Load() {
+func newSource(id, name string, kind sourceKind) *source {
+	s := &source{id: id, kind: kind}
+	s.name.Store(&name)
+	return s
+}
+
+func (s *source) Name() string { return *s.name.Load() }
+
+// active reports whether s is on and not paused.
+func (s *source) active() bool {
+	if s.disabled.Load() {
 		return false
 	}
-	p := st.pausedUntil.Load()
+	p := s.pausedUntil.Load()
 	return p == 0 || time.Now().UnixNano() >= p
 }
 
 // pauseEnd returns when the pause of s ends, or the zero time.
-func (na *NoAds) pauseEnd(s source) time.Time {
-	p := na.src[s].pausedUntil.Load()
+func (s *source) pauseEnd() time.Time {
+	p := s.pausedUntil.Load()
 	if p == 0 || time.Now().UnixNano() >= p {
 		return time.Time{}
 	}
 	return time.Unix(0, p)
 }
 
-// blockedBy returns the source that blocks name, or srcNone. The allowlist
-// is only consulted for blocked names, which keeps the common path to the
-// downloaded lists' lookup.
-func (na *NoAds) blockedBy(name string) source {
-	by := srcNone
-	if tr, _ := na.blocked.Load().(*trie.Trie); tr != nil && na.active(srcLists) && tr.Search(name) {
-		by = srcLists
-	} else if tr := na.extra.Load(); tr != nil && na.active(srcBlock) && tr.Search(name) {
-		by = srcBlock
+// sources holds the registry of sources. The slice is replaced, never
+// changed, so lookups read it without locks.
+type sources struct {
+	once       sync.Once
+	list       atomic.Pointer[[]*source] // downloaded, named lists, allow
+	downloaded *source
+	allow      *source
+}
+
+func (r *sources) init() {
+	r.once.Do(func() {
+		r.downloaded = newSource(idDownloaded, "Downloaded lists", kindDownloaded)
+		r.allow = newSource(idAllow, "Allowed domains", kindAllow)
+		r.list.Store(&[]*source{r.downloaded, r.allow})
+	})
+}
+
+func (r *sources) all() []*source {
+	r.init()
+	return *r.list.Load()
+}
+
+func (r *sources) get(id string) *source {
+	for _, s := range r.all() {
+		if s.id == id {
+			return s
+		}
 	}
-	if by != srcNone {
-		if tr := na.allow.Load(); tr != nil && na.active(srcAllow) && tr.Search(name) {
-			return srcNone
+	return nil
+}
+
+// named returns the named block lists, in order.
+func (r *sources) named() []*source {
+	var out []*source
+	for _, s := range r.all() {
+		if s.kind == kindList {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// setNamed replaces the named lists, keeping the fixed sources around them.
+func (r *sources) setNamed(named []*source) {
+	r.init()
+	l := append([]*source{r.downloaded}, named...)
+	l = append(l, r.allow)
+	r.list.Store(&l)
+}
+
+// blockedBy returns the source that blocks name, or nil. The allowlist is
+// only consulted for blocked names, which keeps the common path short.
+func (na *NoAds) blockedBy(name string) *source {
+	var by *source
+	for _, s := range na.src.all() {
+		if s.kind == kindAllow || !s.active() {
+			continue
+		}
+		if tr := s.tr.Load(); tr != nil && tr.Search(name) {
+			by = s
+			break
+		}
+	}
+	if by != nil {
+		a := na.src.allow
+		if tr := a.tr.Load(); tr != nil && a.active() && tr.Search(name) {
+			return nil
 		}
 	}
 	return by
 }
 
-// loadUserLists loads extra.domains and allow.domains. On a read error the
-// previous list is kept and false is returned so the load is retried.
+// listRel returns the file of a named list or of the allowlist, relative
+// to the blocklist directory.
+func listRel(s *source) string {
+	if s.kind == kindAllow {
+		return allowFile
+	}
+	return filepath.Join(listsDir, s.id+".domains")
+}
+
+func listPath(dir string, s *source) string { return filepath.Join(dir, listRel(s)) }
+
+// loadUserLists loads the named lists and allow.domains. On a read error
+// the previous list is kept and false is returned so the load is retried.
 func (na *NoAds) loadUserLists(dir string) bool {
 	ok := true
-	for _, l := range []struct {
-		file string
-		src  source
-		dst  *atomic.Pointer[trie.Trie]
-	}{{extraFile, srcBlock, &na.extra}, {allowFile, srcAllow, &na.allow}} {
-		tr, err := loadListFile(filepath.Join(dir, l.file))
+	for _, s := range na.src.all() {
+		if s.kind == kindDownloaded {
+			continue
+		}
+		tr, err := loadListFile(listPath(dir, s))
 		if err != nil {
-			log.Warningf("Failed to load %s, keeping the previous one: %v", l.file, err)
+			log.Warningf("Failed to load %s, keeping the previous one: %v", s.Name(), err)
 			ok = false
 			continue
 		}
-		l.dst.Store(tr)
-		na.src[l.src].entries.Store(int64(tr.Entries()))
+		s.tr.Store(tr)
+		s.entries.Store(int64(tr.Entries()))
 	}
 	return ok
 }
@@ -142,47 +219,116 @@ func loadListFile(path string) (*trie.Trie, error) {
 // settings is the content of sources.json.
 type settings struct {
 	Disabled []string `json:"disabled"`
-	// Paused maps a source to when its pause ends. Expired pauses are
+	// Paused maps a source id to when its pause ends. Expired pauses are
 	// ignored on load.
 	Paused map[string]time.Time `json:"paused,omitempty"`
+	// Lists are the named block lists, in order. Nil in files written
+	// before named lists existed, which triggers the migration.
+	Lists *[]listInfo `json:"lists,omitempty"`
 }
 
-// loadSettings applies sources.json. A missing file means all sources on
-// and none paused.
+type listInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+const (
+	firstListID   = "blocked"
+	firstListName = "Blocked domains"
+)
+
+// loadSettings reads sources.json: the named lists, and which sources are
+// off or paused. On first use it creates the first named list from
+// extra.domains.
 func (na *NoAds) loadSettings(dir string) {
-	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return
-	}
 	var s settings
+	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
 	if err == nil {
 		err = json.Unmarshal(data, &s)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Warningf("Ignoring %s: %v", settingsFile, err)
-		return
+		s = settings{}
 	}
+
+	migrate := s.Lists == nil
+	if migrate {
+		s.Lists = &[]listInfo{{ID: firstListID, Name: firstListName}}
+		// The old single block list was called "block".
+		for i, id := range s.Disabled {
+			if id == "block" {
+				s.Disabled[i] = firstListID
+			}
+		}
+		if t, ok := s.Paused["block"]; ok {
+			s.Paused[firstListID] = t
+			delete(s.Paused, "block")
+		}
+		if err := migrateExtra(dir); err != nil {
+			log.Warningf("Could not copy %s into the %q list: %v", extraFile, firstListName, err)
+		}
+	}
+
+	var named []*source
+	for _, l := range *s.Lists {
+		named = append(named, newSource(l.ID, l.Name, kindList))
+	}
+	na.src.setNamed(named)
+
 	now := time.Now()
-	for i := range numSources {
-		na.src[i].disabled.Store(slices.Contains(s.Disabled, i.String()))
+	for _, src := range na.src.all() {
+		src.disabled.Store(slices.Contains(s.Disabled, src.id))
 		var until int64
-		if t, ok := s.Paused[i.String()]; ok && t.After(now) {
+		if t, ok := s.Paused[src.id]; ok && t.After(now) {
 			until = t.UnixNano()
 		}
-		na.src[i].pausedUntil.Store(until)
+		src.pausedUntil.Store(until)
+	}
+
+	if migrate {
+		if err := na.saveSettings(dir); err != nil {
+			log.Warningf("Could not save %s: %v", settingsFile, err)
+		}
 	}
 }
 
-// saveSettings writes the current on/off state and pauses to sources.json.
-// The caller serializes calls.
+// migrateExtra creates the first named list's file from extra.domains,
+// or empty without one, unless the file exists already. The old file is
+// left in place.
+func migrateExtra(dir string) error {
+	dst := filepath.Join(dir, listsDir, firstListID+".domains")
+	if _, err := os.Stat(dst); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Join(dir, listsDir), 0755); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, extraFile))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := writeFileAtomic(dst, data); err != nil {
+		return err
+	}
+	if data != nil {
+		log.Infof("Copied %s into the %q list; %s is no longer read", extraFile, firstListName, extraFile)
+	}
+	return nil
+}
+
+// saveSettings writes the named lists, on/off state and pauses to
+// sources.json. The caller serializes calls.
 func (na *NoAds) saveSettings(dir string) error {
-	cur := settings{Paused: map[string]time.Time{}}
-	for i := range numSources {
-		if na.src[i].disabled.Load() {
-			cur.Disabled = append(cur.Disabled, i.String())
+	cur := settings{Disabled: []string{}, Paused: map[string]time.Time{}, Lists: &[]listInfo{}}
+	for _, s := range na.src.all() {
+		if s.disabled.Load() {
+			cur.Disabled = append(cur.Disabled, s.id)
 		}
-		if t := na.pauseEnd(i); !t.IsZero() {
-			cur.Paused[i.String()] = t.UTC()
+		if t := s.pauseEnd(); !t.IsZero() {
+			cur.Paused[s.id] = t.UTC()
+		}
+		if s.kind == kindList {
+			*cur.Lists = append(*cur.Lists, listInfo{ID: s.id, Name: s.Name()})
 		}
 	}
 	data, err := json.MarshalIndent(cur, "", "  ")
@@ -190,4 +336,110 @@ func (na *NoAds) saveSettings(dir string) error {
 		return err
 	}
 	return writeFileAtomic(filepath.Join(dir, settingsFile), append(data, '\n'))
+}
+
+const maxListName = 60
+
+// checkListName trims a list name and checks it is usable and unique.
+func (na *NoAds) checkListName(name, except string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", errors.New("the name is empty")
+	}
+	if len([]rune(name)) > maxListName {
+		return "", fmt.Errorf("the name is longer than %d characters", maxListName)
+	}
+	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "", errors.New("the name has control characters")
+	}
+	for _, s := range na.src.all() {
+		if s.id != except && strings.EqualFold(s.Name(), name) {
+			return "", fmt.Errorf("there is already a list called %q", s.Name())
+		}
+	}
+	return name, nil
+}
+
+// newListID makes a file-safe id from a name: "Social Media" becomes
+// "social-media", with a number added if it is taken.
+func (na *NoAds) newListID(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+			dash = false
+		} else if b.Len() > 0 && !dash {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	base := strings.Trim(b.String(), "-")
+	if len(base) > 40 {
+		base = strings.Trim(base[:40], "-")
+	}
+	if base == "" {
+		base = "list"
+	}
+	id := base
+	for n := 2; id == idDownloaded || id == idAllow || na.src.get(id) != nil; n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	return id
+}
+
+// createList adds an empty named block list. The caller serializes calls.
+func (na *NoAds) createList(dir, name string) (*source, error) {
+	name, err := na.checkListName(name, "")
+	if err != nil {
+		return nil, err
+	}
+	s := newSource(na.newListID(name), name, kindList)
+	if err := os.MkdirAll(filepath.Join(dir, listsDir), 0755); err != nil {
+		return nil, err
+	}
+	path := listPath(dir, s)
+	if err := writeFileAtomic(path, nil); err != nil {
+		return nil, err
+	}
+	s.tr.Store(trie.NewBuilder().Build())
+
+	old := na.src.named()
+	na.src.setNamed(append(slices.Clone(old), s))
+	if err := na.saveSettings(dir); err != nil {
+		na.src.setNamed(old)
+		os.Remove(path)
+		return nil, err
+	}
+	return s, nil
+}
+
+// renameList changes a named list's name. The caller serializes calls.
+func (na *NoAds) renameList(dir string, s *source, name string) error {
+	name, err := na.checkListName(name, s.id)
+	if err != nil {
+		return err
+	}
+	old := s.Name()
+	s.name.Store(&name)
+	if err := na.saveSettings(dir); err != nil {
+		s.name.Store(&old)
+		return err
+	}
+	return nil
+}
+
+// deleteList removes a named list and its file. The caller serializes
+// calls.
+func (na *NoAds) deleteList(dir string, s *source) error {
+	old := na.src.named()
+	na.src.setNamed(slices.DeleteFunc(slices.Clone(old), func(x *source) bool { return x == s }))
+	if err := na.saveSettings(dir); err != nil {
+		na.src.setNamed(old)
+		return err
+	}
+	if err := os.Remove(listPath(dir, s)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Warningf("Could not delete the file of list %q: %v", s.Name(), err)
+	}
+	return nil
 }

@@ -7,112 +7,212 @@ import (
 	"time"
 )
 
+// newTestNoAds returns a plugin with its sources loaded from dir, as
+// setup does at startup.
+func newTestNoAds(t *testing.T, dir string) *NoAds {
+	t.Helper()
+	na := &NoAds{}
+	na.loadSettings(dir)
+	na.FromDir(dir)
+	return na
+}
+
+func idOf(s *source) string {
+	if s == nil {
+		return ""
+	}
+	return s.id
+}
+
 func TestBlockedBySources(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("# comment\n*.wild.example\nads.example\n0.0.0.0 h1.example h2.example\n"), 0644)
-	os.WriteFile(filepath.Join(dir, extraFile), []byte("mine.example\n"), 0644)
+	os.WriteFile(filepath.Join(dir, extraFile), []byte("mine.example\n"), 0644) // migrated into "blocked"
 	os.WriteFile(filepath.Join(dir, allowFile), []byte("cdn.wild.example\n# comment\n*.ok.wild.example\n"), 0644)
-	na := &NoAds{}
+	na := newTestNoAds(t, dir)
+	social, err := na.createList(dir, "Social Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(listPath(dir, social), []byte("*.social.example\n"), 0644)
 	na.FromDir(dir)
 
-	tests := []struct {
-		name string
-		want source
-	}{
-		{"ads.example.", srcLists},
-		{"x.wild.example.", srcLists},
-		{"cdn.wild.example.", srcNone},
-		{"img.cdn.wild.example.", srcLists},
-		{"a.ok.wild.example.", srcNone},
-		{"mine.example.", srcBlock},
-		{"h2.example.", srcLists},
-		{"other.example.", srcNone},
+	tests := map[string]string{
+		"ads.example.":          idDownloaded,
+		"x.wild.example.":       idDownloaded,
+		"cdn.wild.example.":     "",
+		"img.cdn.wild.example.": idDownloaded,
+		"a.ok.wild.example.":    "",
+		"mine.example.":         firstListID,
+		"www.social.example.":   "social-media",
+		"h2.example.":           idDownloaded,
+		"other.example.":        "",
 	}
-	for _, tt := range tests {
-		if got := na.blockedBy(tt.name); got != tt.want {
-			t.Errorf("blockedBy(%q) = %v, want %v", tt.name, got, tt.want)
+	for name, want := range tests {
+		if got := idOf(na.blockedBy(name)); got != want {
+			t.Errorf("blockedBy(%q) = %q, want %q", name, got, want)
 		}
 	}
 
 	// Comments are skipped and hosts-file lines give one entry per domain.
-	for src, want := range map[source]int64{srcLists: 4, srcBlock: 1, srcAllow: 2} {
-		if got := na.src[src].entries.Load(); got != want {
-			t.Errorf("%v entries = %d, want %d", src, got, want)
+	for id, want := range map[string]int64{idDownloaded: 4, firstListID: 1, "social-media": 1, idAllow: 2} {
+		if got := na.src.get(id).entries.Load(); got != want {
+			t.Errorf("%s entries = %d, want %d", id, got, want)
 		}
 	}
 
 	// Allowlist off: its exemptions stop applying.
-	na.src[srcAllow].disabled.Store(true)
-	if got := na.blockedBy("cdn.wild.example."); got != srcLists {
-		t.Errorf("allow off: got %v", got)
+	na.src.allow.disabled.Store(true)
+	if got := idOf(na.blockedBy("cdn.wild.example.")); got != idDownloaded {
+		t.Errorf("allow off: got %q", got)
 	}
-	na.src[srcAllow].disabled.Store(false)
+	na.src.allow.disabled.Store(false)
 
-	// Pausing the user's blocked list only affects its entries.
-	na.src[srcBlock].pausedUntil.Store(time.Now().Add(time.Minute).UnixNano())
-	if na.isBlocked("mine.example.") || !na.isBlocked("ads.example.") {
-		t.Error("pausing the blocked list affected the wrong source")
+	// Pausing a named list only affects its entries.
+	social.pausedUntil.Store(time.Now().Add(time.Minute).UnixNano())
+	if na.isBlocked("www.social.example.") || !na.isBlocked("mine.example.") || !na.isBlocked("ads.example.") {
+		t.Error("pausing a list affected the wrong source")
 	}
 	// An expired pause no longer applies.
-	na.src[srcBlock].pausedUntil.Store(time.Now().Add(-time.Second).UnixNano())
-	if !na.isBlocked("mine.example.") || !na.pauseEnd(srcBlock).IsZero() {
+	social.pausedUntil.Store(time.Now().Add(-time.Second).UnixNano())
+	if !na.isBlocked("www.social.example.") || !social.pauseEnd().IsZero() {
 		t.Error("expired pause still applies")
 	}
 }
 
 func TestUserListsReload(t *testing.T) {
 	dir := t.TempDir()
-	na := &NoAds{}
-	na.FromDir(dir)
+	na := newTestNoAds(t, dir)
 	if na.isBlocked("mine.example.") {
-		t.Fatal("blocked before the list exists")
+		t.Fatal("blocked before the list has it")
 	}
-	if err := os.WriteFile(filepath.Join(dir, extraFile), []byte("mine.example\n"), 0644); err != nil {
+	if err := os.WriteFile(listPath(dir, na.src.get(firstListID)), []byte("mine.example\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := na.ReloadIfChanged(dir); err != nil {
 		t.Fatal(err)
 	}
 	if !na.isBlocked("mine.example.") {
-		t.Error("a new extra.domains was not picked up by ReloadIfChanged")
+		t.Error("an edited named list was not picked up by ReloadIfChanged")
+	}
+}
+
+func TestMigrateExtra(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, extraFile), []byte("old.example\n"), 0644)
+	// A settings file from before named lists, with the old "block" id.
+	os.WriteFile(filepath.Join(dir, settingsFile), []byte(`{"disabled":["block"],"paused":{"allow":"2100-01-01T00:00:00Z"}}`), 0644)
+
+	na := newTestNoAds(t, dir)
+	first := na.src.get(firstListID)
+	if first == nil || first.Name() != firstListName {
+		t.Fatalf("no %q list after migration: %+v", firstListName, na.src.named())
+	}
+	if !first.disabled.Load() || na.src.allow.pauseEnd().IsZero() {
+		data, _ := os.ReadFile(filepath.Join(dir, settingsFile))
+		t.Errorf("on/off and pause state were not carried over: disabled=%v pause=%v\n%s", first.disabled.Load(), na.src.allow.pauseEnd(), data)
+	}
+	first.disabled.Store(false)
+	if !na.isBlocked("old.example.") {
+		t.Error("extra.domains was not copied into the first list")
+	}
+
+	// The migration runs once: the saved settings now have lists, and an
+	// edited first list is not overwritten again from extra.domains.
+	os.WriteFile(listPath(dir, first), []byte("new.example\n"), 0644)
+	na = newTestNoAds(t, dir)
+	if na.isBlocked("old.example.") || len(na.src.named()) != 1 {
+		t.Error("migration ran twice")
+	}
+}
+
+func TestListLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+
+	s, err := na.createList(dir, "  Social Media  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.id != "social-media" || s.Name() != "Social Media" {
+		t.Errorf("created %q %q", s.id, s.Name())
+	}
+	if _, err := os.Stat(listPath(dir, s)); err != nil {
+		t.Errorf("list file missing: %v", err)
+	}
+	for _, bad := range []string{"", "social media", "Blocked Domains", "x\ty", string(make([]rune, 61))} {
+		if _, err := na.createList(dir, bad); err == nil {
+			t.Errorf("createList(%q): expected an error", bad)
+		}
+	}
+	// Names that slug to a taken id get a number.
+	if s2, err := na.createList(dir, "Social-Media!"); err != nil || s2.id != "social-media-2" {
+		t.Errorf("second list: %v %v", idOf(s2), err)
+	}
+	if s3, err := na.createList(dir, "Allow"); err != nil || s3.id != "allow-2" {
+		t.Errorf("reserved id: %v %v", idOf(s3), err)
+	}
+
+	if err := na.renameList(dir, s, "Social"); err != nil || s.Name() != "Social" {
+		t.Errorf("rename: %v", err)
+	}
+	if err := na.renameList(dir, s, "Blocked domains"); err == nil {
+		t.Error("renaming to a taken name should fail")
+	}
+
+	// Everything survives a restart.
+	fresh := newTestNoAds(t, dir)
+	var names []string
+	for _, l := range fresh.src.named() {
+		names = append(names, l.Name())
+	}
+	if len(names) != 4 || names[0] != firstListName || names[1] != "Social" {
+		t.Errorf("after restart: %v", names)
+	}
+
+	if err := na.deleteList(dir, s); err != nil {
+		t.Fatal(err)
+	}
+	if na.src.get(s.id) != nil {
+		t.Error("deleted list still registered")
+	}
+	if _, err := os.Stat(listPath(dir, s)); !os.IsNotExist(err) {
+		t.Error("deleted list's file still exists")
 	}
 }
 
 func TestLoadSettingsBadFile(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, settingsFile), []byte("not json"), 0644)
-	na := &NoAds{}
-	na.loadSettings(dir)
-	for s := range numSources {
-		if !na.active(s) {
-			t.Errorf("source %v off after a bad %s", s, settingsFile)
+	na := newTestNoAds(t, dir)
+	for _, s := range na.src.all() {
+		if !s.active() {
+			t.Errorf("source %s off after a bad %s", s.id, settingsFile)
 		}
 	}
 }
 
 func TestSettingsKeepPauses(t *testing.T) {
 	dir := t.TempDir()
-	na := &NoAds{}
-	na.src[srcAllow].pausedUntil.Store(time.Now().Add(time.Hour).UnixNano())
-	na.src[srcLists].disabled.Store(true)
+	na := newTestNoAds(t, dir)
+	na.src.allow.pausedUntil.Store(time.Now().Add(time.Hour).UnixNano())
+	na.src.downloaded.disabled.Store(true)
 	if err := na.saveSettings(dir); err != nil {
 		t.Fatal(err)
 	}
 
-	fresh := &NoAds{}
-	fresh.loadSettings(dir)
-	if fresh.pauseEnd(srcAllow).IsZero() || fresh.active(srcAllow) {
+	fresh := newTestNoAds(t, dir)
+	if fresh.src.allow.pauseEnd().IsZero() || fresh.src.allow.active() {
 		t.Error("the allowlist pause was not restored")
 	}
-	if fresh.active(srcLists) || !fresh.active(srcBlock) {
+	if fresh.src.downloaded.active() || !fresh.src.get(firstListID).active() {
 		t.Error("on/off state was not restored")
 	}
 
 	// A pause that ended while CoreDNS was down is dropped.
-	os.WriteFile(filepath.Join(dir, settingsFile), []byte(`{"paused":{"block":"2000-01-01T00:00:00Z"}}`), 0644)
-	fresh = &NoAds{}
-	fresh.loadSettings(dir)
-	if !fresh.active(srcBlock) || fresh.src[srcBlock].pausedUntil.Load() != 0 {
+	os.WriteFile(filepath.Join(dir, settingsFile), []byte(`{"lists":[{"id":"blocked","name":"Blocked domains"}],"paused":{"blocked":"2000-01-01T00:00:00Z"}}`), 0644)
+	fresh = newTestNoAds(t, dir)
+	if b := fresh.src.get(firstListID); !b.active() || b.pausedUntil.Load() != 0 {
 		t.Error("an expired pause was restored")
 	}
 }

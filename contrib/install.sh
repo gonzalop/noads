@@ -71,7 +71,7 @@ else
 	install -d -m 0755 "$STATE"
 	echo "⚠  User coredns does not exist; create it and chown $STATE to it"
 fi
-echo "✓ Created $STATE (extra.domains and allow.domains go here)"
+echo "✓ Created $STATE"
 # extra.domains used to live in /etc/coredns/noads. Copy it once; the old
 # file is left in place but no longer read.
 if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then

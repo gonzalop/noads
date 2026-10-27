@@ -21,7 +21,7 @@ func TestServeDNS(t *testing.T) {
 	tr := b.Build()
 
 	na := &NoAds{verbose: true}
-	na.blocked.Store(tr)
+	setDownloaded(na, tr)
 	na.AddPlugin(test.NextHandler(0, nil))
 
 	tests := []struct {
@@ -86,7 +86,8 @@ func TestLoadDir(t *testing.T) {
 	// Nonexistent dir fails.
 	na := &NoAds{}
 	na.FromDir("dir/does/not/exist")
-	tr, ok := na.blocked.Load().(*trie.Trie)
+	tr := downloaded(na)
+	ok := tr != nil
 	if !ok || (tr != nil && len(tr.Nodes) > 1) { // 1 node is dummy root
 		t.Error("unexpected elements loaded")
 	}
@@ -101,13 +102,13 @@ func TestLoadDir(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "names.txt"), []byte("one.com.\ndos.com.\n"), 0600)
 	os.WriteFile(filepath.Join(dir, "unreadable-ignored.txt"), []byte("cinco.com.\nseis.com."), 0)
 	na.FromDir(dir)
-	tr = na.blocked.Load().(*trie.Trie)
+	tr = downloaded(na)
 	if len(tr.Nodes) != 4 { // dummy root + com + one + dos
 		t.Errorf("unexpected number of elements loaded: %v", len(tr.Nodes))
 	}
 	os.WriteFile(filepath.Join(dir, "names2.txt"), []byte("tres.com.\ndos.com."), 0600)
 	na.FromDir(dir)
-	tr = na.blocked.Load().(*trie.Trie)
+	tr = downloaded(na)
 	// dummy root + com + one + dos + tres = 5 nodes
 	if len(tr.Nodes) != 5 {
 		t.Errorf("unexpected number of elements loaded: %v", len(tr.Nodes))
@@ -153,20 +154,20 @@ func TestReloadIfChanged(t *testing.T) {
 
 	na := &NoAds{}
 	na.FromDir(dir)
-	first := na.blocked.Load().(*trie.Trie)
+	first := downloaded(na)
 
 	// Unchanged: the same trie stays loaded.
 	if err := na.ReloadIfChanged(dir); err != nil {
 		t.Fatal(err)
 	}
-	if na.blocked.Load().(*trie.Trie) != first {
+	if downloaded(na) != first {
 		t.Error("reloaded although nothing changed")
 	}
 
 	// Unrelated files are ignored.
 	os.WriteFile(filepath.Join(dir, "notes.md"), []byte("x"), 0600)
 	na.ReloadIfChanged(dir)
-	if na.blocked.Load().(*trie.Trie) != first {
+	if downloaded(na) != first {
 		t.Error("reloaded after an unrelated file changed")
 	}
 
@@ -204,4 +205,15 @@ func TestReloadRetriesUnreadableBin(t *testing.T) {
 	if !na.isBlocked("ads.example.com.") {
 		t.Error("expected reload to retry after a failed read")
 	}
+}
+
+// setDownloaded and downloaded set and read the downloaded lists' trie.
+func setDownloaded(na *NoAds, tr *trie.Trie) {
+	na.src.init()
+	na.src.downloaded.tr.Store(tr)
+}
+
+func downloaded(na *NoAds) *trie.Trie {
+	na.src.init()
+	return na.src.downloaded.tr.Load()
 }

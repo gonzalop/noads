@@ -22,10 +22,7 @@ var log = clog.NewWithPlugin("noads")
 
 type NoAds struct {
 	next    plugin.Handler
-	blocked atomic.Value              // *trie.Trie of the downloaded lists
-	extra   atomic.Pointer[trie.Trie] // extra.domains
-	allow   atomic.Pointer[trie.Trie] // allow.domains
-	src     [numSources]sourceState
+	src     sources // downloaded lists, named block lists, allowlist
 	verbose bool
 	stamp   string // dirStamp of the last load, used by ReloadIfChanged
 
@@ -46,12 +43,12 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 	}
 	name := r.Question[0].Name
 	by := na.blockedBy(name)
-	if by == srcNone {
+	if by == nil {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	blockedRequests.Inc()
 	if na.recent != nil {
-		na.recent.add(name, r.Question[0].Qtype, w.RemoteAddr(), by)
+		na.recent.add(name, r.Question[0].Qtype, w.RemoteAddr(), by.id)
 	}
 	if na.verbose {
 		log.Infof("Blocking %q from client at %v", name, w.RemoteAddr())
@@ -91,7 +88,7 @@ func answer(name string, rtype uint16) dns.RR {
 	}
 }
 
-func (na *NoAds) isBlocked(name string) bool { return na.blockedBy(name) != srcNone }
+func (na *NoAds) isBlocked(name string) bool { return na.blockedBy(name) != nil }
 
 func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 	na.next = next
@@ -99,8 +96,8 @@ func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 }
 
 // ReloadIfChanged reloads the blocklists only if baddomains.bin, a .txt
-// file or a user list in dir was added, removed or modified since the last
-// load.
+// file, allow.domains or a named list was added, removed or modified since
+// the last load.
 func (na *NoAds) ReloadIfChanged(dir string) error {
 	if dirStamp(dir) == na.stamp {
 		return nil
@@ -110,22 +107,27 @@ func (na *NoAds) ReloadIfChanged(dir string) error {
 
 // dirStamp summarizes the name, size and mtime of the files FromDir reads.
 func dirStamp(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
 	var sb strings.Builder
-	for _, e := range entries {
-		n := e.Name()
-		if n != "baddomains.bin" && n != extraFile && n != allowFile && !strings.HasSuffix(n, ".txt") {
-			continue
-		}
-		fi, err := e.Info()
+	stamp := func(sub string, keep func(string) bool) {
+		entries, err := os.ReadDir(filepath.Join(dir, sub))
 		if err != nil {
-			continue
+			return
 		}
-		fmt.Fprintf(&sb, "%s:%d:%d;", n, fi.Size(), fi.ModTime().UnixNano())
+		for _, e := range entries {
+			if !keep(e.Name()) {
+				continue
+			}
+			fi, err := e.Info()
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(&sb, "%s:%d:%d;", filepath.Join(sub, e.Name()), fi.Size(), fi.ModTime().UnixNano())
+		}
 	}
+	stamp("", func(n string) bool {
+		return n == "baddomains.bin" || n == allowFile || strings.HasSuffix(n, ".txt")
+	})
+	stamp(listsDir, func(n string) bool { return strings.HasSuffix(n, ".domains") })
 	return sb.String()
 }
 
@@ -152,8 +154,9 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 		defer f.Close()
 		tr := &trie.Trie{}
 		if _, err := tr.ReadFrom(f); err == nil {
-			na.blocked.Store(tr)
-			na.src[srcLists].entries.Store(int64(tr.Entries()))
+			na.src.init()
+			na.src.downloaded.tr.Store(tr)
+			na.src.downloaded.entries.Store(int64(tr.Entries()))
 			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 			return true
 		}
@@ -168,8 +171,9 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 	builder := trie.NewBuilder()
 	loadDirToBuilder(dir, builder)
 	tr := builder.Build()
-	na.blocked.Store(tr)
-	na.src[srcLists].entries.Store(int64(tr.Entries()))
+	na.src.init()
+	na.src.downloaded.tr.Store(tr)
+	na.src.downloaded.entries.Store(int64(tr.Entries()))
 	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 	return ok
 }
