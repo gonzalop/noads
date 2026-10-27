@@ -346,13 +346,36 @@ func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, e
 	return f, false, err
 }
 
+// rejects prints the first few rejected domains of a list, then how many
+// more there were, so a list full of bad lines doesn't flood the output.
+type rejects struct {
+	what string // "domain" or "allowed domain"
+	n    int
+}
+
+const maxShownRejects = 10
+
+func (r *rejects) add(domain string, err error) {
+	r.n++
+	if r.n <= maxShownRejects {
+		fmt.Printf("  Rejected %s %q: %v\n", r.what, domain, err)
+	}
+}
+
+func (r *rejects) done() {
+	if r.n > maxShownRejects {
+		fmt.Printf("  ... and %d more rejected\n", r.n-maxShownRejects)
+	}
+}
+
 func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
 	scanner := bufio.NewScanner(r)
 	count := 0
+	rej := rejects{what: "domain"}
 	for scanner.Scan() {
 		for _, domain := range trie.HostsLineDomains(scanner.Text()) {
 			if err := b.Add(domain); err != nil {
-				fmt.Printf("  Rejected domain %q: %v\n", domain, err)
+				rej.add(domain, err)
 				continue
 			}
 			count++
@@ -361,6 +384,7 @@ func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
 	if err := scanner.Err(); err != nil {
 		return count, fmt.Errorf("scanner error: %w", err)
 	}
+	rej.done()
 	fmt.Printf("  Added %d domains\n", count)
 	return count, nil
 }
@@ -386,10 +410,11 @@ func loadAllowDomains(b *trie.Builder, path string) (int, error) {
 
 	scanner := bufio.NewScanner(f)
 	count := 0
+	rej := rejects{what: "allowed domain"}
 	for scanner.Scan() {
 		for _, domain := range trie.HostsLineDomains(scanner.Text()) {
 			if err := b.Allow(domain); err != nil {
-				fmt.Printf("  Rejected allowed domain %q: %v\n", domain, err)
+				rej.add(domain, err)
 				continue
 			}
 			count++
@@ -398,6 +423,7 @@ func loadAllowDomains(b *trie.Builder, path string) (int, error) {
 	if err := scanner.Err(); err != nil {
 		return count, fmt.Errorf("scanner error: %w", err)
 	}
+	rej.done()
 	fmt.Printf("  Allowed %d domains\n", count)
 	return count, nil
 }
