@@ -149,12 +149,22 @@ type blocklistInfo struct {
 	Nodes    int        `json:"nodes"`
 }
 
+// reloadInfo describes how CoreDNS picks up a new blocklist. It is absent
+// when the Corefile has no reload, so the list is only loaded at startup.
+type reloadInfo struct {
+	EverySeconds float64   `json:"every_seconds"`
+	NextCheck    time.Time `json:"next_check"`
+}
+
 type statusResponse struct {
 	Now                time.Time       `json:"now"`
 	PausedUntil        *time.Time      `json:"paused_until,omitempty"`
 	Blocklist          blocklistInfo   `json:"blocklist"`
+	Reload             *reloadInfo     `json:"reload,omitempty"`
 	LastBuild          json.RawMessage `json:"last_build,omitempty"`
 	RebuildRequestedAt *time.Time      `json:"rebuild_requested_at,omitempty"`
+	// ListsModified holds when each list file was last saved, by list name.
+	ListsModified map[string]time.Time `json:"lists_modified"`
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -172,6 +182,19 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 		if tr.BuildTime != 0 {
 			t := time.Unix(tr.BuildTime, 0).UTC()
 			resp.Blocklist.BuiltAt = &t
+		}
+	}
+	if every := u.na.reloadEvery; every > 0 {
+		next := time.Unix(0, u.na.lastCheck.Load()).Add(every)
+		if now := time.Now(); next.Before(now) {
+			next = now // a check is due now
+		}
+		resp.Reload = &reloadInfo{EverySeconds: every.Seconds(), NextCheck: next.UTC()}
+	}
+	resp.ListsModified = map[string]time.Time{}
+	for name, file := range lists {
+		if fi, err := os.Stat(filepath.Join(u.dir, file)); err == nil {
+			resp.ListsModified[name] = fi.ModTime().UTC()
 		}
 	}
 	if data, err := os.ReadFile(filepath.Join(u.dir, statusFile)); err == nil && json.Valid(data) {

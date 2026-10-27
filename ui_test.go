@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coredns/caddy"
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
@@ -304,5 +305,30 @@ func TestUIAllowList(t *testing.T) {
 	}
 	if w := do(h, http.MethodGet, "/api/lists/other", ""); w.Code != http.StatusNotFound {
 		t.Errorf("unknown list: got %d, want 404", w.Code)
+	}
+}
+
+func TestUIStatusReload(t *testing.T) {
+	u, h := newTestUI(t)
+	st := decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
+	if st.Reload != nil {
+		t.Errorf("reload reported without a reload interval: %+v", st.Reload)
+	}
+	if len(st.ListsModified) != 0 {
+		t.Errorf("lists_modified = %v, want empty", st.ListsModified)
+	}
+
+	u.na.reloadEvery = time.Minute
+	u.na.lastCheck.Store(time.Now().Add(-20 * time.Second).UnixNano())
+	os.WriteFile(filepath.Join(u.dir, allowFile), []byte("a.example\n"), 0644)
+	st = decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
+	if st.Reload == nil || st.Reload.EverySeconds != 60 {
+		t.Fatalf("reload = %+v", st.Reload)
+	}
+	if left := time.Until(st.Reload.NextCheck); left < 30*time.Second || left > 41*time.Second {
+		t.Errorf("next check in %v, want about 40s", left)
+	}
+	if _, ok := st.ListsModified["allow"]; !ok {
+		t.Errorf("lists_modified = %v, want allow", st.ListsModified)
 	}
 }

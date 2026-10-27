@@ -29,6 +29,8 @@ type NoAds struct {
 	loadedAt    atomic.Int64 // unix time of the last successful load
 	pausedUntil atomic.Int64 // unix nanoseconds; blocking is off until then
 	uiAddr      string       // listen address of the web UI; empty disables it
+	reloadEvery time.Duration
+	lastCheck   atomic.Int64 // unix nanoseconds of the last reload check
 	recent      *recentLog   // recently blocked queries; nil without the UI
 }
 

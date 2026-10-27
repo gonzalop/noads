@@ -32,13 +32,16 @@ func setup(c *caddy.Controller) error {
 
 	if reload > 0 {
 		quit := make(chan struct{})
+		na.reloadEvery = reload
 		c.OnStartup(func() error {
+			na.lastCheck.Store(time.Now().UnixNano())
 			go func() {
 				tick := time.NewTicker(reload)
 				defer tick.Stop()
 				for {
 					select {
-					case <-tick.C:
+					case t := <-tick.C:
+						na.lastCheck.Store(t.UnixNano())
 						if err := na.ReloadIfChanged(dir); err != nil {
 							log.Warningf("Failed to reload blocklist: %v", err)
 						}
