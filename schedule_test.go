@@ -3,6 +3,8 @@ package noads
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,6 +138,30 @@ func BenchmarkNextChange(b *testing.B) {
 	t := at(time.Monday, "09:05")
 	for b.Loop() {
 		nextChange(ws, t)
+	}
+}
+
+// If the schedule can't be saved, setSchedule keeps the old one, so memory
+// and sources.json agree.
+func TestSetScheduleSaveFailureKeepsOld(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+	social, err := na.createList(dir, "Social Media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := []window{{Days: weekdays, From: "09:00", To: "17:00"}}
+	if err := na.setSchedule(dir, social, old); err != nil {
+		t.Fatal(err)
+	}
+
+	missing := filepath.Join(dir, "missing") // saving there fails
+	err = na.setSchedule(missing, social, []window{{Days: []time.Weekday{time.Sunday}, From: "10:00", To: "11:00"}})
+	if err == nil || !strings.Contains(err.Error(), "not saved") {
+		t.Fatalf("err = %v, want a \"not saved\" error", err)
+	}
+	if got := social.schedule(); len(got) != 1 || got[0].From != "09:00" || got[0].To != "17:00" {
+		t.Errorf("schedule after a failed save = %+v, want the old one", got)
 	}
 }
 
