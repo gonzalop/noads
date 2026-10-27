@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gonzalop/noads/blocklists"
 )
@@ -109,4 +110,33 @@ func TestUICheckBlocklist(t *testing.T) {
 		t.Errorf("concurrent check: got %d, want 429", w.Code)
 	}
 	<-u.checking
+}
+
+// A check slower than the server's WriteTimeout still gets its answer.
+func TestUICheckBlocklistOutlivesWriteTimeout(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		io.WriteString(w, "a.example\n")
+	}))
+	defer upstream.Close()
+	_, h := newTestUI(t)
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.WriteTimeout = 100 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	body, _ := json.Marshal(map[string]string{"url": upstream.URL + "/list.txt"})
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/blocklists/check", strings.NewReader(string(body)))
+	req.Host = "127.0.0.1:8053"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	defer resp.Body.Close()
+	var r checkResult
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil || resp.StatusCode != http.StatusOK || r.Domains != 1 {
+		t.Errorf("check: %d %+v %v", resp.StatusCode, r, err)
+	}
 }

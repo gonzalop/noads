@@ -169,6 +169,9 @@ func (u *webUI) handleCheckBlocklist(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	// The download may take up to checkTimeout, longer than the server's
+	// WriteTimeout.
+	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(checkTimeout + 5*time.Second))
 	// One check at a time: each can download up to maxCheckSize.
 	select {
 	case u.checking <- struct{}{}:
