@@ -154,11 +154,14 @@ func TestBuildWritesStatus(t *testing.T) {
 	if err := os.WriteFile(extra, []byte("mine.example.org\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "allow.domains"), []byte("# keep this one\ntracker.example.com\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	out := filepath.Join(dir, "baddomains.bin")
 	statusPath := filepath.Join(dir, "last-build.json")
 
 	st := buildStatus{Started: time.Now()}
-	if err := build(&st, out, extra, filepath.Join(dir, "cache"), []string{srv.URL}); err != nil {
+	if err := build(&st, out, extra, filepath.Join(dir, "allow.domains"), filepath.Join(dir, "cache"), []string{srv.URL}); err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	st.OK = true
@@ -174,8 +177,21 @@ func TestBuildWritesStatus(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("status is not valid JSON: %v\n%s", err, data)
 	}
-	if !got.OK || got.Entries != 3 || got.Nodes == 0 {
+	if !got.OK || got.Entries != 3 || got.Allowed != 1 || got.Nodes == 0 {
 		t.Errorf("unexpected status: %+v", got)
+	}
+
+	f, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var tr trie.Trie
+	if _, err := tr.ReadFrom(f); err != nil {
+		t.Fatal(err)
+	}
+	if !tr.Search("ads.example.com.") || tr.Search("tracker.example.com.") || !tr.Search("mine.example.org.") {
+		t.Error("allowlist was not applied to the output")
 	}
 }
 
@@ -187,7 +203,7 @@ func TestBuildMissingExtraIsOK(t *testing.T) {
 
 	dir := t.TempDir()
 	var st buildStatus
-	err := build(&st, filepath.Join(dir, "out.bin"), filepath.Join(dir, "nope"), filepath.Join(dir, "cache"), []string{srv.URL})
+	err := build(&st, filepath.Join(dir, "out.bin"), filepath.Join(dir, "nope"), filepath.Join(dir, "nope2"), filepath.Join(dir, "cache"), []string{srv.URL})
 	if err != nil {
 		t.Fatalf("missing extra file should not fail the build: %v", err)
 	}
@@ -197,8 +213,17 @@ func TestBuildFailsOnUnreadableExtra(t *testing.T) {
 	dir := t.TempDir()
 	var st buildStatus
 	// A directory cannot be read as a domains file.
-	err := build(&st, filepath.Join(dir, "out.bin"), dir, filepath.Join(dir, "cache"), nil)
+	err := build(&st, filepath.Join(dir, "out.bin"), dir, filepath.Join(dir, "nope"), filepath.Join(dir, "cache"), nil)
 	if err == nil {
 		t.Fatal("expected an error for an unreadable extra domains file")
+	}
+}
+
+func TestBuildFailsOnUnreadableAllow(t *testing.T) {
+	dir := t.TempDir()
+	var st buildStatus
+	err := build(&st, filepath.Join(dir, "out.bin"), filepath.Join(dir, "nope"), dir, filepath.Join(dir, "cache"), nil)
+	if err == nil {
+		t.Fatal("expected an error for an unreadable allowed domains file")
 	}
 }

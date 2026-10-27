@@ -51,6 +51,7 @@ code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 600; }
+td button { padding: 2px 10px; font-size: 13px; }
 td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
 .scroll { max-height: 360px; overflow: auto; }
 @media (max-width: 560px) { .hide-sm { display: none; } }
@@ -96,19 +97,30 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     <div id="check-msg" class="msg"></div>
   </section>
 
-  <section>
-    <h2>Your blocked domains</h2>
-    <p class="small muted" style="margin-top:0">
-      One per line, added to the downloaded lists. <code>*.example.com</code> also blocks every subdomain.
-      Lines starting with <code>#</code> are comments. Changes take effect after a rebuild.
-    </p>
-    <textarea id="extra" spellcheck="false"></textarea>
+  <section class="list" data-list="allow">
+    <h2>Allowed domains</h2>
+    <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. <code>*.example.com</code> also allows every subdomain.
+      Use the Allow button under “Recently blocked” to add a domain here. Changes take effect after a rebuild.</p>
+    <textarea spellcheck="false"></textarea>
     <div class="row" style="margin-top:8px">
-      <button class="primary" id="save-rebuild">Save and rebuild</button>
-      <button id="save">Save</button>
-      <button id="revert">Discard changes</button>
+      <button class="primary" data-act="save-rebuild">Save and rebuild</button>
+      <button data-act="save">Save</button>
+      <button data-act="revert">Discard changes</button>
     </div>
-    <div id="extra-msg" class="msg"></div>
+    <div class="msg"></div>
+  </section>
+
+  <section class="list" data-list="block">
+    <h2>Your blocked domains</h2>
+    <p class="small muted" style="margin-top:0">One per line, added to the downloaded lists. <code>*.example.com</code> also blocks every subdomain.
+      Lines starting with <code>#</code> are comments. Changes take effect after a rebuild.</p>
+    <textarea spellcheck="false"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="primary" data-act="save-rebuild">Save and rebuild</button>
+      <button data-act="save">Save</button>
+      <button data-act="revert">Discard changes</button>
+    </div>
+    <div class="msg"></div>
   </section>
 
   <section>
@@ -118,7 +130,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     </div>
     <div class="scroll">
       <table>
-        <thead><tr><th>Time</th><th>Domain</th><th class="hide-sm">Type</th><th class="hide-sm">Client</th></tr></thead>
+        <thead><tr><th>Time</th><th>Domain</th><th class="hide-sm">Type</th><th class="hide-sm">Client</th><th></th></tr></thead>
         <tbody id="recent"></tbody>
       </table>
     </div>

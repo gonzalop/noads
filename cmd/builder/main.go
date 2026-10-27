@@ -31,6 +31,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	outFile := flag.String("o", "baddomains.bin", "output file")
 	extraPath := flag.String("extra", "", "file with extra domains (default: extra.domains or ../extra.domains)")
+	allowPath := flag.String("allow", "", "file with domains never to block (default: allow.domains or ../allow.domains)")
 	cacheDir := flag.String("cache", "tmp/cache", "download cache directory")
 	statusPath := flag.String("status", "", "write a JSON summary of this run to this file")
 	var urls []string
@@ -47,14 +48,14 @@ func main() {
 		urls = defaultLists
 	}
 	if *extraPath == "" {
-		*extraPath = "extra.domains"
-		if _, err := os.Stat(*extraPath); os.IsNotExist(err) {
-			*extraPath = "../extra.domains"
-		}
+		*extraPath = localFile("extra.domains")
+	}
+	if *allowPath == "" {
+		*allowPath = localFile("allow.domains")
 	}
 
 	st := buildStatus{Version: version, Started: time.Now().UTC()}
-	err := build(&st, *outFile, *extraPath, *cacheDir, urls)
+	err := build(&st, *outFile, *extraPath, *allowPath, *cacheDir, urls)
 	st.Finished = time.Now().UTC()
 	st.OK = err == nil
 	if err != nil {
@@ -81,14 +82,35 @@ type buildStatus struct {
 	// Entries is the number of domains accepted from all sources. A domain
 	// listed in several sources is counted once per source.
 	Entries int `json:"entries"`
+	// Allowed is the number of entries in the allowlist.
+	Allowed int `json:"allowed"`
 	Nodes   int `json:"nodes"`
 }
 
-func build(st *buildStatus, outFile, extraPath, cacheDir string, urls []string) error {
+// localFile returns name, or ../name if name does not exist.
+func localFile(name string) string {
+	if _, err := os.Stat(name); os.IsNotExist(err) {
+		return "../" + name
+	}
+	return name
+}
+
+func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, urls []string) error {
 	builder := trie.NewBuilder()
 
+	fmt.Printf("Loading allowed domains from: %s\n", allowPath)
+	n, err := loadAllowDomains(builder, allowPath)
+	switch {
+	case os.IsNotExist(err):
+		fmt.Printf("No allowed domains file, skipping\n")
+	case err != nil:
+		return fmt.Errorf("loading allowed domains: %w", err)
+	default:
+		st.Allowed = n
+	}
+
 	fmt.Printf("Loading extra domains from: %s\n", extraPath)
-	n, err := loadExtraDomains(builder, extraPath)
+	n, err = loadExtraDomains(builder, extraPath)
 	switch {
 	case os.IsNotExist(err):
 		fmt.Printf("No extra domains file, skipping\n")
@@ -252,4 +274,31 @@ func loadExtraDomains(b *trie.Builder, path string) (int, error) {
 	defer f.Close()
 
 	return parseHosts(b, f)
+}
+
+// loadAllowDomains reads the allowlist, which uses the same line format as
+// blocklists. Allowed domains win over any block, whatever the order.
+func loadAllowDomains(b *trie.Builder, path string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	count := 0
+	for scanner.Scan() {
+		for _, domain := range trie.HostsLineDomains(scanner.Text()) {
+			if err := b.Allow(domain); err != nil {
+				fmt.Printf("  Rejected allowed domain %q: %v\n", domain, err)
+				continue
+			}
+			count++
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return count, fmt.Errorf("scanner error: %w", err)
+	}
+	fmt.Printf("  Allowed %d domains\n", count)
+	return count, nil
 }

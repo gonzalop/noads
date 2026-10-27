@@ -27,12 +27,13 @@ import (
 var uiFiles embed.FS
 
 const (
-	recentSize   = 200
-	maxExtraSize = 1 << 20 // largest extra.domains the UI accepts
-	maxPause     = 24 * time.Hour
+	recentSize  = 200
+	maxListSize = 1 << 20 // largest list file the UI accepts
+	maxPause    = 24 * time.Hour
 
 	// Files shared with the builder and noads-builder.path.
 	extraFile   = "extra.domains"
+	allowFile   = "allow.domains"
 	statusFile  = "last-build.json"
 	rebuildFile = "rebuild.request"
 )
@@ -103,8 +104,8 @@ func (u *webUI) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(static))
 	mux.HandleFunc("GET /api/status", u.handleStatus)
-	mux.HandleFunc("GET /api/extra", u.handleGetExtra)
-	mux.HandleFunc("PUT /api/extra", u.handlePutExtra)
+	mux.HandleFunc("GET /api/lists/{list}", u.handleGetList)
+	mux.HandleFunc("PUT /api/lists/{list}", u.handlePutList)
 	mux.HandleFunc("POST /api/rebuild", u.handleRebuild)
 	mux.HandleFunc("POST /api/pause", u.handlePause)
 	mux.HandleFunc("GET /api/check", u.handleCheck)
@@ -183,14 +184,17 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// --- extra.domains ---
+// --- extra.domains and allow.domains ---
 
-type extraResponse struct {
+// lists maps the API name of each editable list to its file.
+var lists = map[string]string{"block": extraFile, "allow": allowFile}
+
+type listResponse struct {
 	Content string `json:"content"`
 	Version string `json:"version"`
 }
 
-type extraRequest struct {
+type listRequest struct {
 	Content string `json:"content"`
 	// Version is the one returned by the last GET. A save is rejected if
 	// the file changed since, so concurrent edits are not lost.
@@ -204,12 +208,28 @@ type lineError struct {
 	Error string `json:"error"`
 }
 
-func (u *webUI) readExtra() (string, error) {
-	data, err := os.ReadFile(filepath.Join(u.dir, extraFile))
+func (u *webUI) readList(file string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(u.dir, file))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	return string(data), err
+}
+
+// listTrie builds a trie from one list, to answer whether it covers a name.
+// Builder.Add gives exact and "*." entries the same meaning in both lists.
+func (u *webUI) listTrie(file string) (*trie.Trie, error) {
+	content, err := u.readList(file)
+	if err != nil {
+		return nil, err
+	}
+	b := trie.NewBuilder()
+	for line := range strings.Lines(content) {
+		for _, d := range trie.HostsLineDomains(line) {
+			b.Add(d)
+		}
+	}
+	return b.Build(), nil
 }
 
 func version(content string) string {
@@ -217,18 +237,34 @@ func version(content string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-func (u *webUI) handleGetExtra(w http.ResponseWriter, r *http.Request) {
-	content, err := u.readExtra()
+func listFile(w http.ResponseWriter, r *http.Request) (string, bool) {
+	file, ok := lists[r.PathValue("list")]
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown list")
+	}
+	return file, ok
+}
+
+func (u *webUI) handleGetList(w http.ResponseWriter, r *http.Request) {
+	file, ok := listFile(w, r)
+	if !ok {
+		return
+	}
+	content, err := u.readList(file)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, extraResponse{Content: content, Version: version(content)})
+	writeJSON(w, http.StatusOK, listResponse{Content: content, Version: version(content)})
 }
 
-func (u *webUI) handlePutExtra(w http.ResponseWriter, r *http.Request) {
-	var req extraRequest
-	r.Body = http.MaxBytesReader(w, r.Body, maxExtraSize+4096)
+func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
+	file, ok := listFile(w, r)
+	if !ok {
+		return
+	}
+	var req listRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxListSize+4096)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
@@ -237,18 +273,18 @@ func (u *webUI) handlePutExtra(w http.ResponseWriter, r *http.Request) {
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	if len(content) > maxExtraSize {
+	if len(content) > maxListSize {
 		writeError(w, http.StatusRequestEntityTooLarge, "file too large")
 		return
 	}
-	if errs := validateExtra(content); len(errs) > 0 {
+	if errs := validateList(content); len(errs) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "some lines are not valid", "lines": errs})
 		return
 	}
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	current, err := u.readExtra()
+	current, err := u.readList(file)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -260,7 +296,7 @@ func (u *webUI) handlePutExtra(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := writeFileAtomic(filepath.Join(u.dir, extraFile), []byte(content)); err != nil {
+	if err := writeFileAtomic(filepath.Join(u.dir, file), []byte(content)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -270,12 +306,12 @@ func (u *webUI) handlePutExtra(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, extraResponse{Content: content, Version: version(content)})
+	writeJSON(w, http.StatusOK, listResponse{Content: content, Version: version(content)})
 }
 
-// validateExtra checks extra.domains with the rules the builder uses, and
-// also flags lines the builder would silently skip.
-func validateExtra(content string) []lineError {
+// validateList checks a list with the rules the builder uses, and also
+// flags lines the builder would silently skip.
+func validateList(content string) []lineError {
 	var errs []lineError
 	b := trie.NewBuilder()
 	sc := bufio.NewScanner(strings.NewReader(content))
@@ -386,16 +422,13 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 		"domain":  name,
 		"blocked": u.na.isBlocked(dns.Fqdn(name)),
 	}
-	// Whether the user's own list blocks it, i.e. whether editing
-	// extra.domains can change the answer.
-	if content, err := u.readExtra(); err == nil {
-		b := trie.NewBuilder()
-		for line := range strings.Lines(content) {
-			for _, d := range trie.HostsLineDomains(line) {
-				b.Add(d)
-			}
-		}
-		resp["in_extra"] = b.Build().Search(name)
+	// Whether the user's lists cover it, i.e. whether editing them can
+	// change the answer. They may not be built into the blocklist yet.
+	if tr, err := u.listTrie(extraFile); err == nil {
+		resp["in_block"] = tr.Search(name)
+	}
+	if tr, err := u.listTrie(allowFile); err == nil {
+		resp["in_allow"] = tr.Search(name)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

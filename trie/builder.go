@@ -26,23 +26,57 @@ func NewBuilder() *Builder {
 	}
 }
 
+// Builder-only flags, resolved into the packed flags by Build.
+const (
+	allowSelf    uint8 = 1 << 2
+	allowSubtree uint8 = 1 << 3
+)
+
 // Add adds a domain to the trie.
 // domain can start with "*." to indicate blocking all subdomains.
 // It returns an error if the domain is invalid.
 func (b *Builder) Add(domain string) error {
+	n, wildcard, err := b.node(domain)
+	if err != nil {
+		return err
+	}
+	n.flags |= FlagBlocked
+	if wildcard {
+		n.flags |= FlagBlockSubdomains
+	}
+	return nil
+}
+
+// Allow exempts a domain from blocking, whatever was or will be added.
+// "*.example.com" exempts example.com and all its subdomains.
+func (b *Builder) Allow(domain string) error {
+	n, wildcard, err := b.node(domain)
+	if err != nil {
+		return err
+	}
+	if wildcard {
+		n.flags |= allowSubtree
+	} else {
+		n.flags |= allowSelf
+	}
+	return nil
+}
+
+// node validates domain and returns its node, creating the path to it.
+func (b *Builder) node(domain string) (*builderNode, bool, error) {
 	domain = strings.ToLower(domain)
 	domain = strings.TrimSuffix(domain, ".")
 	if domain == "" {
-		return fmt.Errorf("empty domain")
+		return nil, false, fmt.Errorf("empty domain")
 	}
 
 	if len(domain) > 253 {
-		return fmt.Errorf("domain too long (%d > 253)", len(domain))
+		return nil, false, fmt.Errorf("domain too long (%d > 253)", len(domain))
 	}
 
-	blockSubdomains := false
+	wildcard := false
 	if strings.HasPrefix(domain, "*.") {
-		blockSubdomains = true
+		wildcard = true
 		domain = domain[2:]
 	}
 
@@ -50,10 +84,10 @@ func (b *Builder) Add(domain string) error {
 	// Validate label lengths (DNS limit is 63)
 	for _, l := range labels {
 		if len(l) > 63 {
-			return fmt.Errorf("label %q too long (%d > 63)", l, len(l))
+			return nil, false, fmt.Errorf("label %q too long (%d > 63)", l, len(l))
 		}
 		if len(l) == 0 {
-			return fmt.Errorf("empty label in domain %q", domain)
+			return nil, false, fmt.Errorf("empty label in domain %q", domain)
 		}
 	}
 
@@ -71,19 +105,19 @@ func (b *Builder) Add(domain string) error {
 		}
 		curr = next
 	}
-
-	curr.flags |= FlagBlocked
-	if blockSubdomains {
-		curr.flags |= FlagBlockSubdomains
-	}
-	return nil
+	return curr, wildcard, nil
 }
 
 // Build compacts the tree into a Trie using a recursive packing strategy
 // that ensures all children of a node are stored contiguously in the final Nodes array.
+// It consumes the builder: call it only once.
 // This layout improves cache locality and simplifies binary search during lookups.
 func (b *Builder) Build() *Trie {
-	b.prune(b.root)
+	for label, child := range b.root.children {
+		if !b.resolve(child, false) {
+			delete(b.root.children, label)
+		}
+	}
 
 	t := &Trie{
 		Nodes:     []Node{{}}, // Index 0 is dummy root
@@ -95,16 +129,52 @@ func (b *Builder) Build() *Trie {
 	return t
 }
 
-func (b *Builder) prune(bn *builderNode) {
-	if (bn.flags & FlagBlockSubdomains) != 0 {
-		// If this node blocks all subdomains, its children are redundant.
-		bn.children = make(map[string]*builderNode)
-		return
+// resolve applies the allowlist and turns the builder flags into the two
+// packed flag bits, whose meaning depends on whether an ancestor blocks its
+// subdomains (see Search):
+//
+//	outside a blocked subtree     inside one (exceptions)
+//	00 no entry                   00 blocked, path to exceptions only
+//	01 blocked                    01 allowed, subdomains still blocked
+//	10 subdomains blocked only    10 (unused)
+//	11 blocked with subdomains    11 allowed with all subdomains
+//
+// Outside a blocked subtree, 10 was never written before allowlists, so old
+// readers treat a new trie as if the allowlist were empty. Nodes that end up
+// with no meaning are removed, which also drops redundant entries below a
+// wildcard. It reports whether bn must be kept.
+func (b *Builder) resolve(bn *builderNode, inBlocked bool) bool {
+	f := bn.flags
+	childInBlocked := inBlocked
+	var out uint8
+	switch {
+	case f&allowSubtree != 0:
+		if !inBlocked {
+			return false // nothing at or below bn is blocked
+		}
+		bn.flags = FlagBlocked | FlagBlockSubdomains
+		bn.children = nil
+		return true
+	case inBlocked:
+		if f&allowSelf != 0 {
+			out = FlagBlocked
+		}
+	default:
+		if f&FlagBlocked != 0 && f&allowSelf == 0 {
+			out |= FlagBlocked
+		}
+		if f&FlagBlockSubdomains != 0 {
+			out |= FlagBlockSubdomains
+			childInBlocked = true
+		}
 	}
-
-	for _, child := range bn.children {
-		b.prune(child)
+	for label, child := range bn.children {
+		if !b.resolve(child, childInBlocked) {
+			delete(bn.children, label)
+		}
 	}
+	bn.flags = out
+	return out != 0 || len(bn.children) > 0
 }
 
 // pack recursively transforms the temporary builder tree into a compact linear structure.

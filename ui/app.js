@@ -1,8 +1,6 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-let extraVersion = "";
-let extraSaved = "";
 
 async function api(method, path, body) {
   const opts = { method, headers: {} };
@@ -77,7 +75,8 @@ async function refreshStatus() {
   if (!lb) {
     lbEl.textContent = "No build status yet";
   } else if (lb.ok) {
-    lbEl.textContent = "Succeeded " + ago(lb.finished) + ", " + lb.entries.toLocaleString() + " entries";
+    lbEl.textContent = "Succeeded " + ago(lb.finished) + ", " + lb.entries.toLocaleString() + " entries"
+      + (lb.allowed ? ", " + lb.allowed.toLocaleString() + " allowed" : "");
   } else {
     const b = document.createElement("span");
     b.style.color = "var(--bad)";
@@ -124,36 +123,58 @@ $("check-form").addEventListener("submit", async (ev) => {
   if (!domain) return;
   const { ok, data } = await api("GET", "/api/check?domain=" + encodeURIComponent(domain));
   if (!ok) return setMsg(el, "bad", data && data.error);
-  if (!data.blocked) return setMsg(el, "ok", data.domain + " is not blocked.");
-  let text = data.domain + " is blocked";
-  text += data.in_extra ? " by your list below." : " by the downloaded lists.";
-  setMsg(el, "warn", text);
+  // The lists may have been edited since the last build.
+  let text;
+  if (data.blocked) {
+    text = data.domain + " is blocked" + (data.in_block ? " by your list." : " by the downloaded lists.");
+    if (data.in_allow) text += " It is in your allowed list; rebuild to apply it.";
+    return setMsg(el, "warn", text);
+  }
+  text = data.domain + " is not blocked" + (data.in_allow ? " (it is in your allowed list)." : ".");
+  if (data.in_block && !data.in_allow) text += " It is in your blocked list; rebuild to apply it.";
+  setMsg(el, "ok", text);
 });
 
-// --- extra.domains ---
+// --- list editors (allow.domains and extra.domains) ---
 
-async function loadExtra() {
-  const { ok, data } = await api("GET", "/api/extra");
-  if (!ok) return setMsg($("extra-msg"), "bad", "Could not load: " + (data && data.error));
-  extraVersion = data.version;
-  extraSaved = data.content;
-  $("extra").value = data.content;
+const editors = {};
+
+for (const sec of document.querySelectorAll("section.list")) {
+  const name = sec.dataset.list;
+  const ed = {
+    name,
+    area: sec.querySelector("textarea"),
+    msg: sec.querySelector(".msg"),
+    version: "",
+    saved: "",
+  };
+  editors[name] = ed;
+  sec.querySelector('[data-act="save"]').addEventListener("click", () => saveList(ed, false));
+  sec.querySelector('[data-act="save-rebuild"]').addEventListener("click", () => saveList(ed, true));
+  sec.querySelector('[data-act="revert"]').addEventListener("click", () => { loadList(ed); setMsg(ed.msg, "", ""); });
 }
 
-async function saveExtra(rebuild) {
-  const el = $("extra-msg");
-  const { ok, status, data } = await api("PUT", "/api/extra", {
-    content: $("extra").value, version: extraVersion, rebuild,
+async function loadList(ed) {
+  const { ok, data } = await api("GET", "/api/lists/" + ed.name);
+  if (!ok) return setMsg(ed.msg, "bad", "Could not load: " + (data && data.error));
+  ed.version = data.version;
+  ed.saved = data.content;
+  ed.area.value = data.content;
+}
+
+async function saveList(ed, rebuild) {
+  const { ok, status, data } = await api("PUT", "/api/lists/" + ed.name, {
+    content: ed.area.value, version: ed.version, rebuild,
   });
   if (ok) {
-    extraVersion = data.version;
-    extraSaved = data.content;
-    $("extra").value = data.content;
-    setMsg(el, "ok", rebuild ? "Saved. Rebuild requested." : "Saved. Rebuild to apply.");
+    ed.version = data.version;
+    ed.saved = data.content;
+    ed.area.value = data.content;
+    setMsg(ed.msg, "ok", rebuild ? "Saved. Rebuild requested." : "Saved. Rebuild to apply.");
     refreshStatus();
     return;
   }
-  setMsg(el, "bad", (data && data.error) || "Save failed (HTTP " + status + ")");
+  setMsg(ed.msg, "bad", (data && data.error) || "Save failed (HTTP " + status + ")");
   if (data && data.lines) {
     const ul = document.createElement("ul");
     for (const l of data.lines) {
@@ -161,16 +182,25 @@ async function saveExtra(rebuild) {
       li.textContent = "Line " + l.line + ": " + l.text.trim() + " — " + l.error;
       ul.append(li);
     }
-    el.append(ul);
+    ed.msg.append(ul);
   }
 }
 
-$("save").addEventListener("click", () => saveExtra(false));
-$("save-rebuild").addEventListener("click", () => saveExtra(true));
-$("revert").addEventListener("click", () => { loadExtra(); setMsg($("extra-msg"), "", ""); });
+// addToList appends a domain to an editor without saving, so the user can
+// review it (or make it a wildcard) first.
+function addToList(ed, domain) {
+  const lines = ed.area.value.split("\n").map((l) => l.trim());
+  if (!lines.includes(domain)) {
+    const v = ed.area.value;
+    ed.area.value = v + (v && !v.endsWith("\n") ? "\n" : "") + domain + "\n";
+  }
+  setMsg(ed.msg, "warn", "Added " + domain + ". Save to keep it.");
+  ed.area.scrollTop = ed.area.scrollHeight;
+  ed.area.closest("section").scrollIntoView({ behavior: "smooth", block: "center" });
+}
 
 window.addEventListener("beforeunload", (ev) => {
-  if ($("extra").value !== extraSaved) ev.preventDefault();
+  if (Object.values(editors).some((ed) => ed.area.value !== ed.saved)) ev.preventDefault();
 });
 
 // --- recently blocked ---
@@ -194,6 +224,12 @@ async function refreshRecent() {
       if (cls) td.className = cls;
       tr.append(td);
     }
+    const td = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.textContent = "Allow";
+    btn.addEventListener("click", () => addToList(editors.allow, e.name.replace(/\.$/, "")));
+    td.append(btn);
+    tr.append(td);
     body.append(tr);
   }
   $("recent-empty").hidden = data.length > 0;
@@ -202,6 +238,6 @@ async function refreshRecent() {
 $("recent-refresh").addEventListener("click", refreshRecent);
 
 refreshStatus();
-loadExtra();
+Object.values(editors).forEach(loadList);
 refreshRecent();
 setInterval(refreshStatus, 5000);

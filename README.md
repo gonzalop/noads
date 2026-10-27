@@ -35,7 +35,8 @@ Flags:
 -   `-o <path>`: output file (default `baddomains.bin`). It is written atomically (temp file + rename) with mode `0644`.
 -   `-url <url>`: blocklist to download. Repeat for several lists. If given, it replaces the built-in default lists.
 -   `-extra <path>`: file with extra domains (default `extra.domains`, or `../extra.domains`). A missing file is skipped; a file that exists but cannot be read fails the build.
--   `-status <path>`: write a JSON summary of the run (`version`, `started`, `finished`, `ok`, `error`, `entries`, `nodes`) to this file, atomically. It is written whether the build succeeds or fails.
+-   `-allow <path>`: file with domains never to block (default `allow.domains`, or `../allow.domains`), in the same format. An allowed domain wins over every list, including `extra.domains`: `cdn.example.com` is unblocked even if a list has `*.example.com`, and `*.example.com` in the allowlist unblocks `example.com` and all its subdomains. A missing file is skipped; a file that exists but cannot be read fails the build.
+-   `-status <path>`: write a JSON summary of the run (`version`, `started`, `finished`, `ok`, `error`, `entries`, `allowed`, `nodes`) to this file, atomically. It is written whether the build succeeds or fails.
 -   `-cache <dir>`: download cache directory (default `tmp/cache`). Uses ETags to avoid re-downloading unchanged lists.
 -   `-version`: print the version and exit.
 
@@ -46,6 +47,7 @@ If any list fails to download or parse, the builder exits with an error and leav
 `contrib/systemd/` contains a service and timer that rebuild `/var/lib/coredns/noads/baddomains.bin` weekly, running as the `coredns` user. Everything lives in `/var/lib/coredns/noads`, owned by `coredns`:
 
 -   `baddomains.bin`: the compiled blocklist.
+-   `allow.domains`: domains never to block, one per line (optional).
 -   `extra.domains`: your own domains to block, one per line (optional). Older installs kept it in `/etc/coredns/noads`; `install.sh` copies it over once.
 -   `last-build.json`: the result of the last build (see `-status`).
 -   `rebuild.request`: touching this file starts a rebuild through `noads-builder.path`, so anything running as `coredns` can request one without root (`touch /var/lib/coredns/noads/rebuild.request`). A request made while a build is running does not start another one.
@@ -93,11 +95,11 @@ In your `Corefile`, configure the plugin as follows:
 With `ui` set, CoreDNS serves a small admin page at `http://<address>/`. From it you can:
 
 -   see when the blocklist was built and loaded, and how the last build went (from `last-build.json`);
--   edit `extra.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
+-   edit `allow.domains` and `extra.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
 -   request a rebuild (by touching `rebuild.request`, so `noads-builder.path` must be enabled);
 -   pause blocking for a few minutes, up to 24 hours. A pause is not saved and ends if CoreDNS restarts;
--   check whether a domain is blocked, and whether by your list or the downloaded ones;
--   see the last 200 blocked queries. They are kept only in memory.
+-   check whether a domain is blocked, and whether your lists mention it;
+-   see the last 200 blocked queries, kept only in memory, and add any of them to the allowlist with one click.
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so rebuilt lists are picked up.
 
@@ -169,6 +171,9 @@ Each node is bit-packed to fit into exactly 12 bytes to maximize cache locality:
     -   `ChildrenLen` (24 bits): Support for up to 16.7 million children per node.
     -   `LabelLen` (6 bits): Length of the label string (max 63 chars, per DNS spec).
     -   `Flags` (2 bits): Status flags (`FlagBlocked` and `FlagBlockSubdomains`).
+
+### Allowlist exceptions
+A node that blocks its subdomains normally has no children. When the allowlist exempts names below it, the builder keeps only the nodes leading to those exceptions, and the flags of nodes below a blocking ancestor change meaning: `01` means "allowed, subdomains still blocked", `11` means "allowed with all subdomains", and `00` is just a path. Outside a blocked subtree, `10` means "subdomains blocked, the name itself allowed". The file version did not change: older plugins read new files and simply ignore the allowlist.
 
 ### Optimizations
 -   **Contiguous Children**: All children of a parent node are stored consecutively in the Nodes array. This allows the parent to point to them using a single `FirstChildIdx` and `ChildrenLen`, eliminating the need for a separate indirection table or pointers.

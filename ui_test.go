@@ -93,18 +93,18 @@ func TestUIRejectsCrossSiteWrites(t *testing.T) {
 func TestUIExtraRoundTrip(t *testing.T) {
 	u, h := newTestUI(t)
 
-	w := do(h, http.MethodGet, "/api/extra", "")
-	got := decode[extraResponse](t, w)
+	w := do(h, http.MethodGet, "/api/lists/block", "")
+	got := decode[listResponse](t, w)
 	if got.Content != "" {
 		t.Fatalf("expected empty content, got %q", got.Content)
 	}
 
-	body, _ := json.Marshal(extraRequest{Content: "mine.example.org\r\n*.track.example", Version: got.Version, Rebuild: true})
-	w = do(h, http.MethodPut, "/api/extra", string(body))
+	body, _ := json.Marshal(listRequest{Content: "mine.example.org\r\n*.track.example", Version: got.Version, Rebuild: true})
+	w = do(h, http.MethodPut, "/api/lists/block", string(body))
 	if w.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %s", w.Code, w.Body)
 	}
-	saved := decode[extraResponse](t, w)
+	saved := decode[listResponse](t, w)
 
 	data, err := os.ReadFile(filepath.Join(u.dir, extraFile))
 	if err != nil {
@@ -118,12 +118,12 @@ func TestUIExtraRoundTrip(t *testing.T) {
 	}
 
 	// Saving again with the stale version must not overwrite the file.
-	body, _ = json.Marshal(extraRequest{Content: "other.example\n", Version: got.Version})
-	if w = do(h, http.MethodPut, "/api/extra", string(body)); w.Code != http.StatusConflict {
+	body, _ = json.Marshal(listRequest{Content: "other.example\n", Version: got.Version})
+	if w = do(h, http.MethodPut, "/api/lists/block", string(body)); w.Code != http.StatusConflict {
 		t.Errorf("stale version: got %d, want 409", w.Code)
 	}
-	body, _ = json.Marshal(extraRequest{Content: "other.example\n", Version: saved.Version})
-	if w = do(h, http.MethodPut, "/api/extra", string(body)); w.Code != http.StatusOK {
+	body, _ = json.Marshal(listRequest{Content: "other.example\n", Version: saved.Version})
+	if w = do(h, http.MethodPut, "/api/lists/block", string(body)); w.Code != http.StatusOK {
 		t.Errorf("current version: got %d %s", w.Code, w.Body)
 	}
 }
@@ -131,8 +131,8 @@ func TestUIExtraRoundTrip(t *testing.T) {
 func TestUIExtraValidation(t *testing.T) {
 	u, h := newTestUI(t)
 	content := "# comment\nok.example\n\nbad..example\n10.0.0.1 internal.example\n" + strings.Repeat("a", 64) + ".com\n"
-	body, _ := json.Marshal(extraRequest{Content: content, Version: version("")})
-	w := do(h, http.MethodPut, "/api/extra", string(body))
+	body, _ := json.Marshal(listRequest{Content: content, Version: version("")})
+	w := do(h, http.MethodPut, "/api/lists/block", string(body))
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("got %d, want 422", w.Code)
 	}
@@ -186,18 +186,24 @@ func TestUIPause(t *testing.T) {
 func TestUICheck(t *testing.T) {
 	u, h := newTestUI(t)
 	os.WriteFile(filepath.Join(u.dir, extraFile), []byte("ads.example.com\n"), 0644)
+	os.WriteFile(filepath.Join(u.dir, allowFile), []byte("*.example.com\n"), 0644)
 
 	type checkResp struct {
 		Blocked bool `json:"blocked"`
-		InExtra bool `json:"in_extra"`
+		InBlock bool `json:"in_block"`
+		InAllow bool `json:"in_allow"`
 	}
 	r := decode[checkResp](t, do(h, http.MethodGet, "/api/check?domain=ADS.example.com.", ""))
-	if !r.Blocked || !r.InExtra {
+	if !r.Blocked || !r.InBlock || !r.InAllow {
 		t.Errorf("ads.example.com: %+v", r)
 	}
 	r = decode[checkResp](t, do(h, http.MethodGet, "/api/check?domain=example.com", ""))
-	if r.Blocked || r.InExtra {
+	if r.Blocked || r.InBlock || !r.InAllow {
 		t.Errorf("example.com: %+v", r)
+	}
+	r = decode[checkResp](t, do(h, http.MethodGet, "/api/check?domain=example.org", ""))
+	if r.Blocked || r.InBlock || r.InAllow {
+		t.Errorf("example.org: %+v", r)
 	}
 	if w := do(h, http.MethodGet, "/api/check?domain=", ""); w.Code != http.StatusBadRequest {
 		t.Errorf("empty domain: got %d", w.Code)
@@ -279,5 +285,24 @@ func TestSetupUI(t *testing.T) {
 		if na.uiAddr != tt.addr {
 			t.Errorf("%q: addr %q, want %q", tt.input, na.uiAddr, tt.addr)
 		}
+	}
+}
+
+func TestUIAllowList(t *testing.T) {
+	u, h := newTestUI(t)
+	got := decode[listResponse](t, do(h, http.MethodGet, "/api/lists/allow", ""))
+	body, _ := json.Marshal(listRequest{Content: "*.cdn.example.com\n", Version: got.Version})
+	if w := do(h, http.MethodPut, "/api/lists/allow", string(body)); w.Code != http.StatusOK {
+		t.Fatalf("PUT allow: %d %s", w.Code, w.Body)
+	}
+	data, _ := os.ReadFile(filepath.Join(u.dir, allowFile))
+	if string(data) != "*.cdn.example.com\n" {
+		t.Errorf("allow.domains = %q", data)
+	}
+	if _, err := os.Stat(filepath.Join(u.dir, extraFile)); !os.IsNotExist(err) {
+		t.Error("saving the allowlist touched extra.domains")
+	}
+	if w := do(h, http.MethodGet, "/api/lists/other", ""); w.Code != http.StatusNotFound {
+		t.Errorf("unknown list: got %d, want 404", w.Code)
 	}
 }

@@ -56,6 +56,9 @@ func (t *Trie) Search(domain string) bool {
 
 	currIdx := uint32(0) // Start at root (dummy node at index 0)
 	pos := nlen
+	// Set once an ancestor blocks its subdomains. Below that point the
+	// nodes are allowlist exceptions; see Builder.resolve for the flags.
+	inBlocked := false
 
 	for pos > 0 {
 		labelEnd := pos
@@ -67,7 +70,7 @@ func (t *Trie) Search(domain string) bool {
 
 		labelLenInt := labelEnd - labelStart
 		if labelLenInt > 63 {
-			return false // No label > 63 can be in the Trie
+			return inBlocked // No label > 63 can be in the Trie
 		}
 		labelLen := uint8(labelLenInt)
 		label := domain[labelStart:labelEnd]
@@ -75,7 +78,7 @@ func (t *Trie) Search(domain string) bool {
 		node := &t.Nodes[currIdx]
 		childCount := node.ChildrenLen()
 		if childCount == 0 {
-			return false
+			return inBlocked
 		}
 
 		first := node.FirstChildIdx
@@ -126,11 +129,21 @@ func (t *Trie) Search(domain string) bool {
 
 			if cmp == 0 {
 				flags := child.Flags()
-				if labelStart == 0 {
-					return (flags & (FlagBlocked | FlagBlockSubdomains)) != 0
-				}
-				if (flags & FlagBlockSubdomains) != 0 {
-					return true
+				last := labelStart == 0
+				if inBlocked {
+					if flags == FlagBlocked|FlagBlockSubdomains {
+						return false // allowed with all subdomains
+					}
+					if last {
+						return flags&FlagBlocked == 0 // 01: allowed
+					}
+				} else {
+					if last {
+						return flags&FlagBlocked != 0
+					}
+					if flags&FlagBlockSubdomains != 0 {
+						inBlocked = true
+					}
 				}
 				currIdx = childIdx
 				found = true
@@ -146,7 +159,7 @@ func (t *Trie) Search(domain string) bool {
 		}
 
 		if !found {
-			return false
+			return inBlocked
 		}
 		pos = labelStart - 1
 	}
