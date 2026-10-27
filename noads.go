@@ -139,6 +139,10 @@ func (na *NoAds) FromDir(dir string) error {
 			return nil
 		}
 		log.Warningf("Failed to read trie from %s, falling back to text files", binPath)
+		na.stamp = "" // retry on the next reload
+	} else if !os.IsNotExist(err) {
+		log.Warningf("Failed to open %s, falling back to text files: %v", binPath, err)
+		na.stamp = "" // retry on the next reload
 	}
 
 	// Fallback to text files (for backward compatibility or debugging)

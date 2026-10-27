@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gonzalop/noads/trie"
 )
@@ -110,6 +111,9 @@ func writeAtomic(path string, w io.WriterTo) error {
 	return os.Rename(tmp.Name(), path)
 }
 
+// httpClient bounds each download (connect, headers and body) to 30s.
+var httpClient = &http.Client{Timeout: 30 * time.Second}
+
 func fetchWithCache(url, cacheDir string) (io.ReadCloser, error) {
 	cacheName := strings.NewReplacer("/", "_", ":", "_").Replace(url)
 	cachePath := filepath.Join(cacheDir, cacheName)
@@ -126,7 +130,7 @@ func fetchWithCache(url, cacheDir string) (io.ReadCloser, error) {
 		}
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

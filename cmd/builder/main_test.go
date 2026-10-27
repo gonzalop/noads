@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gonzalop/noads/trie"
 )
@@ -119,5 +120,24 @@ func TestWriteAtomic(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(path))
 	if len(entries) != 1 {
 		t.Errorf("expected temp file to be cleaned up, got %d entries", len(entries))
+	}
+}
+
+func TestFetchWithCacheTimeout(t *testing.T) {
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("partial"))
+		w.(http.Flusher).Flush()
+		<-stop // stall mid-body
+	}))
+	defer srv.Close()
+	defer close(stop)
+
+	old := httpClient.Timeout
+	httpClient.Timeout = 100 * time.Millisecond
+	defer func() { httpClient.Timeout = old }()
+
+	if _, err := fetchWithCache(srv.URL, t.TempDir()); err == nil {
+		t.Fatal("expected timeout error for stalled download")
 	}
 }

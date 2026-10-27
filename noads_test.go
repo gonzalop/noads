@@ -1,6 +1,7 @@
 package noads
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"os"
@@ -174,5 +175,33 @@ func TestReloadIfChanged(t *testing.T) {
 	na.ReloadIfChanged(dir)
 	if !na.isBlocked("two.com.") {
 		t.Error("expected two.com to be blocked after change")
+	}
+}
+
+func TestReloadRetriesUnreadableBin(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read files with mode 0")
+	}
+	b := trie.NewBuilder()
+	b.Add("ads.example.com")
+	var buf bytes.Buffer
+	if _, err := b.Build().WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "baddomains.bin")
+	os.WriteFile(p, buf.Bytes(), 0)
+
+	na := &NoAds{}
+	na.FromDir(dir)
+	if na.isBlocked("ads.example.com.") {
+		t.Fatal("unreadable file should not have loaded")
+	}
+
+	// chmod doesn't change size or mtime, so only the retry can pick it up.
+	os.Chmod(p, 0644)
+	na.ReloadIfChanged(dir)
+	if !na.isBlocked("ads.example.com.") {
+		t.Error("expected reload to retry after a failed read")
 	}
 }
