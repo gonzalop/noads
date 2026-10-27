@@ -158,6 +158,8 @@ type reloadInfo struct {
 type sourceInfo struct {
 	Enabled     bool       `json:"enabled"`
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
+	// Entries is the number of distinct entries CoreDNS has loaded.
+	Entries int64 `json:"entries"`
 }
 
 type statusResponse struct {
@@ -173,7 +175,7 @@ type statusResponse struct {
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	resp := statusResponse{Now: time.Now().UTC(), Sources: map[string]sourceInfo{}}
 	for s := range numSources {
-		info := sourceInfo{Enabled: !u.na.src[s].disabled.Load()}
+		info := sourceInfo{Enabled: !u.na.src[s].disabled.Load(), Entries: u.na.src[s].entries.Load()}
 		if t := u.na.pauseEnd(s); !t.IsZero() {
 			t = t.UTC()
 			info.PausedUntil = &t

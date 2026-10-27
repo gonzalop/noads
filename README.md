@@ -156,7 +156,7 @@ ads.google.com
 ...
 ```
 
-Text files are a fallback for the downloaded lists: they are only read when `baddomains.bin` is missing or unreadable. `extra.domains` and `allow.domains` apply either way.
+They take the same lines as `extra.domains` (hosts-file lines and comments included). Text files are a fallback for the downloaded lists: they are only read when `baddomains.bin` is missing or unreadable. `extra.domains` and `allow.domains` apply either way.
 
 ## Building and Testing
 

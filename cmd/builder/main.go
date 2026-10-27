@@ -84,7 +84,6 @@ type buildStatus struct {
 	Nodes   int `json:"nodes"`
 }
 
-
 func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, urls []string) error {
 	builder := trie.NewBuilder()
 

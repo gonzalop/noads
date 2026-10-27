@@ -120,3 +120,19 @@ func TestRedundantWildcards(t *testing.T) {
 		t.Error("b.example.com should be blocked (by wildcard)")
 	}
 }
+
+func TestEntries(t *testing.T) {
+	b := NewBuilder()
+	for _, d := range []string{"a.com", "a.com", "*.b.com", "x.b.com", "c.org"} {
+		if err := b.Add(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// a.com once, *.b.com covering x.b.com, c.org.
+	if got := b.Build().Entries(); got != 3 {
+		t.Errorf("Entries() = %d, want 3", got)
+	}
+	if got := NewBuilder().Build().Entries(); got != 0 {
+		t.Errorf("empty trie: Entries() = %d, want 0", got)
+	}
+}

@@ -80,6 +80,8 @@ function renderSources(s) {
     row.querySelector('[data-act="pause"]').hidden = st !== "on";
     row.querySelector('[data-act="resume"]').hidden = st !== "paused";
     row.querySelector('[data-act="toggle"]').textContent = s.sources[name].enabled ? "Turn off" : "Turn on";
+    const n = s.sources[name].entries;
+    row.querySelector(".count").textContent = "· " + n.toLocaleString() + (name === "allow" ? " allowed" : n === 1 ? " entry" : " entries");
   }
 
   // Header: what is not running, if anything.
@@ -121,7 +123,7 @@ async function refreshStatus() {
   if (!lb) {
     lbEl.textContent = "No build status yet";
   } else if (lb.ok) {
-    lbEl.textContent = "Succeeded " + ago(lb.finished) + ", " + lb.entries.toLocaleString() + " entries";
+    lbEl.textContent = "Succeeded " + ago(lb.finished);
   } else {
     const b = document.createElement("span");
     b.style.color = "var(--bad)";

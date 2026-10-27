@@ -50,6 +50,7 @@ func parseSource(name string) (source, bool) {
 type sourceState struct {
 	disabled    atomic.Bool
 	pausedUntil atomic.Int64 // unix nanoseconds; 0 when not paused
+	entries     atomic.Int64 // distinct entries in the loaded list
 }
 
 // active reports whether source s is on and not paused.
@@ -95,8 +96,9 @@ func (na *NoAds) loadUserLists(dir string) bool {
 	ok := true
 	for _, l := range []struct {
 		file string
+		src  source
 		dst  *atomic.Pointer[trie.Trie]
-	}{{extraFile, &na.extra}, {allowFile, &na.allow}} {
+	}{{extraFile, srcBlock, &na.extra}, {allowFile, srcAllow, &na.allow}} {
 		tr, err := loadListFile(filepath.Join(dir, l.file))
 		if err != nil {
 			log.Warningf("Failed to load %s, keeping the previous one: %v", l.file, err)
@@ -104,6 +106,7 @@ func (na *NoAds) loadUserLists(dir string) bool {
 			continue
 		}
 		l.dst.Store(tr)
+		na.src[l.src].entries.Store(int64(tr.Entries()))
 	}
 	return ok
 }

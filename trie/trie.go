@@ -266,3 +266,16 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 
 	return cr.n, nil
 }
+
+// Entries returns the number of distinct entries in the trie: names and
+// "*." wildcards, without duplicates or names already covered by a
+// wildcard.
+func (t *Trie) Entries() int {
+	n := 0
+	for i := range t.Nodes {
+		if t.Nodes[i].Flags()&FlagBlocked != 0 {
+			n++
+		}
+	}
+	return n
+}

@@ -153,6 +153,7 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 		tr := &trie.Trie{}
 		if _, err := tr.ReadFrom(f); err == nil {
 			na.blocked.Store(tr)
+			na.src[srcLists].entries.Store(int64(tr.Entries()))
 			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 			return true
 		}
@@ -168,6 +169,7 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 	loadDirToBuilder(dir, builder)
 	tr := builder.Build()
 	na.blocked.Store(tr)
+	na.src[srcLists].entries.Store(int64(tr.Entries()))
 	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 	return ok
 }
@@ -195,8 +197,7 @@ func loadDirToBuilder(dir string, b *trie.Builder) {
 			scanner := bufio.NewScanner(file)
 			count := 0
 			for scanner.Scan() {
-				host := scanner.Text()
-				if host != "" {
+				for _, host := range trie.HostsLineDomains(scanner.Text()) {
 					if err := b.Add(host); err != nil {
 						log.Warningf("Rejected domain %q from %s: %v", host, p, err)
 						continue

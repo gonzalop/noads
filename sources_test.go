@@ -9,7 +9,7 @@ import (
 
 func TestBlockedBySources(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("*.wild.example\nads.example\n"), 0644)
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("# comment\n*.wild.example\nads.example\n0.0.0.0 h1.example h2.example\n"), 0644)
 	os.WriteFile(filepath.Join(dir, extraFile), []byte("mine.example\n"), 0644)
 	os.WriteFile(filepath.Join(dir, allowFile), []byte("cdn.wild.example\n# comment\n*.ok.wild.example\n"), 0644)
 	na := &NoAds{}
@@ -25,11 +25,19 @@ func TestBlockedBySources(t *testing.T) {
 		{"img.cdn.wild.example.", srcLists},
 		{"a.ok.wild.example.", srcNone},
 		{"mine.example.", srcBlock},
+		{"h2.example.", srcLists},
 		{"other.example.", srcNone},
 	}
 	for _, tt := range tests {
 		if got := na.blockedBy(tt.name); got != tt.want {
 			t.Errorf("blockedBy(%q) = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+
+	// Comments are skipped and hosts-file lines give one entry per domain.
+	for src, want := range map[source]int64{srcLists: 4, srcBlock: 1, srcAllow: 2} {
+		if got := na.src[src].entries.Load(); got != want {
+			t.Errorf("%v entries = %d, want %d", src, got, want)
 		}
 	}
 
