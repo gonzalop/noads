@@ -114,6 +114,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("POST /api/sources", u.handleCreateSource)
 	mux.HandleFunc("POST /api/sources/{source}", u.handleSource)
 	mux.HandleFunc("DELETE /api/sources/{source}", u.handleDeleteSource)
+	mux.HandleFunc("PUT /api/sources/{source}/schedule", u.handleSchedule)
 	mux.HandleFunc("GET /api/check", u.handleCheck)
 	mux.HandleFunc("GET /api/recent", u.handleRecent)
 	mux.HandleFunc("POST /api/recent/clear", u.handleClearRecent)
@@ -171,6 +172,15 @@ type sourceInfo struct {
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
 	// Entries is the number of distinct entries CoreDNS has loaded.
 	Entries int64 `json:"entries"`
+	// Schedule lists the windows when the source is active; empty means
+	// always. ScheduledOff is true outside them, and NextChange is when
+	// that flips.
+	Schedule     []window   `json:"schedule"`
+	ScheduledOff bool       `json:"scheduled_off"`
+	NextChange   *time.Time `json:"next_change,omitempty"`
+	// NextChangeClock is NextChange on the server's clock, as schedules
+	// are: "21:00", or "Fri 21:00" when it is not today.
+	NextChangeClock string `json:"next_change_clock,omitempty"`
 }
 
 func infoOf(s *source) sourceInfo {
@@ -179,11 +189,29 @@ func infoOf(s *source) sourceInfo {
 		t = t.UTC()
 		info.PausedUntil = &t
 	}
+	info.Schedule = s.schedule()
+	if info.Schedule == nil {
+		info.Schedule = []window{}
+	}
+	info.ScheduledOff = s.schedOff.Load()
+	now := time.Now()
+	if t := nextChange(info.Schedule, now); !t.IsZero() {
+		info.NextChangeClock = t.Format("15:04")
+		if t.YearDay() != now.YearDay() || t.Year() != now.Year() {
+			info.NextChangeClock = t.Format("Mon 15:04")
+		}
+		t = t.UTC()
+		info.NextChange = &t
+	}
 	return info
 }
 
 type statusResponse struct {
 	Now time.Time `json:"now"`
+	// Clock and Zone are the server's local time and zone, which
+	// schedules use.
+	Clock string `json:"clock"`
+	Zone  string `json:"zone"`
 	// Sources lists the downloaded lists, the named lists and the
 	// allowlist, in that order.
 	Sources            []sourceInfo    `json:"sources"`
@@ -194,7 +222,9 @@ type statusResponse struct {
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
-	resp := statusResponse{Now: time.Now().UTC()}
+	now := time.Now()
+	zone, _ := now.Zone()
+	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone}
 	for _, s := range u.na.src.all() {
 		resp.Sources = append(resp.Sources, infoOf(s))
 	}
@@ -550,6 +580,33 @@ func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Infof("Source %q turned %s from the web UI", s.Name(), map[bool]string{true: "on", false: "off"}[*req.Enabled])
 	}
+	writeJSON(w, http.StatusOK, infoOf(s))
+}
+
+// handleSchedule sets the windows when a source is active; none means
+// always.
+func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
+	s := u.na.src.get(r.PathValue("source"))
+	if s == nil {
+		writeError(w, http.StatusNotFound, "unknown source")
+		return
+	}
+	var req struct {
+		Windows []window `json:"windows"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	u.mu.Lock()
+	err := u.na.setSchedule(u.dir, s, req.Windows)
+	u.mu.Unlock()
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	log.Infof("Schedule of %q set from the web UI (%d windows)", s.Name(), len(req.Windows))
 	writeJSON(w, http.StatusOK, infoOf(s))
 }
 

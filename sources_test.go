@@ -216,3 +216,10 @@ func TestSettingsKeepPauses(t *testing.T) {
 		t.Error("an expired pause was restored")
 	}
 }
+
+func writeList(t *testing.T, dir string, s *source, content string) {
+	t.Helper()
+	if err := os.WriteFile(listPath(dir, s), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -64,11 +64,38 @@ function srcRef(src) {
 
 function capitalize(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
 
-// srcState returns "on", "paused" or "off".
+// srcState returns "on", "paused", "scheduled" (outside its schedule) or
+// "off", in that order of precedence from last to first.
 function srcState(src) {
   if (!src.enabled) return "off";
-  return src.paused_until ? "paused" : "on";
+  if (src.paused_until) return "paused";
+  return src.scheduled_off ? "scheduled" : "on";
 }
+
+// stateText describes a source's state inside a sentence.
+function stateText(src) {
+  const st = srcState(src);
+  if (st === "scheduled") return "scheduled off" + (src.next_change_clock ? " until " + src.next_change_clock : "");
+  return st;
+}
+
+// --- schedules ---
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // weeks start on Monday
+
+function daysText(days) {
+  const key = [...days].sort().join("");
+  if (key === "0123456") return "Daily";
+  if (key === "12345") return "Weekdays";
+  if (key === "06") return "Weekends";
+  return DAY_ORDER.filter((d) => days.includes(d)).map((d) => DAY_NAMES[d]).join(", ");
+}
+
+function scheduleText(ws) {
+  return ws.map((w) => daysText(w.days) + " " + (w.from === w.to ? "all day" : w.from + "–" + w.to)).join("; ");
+}
+
 
 const SRC_DESC = {
   downloaded: "Blocklists fetched by the builder.",
@@ -123,7 +150,57 @@ function sourceRow(src) {
       refreshStatus();
     });
   }
+  wireScheduleEditor(row, src.id);
   return row;
+}
+
+// windowRow builds one editable time window.
+function windowRow(w) {
+  const el = $("window-tpl").content.firstElementChild.cloneNode(true);
+  const days = el.querySelector(".days");
+  for (const d of DAY_ORDER) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "day";
+    b.dataset.day = d;
+    b.textContent = DAY_NAMES[d].slice(0, 2);
+    b.setAttribute("aria-pressed", String(w.days.includes(d)));
+    b.addEventListener("click", () => b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true")));
+    days.append(b);
+  }
+  el.querySelector(".from").value = w.from;
+  el.querySelector(".to").value = w.to;
+  el.querySelector('[data-act="remove-window"]').addEventListener("click", () => el.remove());
+  return el;
+}
+
+function wireScheduleEditor(row, id) {
+  const ed = row.querySelector(".sched-editor");
+  const list = ed.querySelector(".windows");
+  const msg = ed.querySelector(".msg");
+  const open = () => {
+    const src = srcById(lastStatus, id);
+    list.replaceChildren(...(src ? src.schedule : []).map(windowRow));
+    if (!list.children.length) list.append(windowRow({ days: [1, 2, 3, 4, 5], from: "09:00", to: "17:00" }));
+    setMsg(msg, "", "");
+    ed.hidden = false;
+  };
+  row.querySelector('[data-act="schedule"]').addEventListener("click", () => (ed.hidden ? open() : (ed.hidden = true)));
+  ed.querySelector('[data-act="cancel-schedule"]').addEventListener("click", () => { ed.hidden = true; });
+  ed.querySelector('[data-act="add-window"]').addEventListener("click", () => {
+    list.append(windowRow({ days: [0, 1, 2, 3, 4, 5, 6], from: "21:00", to: "07:00" }));
+  });
+  ed.querySelector('[data-act="save-schedule"]').addEventListener("click", async () => {
+    const windows = [...list.children].map((w) => ({
+      days: [...w.querySelectorAll('.day[aria-pressed="true"]')].map((b) => Number(b.dataset.day)),
+      from: w.querySelector(".from").value,
+      to: w.querySelector(".to").value,
+    }));
+    const { ok, data } = await api("PUT", "/api/sources/" + id + "/schedule", { windows });
+    if (!ok) return setMsg(msg, "bad", "Not saved: " + (data && data.error));
+    ed.hidden = true;
+    refreshStatus();
+  });
 }
 
 function renderSources(s) {
@@ -136,8 +213,16 @@ function renderSources(s) {
     const row = document.querySelector('.source[data-source="' + src.id + '"]');
     const st = srcState(src);
     const pill = row.querySelector(".pill");
-    pill.className = "pill " + { on: "ok", paused: "warn", off: "bad" }[st];
-    pill.textContent = st === "paused" ? "Paused until " + clock(src.paused_until) : st === "on" ? "On" : "Off";
+    pill.className = "pill " + { on: "ok", paused: "warn", scheduled: "idle", off: "bad" }[st];
+    pill.textContent = { on: "On", paused: "Paused until " + (src.paused_until && clock(src.paused_until)), scheduled: "Scheduled off", off: "Off" }[st];
+    // The description says when a scheduled source is on.
+    let desc = SRC_DESC[src.kind];
+    if (src.schedule.length) {
+      desc = scheduleText(src.schedule);
+      if (src.next_change_clock && st !== "off") desc += " · " + (src.scheduled_off ? "off" : "on") + " until " + src.next_change_clock;
+    }
+    row.querySelector(".src-desc").textContent = desc;
+    row.querySelector(".server-clock").textContent = s.clock + " " + s.zone;
     row.querySelector('[data-act="pause"]').hidden = st !== "on";
     row.querySelector('[data-act="resume"]').hidden = st !== "paused";
     row.querySelector('[data-act="toggle"]').textContent = src.enabled ? "Turn off" : "Turn on";
@@ -148,7 +233,8 @@ function renderSources(s) {
   // Header: what is not running, if anything.
   const state = $("state");
   const blockers = s.sources.filter((x) => x.kind !== "allow");
-  const inactive = s.sources.filter((x) => srcState(x) !== "on");
+  // Being outside a schedule is normal, so the header does not flag it.
+  const inactive = s.sources.filter((x) => srcState(x) === "off" || srcState(x) === "paused");
   if (inactive.length === 0) {
     state.className = "pill ok";
     state.textContent = "Blocking";
@@ -293,7 +379,7 @@ $("check-form").addEventListener("submit", async (ev) => {
   const allow = s.sources.find((x) => x.kind === "allow");
   const blockers = s.sources.filter((x) => x.kind !== "allow");
   // "Your allowed list has it, but it is paused." and the like.
-  const has = (src) => capitalize(srcRef(src)) + (src.kind === "downloaded" ? " have it, but they are " : " has it, but it is ") + srcState(src) + ".";
+  const has = (src) => capitalize(srcRef(src)) + (src.kind === "downloaded" ? " have it, but they are " : " has it, but it is ") + stateText(src) + ".";
   const out = [];
   if (r.blocked) {
     out.push(r.domain + " is blocked by " + srcRef(srcById(s, r.by)) + ".");

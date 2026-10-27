@@ -7,7 +7,7 @@
 -   **Fast Lookups**: Uses a packed Trie structure for O(L) lookup time where L is the number of labels.
 -   **Wildcard Support**: Ability to block a domain and all its subdomains using `*.domain.com`.
 -   **Your Own Lists**: Named block lists ("Blocked domains", "Social Media", …) add blocks, and `allow.domains` exempts domains, even below a wildcard block. CoreDNS reads them directly, so edits apply without a rebuild.
--   **Sources**: The downloaded lists, each named list and the allowlist can each be paused or turned off.
+-   **Sources**: The downloaded lists, each named list and the allowlist can each be paused, turned off, or scheduled to be active only at certain times (for example, a "Social Media" list from 21:00 to 07:00).
 -   **Web Interface**: Optional local admin page to edit your lists, pause or turn off sources, rebuild and see recent blocks.
 -   **Binary Format**: Supports loading a pre-compiled binary blocklist for near-instant startup.
 -   **Metrics**: Prometheus metrics for blocked and refused requests.
@@ -56,7 +56,7 @@ Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` 
 
 -   `baddomains.bin`: the compiled downloaded lists.
 -   `lists/<id>.domains`, `allow.domains`: your own lists, read by CoreDNS (see [Your own lists](#your-own-lists)).
--   `sources.json`: the named lists, and which sources are turned off or paused, and until when.
+-   `sources.json`: the named lists, which sources are turned off or paused (and until when), and their schedules.
 -   `extra.domains`: the single block list of older versions. On first start it is copied into the "Blocked domains" list and no longer read. (Even older installs kept it in `/etc/coredns/noads`; `install.sh` copies it over once.)
 -   `blocklists.json`: the lists to download, edited from the web UI (see `-lists`).
 -   `last-build.json`: the result of the last build (see `-status`).
@@ -107,7 +107,7 @@ Besides the downloaded lists, CoreDNS reads your own lists from the blocklist di
 -   Named block lists, in `lists/<id>.domains`: domains to block. You can have several ("Blocked domains", "Social Media", "Games", …), created, renamed and deleted from the web interface; their names are kept in `sources.json`. The first one, "Blocked domains", is created automatically.
 -   `allow.domains`: domains never to block. An allowed domain wins over the downloaded lists and every named list; `*.example.com` allows `example.com` and all its subdomains, and an exact entry such as `cdn.example.com` is honored even if a list blocks `*.example.com`.
 
-Edits take effect at the next `reload` check, without a rebuild. Each source (the downloaded lists, every named list, `allow.domains`) can be paused or turned off from the web interface; both are saved in `sources.json`, so they survive restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored.
+Edits take effect at the next `reload` check, without a rebuild. Each source (the downloaded lists, every named list, `allow.domains`) can be paused, turned off or scheduled from the web interface; all of it is saved in `sources.json`, so it survives restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored.
 
 ### Web interface
 
@@ -116,6 +116,7 @@ With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a 
 -   see when the blocklist was built and loaded, and how the last build went (from `last-build.json`);
 -   create, rename and delete named lists, and edit them and `allow.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
 -   pause all blocking, or pause or turn off each source on its own. Pauses last up to 24 hours;
+-   schedule a source: give it time windows (days of the week, from and to, possibly across midnight) when it is active; outside them it is "scheduled off". Times use the clock and time zone of the machine running CoreDNS, which the page shows. Turning a source off or pausing it wins over its schedule;
 -   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. Before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
 -   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
 -   check whether a domain is blocked, by which source, and why a list that has it does not apply (paused, off, or not reloaded yet);

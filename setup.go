@@ -31,6 +31,17 @@ func setup(c *caddy.Controller) error {
 		return na.FromDir(dir)
 	})
 
+	// Turn scheduled sources on and off at the start of every minute.
+	schedQuit := make(chan struct{})
+	c.OnStartup(func() error {
+		go na.runSchedules(schedQuit)
+		return nil
+	})
+	c.OnShutdown(func() error {
+		close(schedQuit)
+		return nil
+	})
+
 	if reload > 0 {
 		quit := make(chan struct{})
 		na.reloadEvery = reload

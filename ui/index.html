@@ -59,6 +59,12 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 .source { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
   gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
 .source .pill { min-width: 64px; text-align: center; }
+.pill.idle { background: var(--line); color: var(--muted); }
+.sched-editor { width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
+.window { padding: 4px 0; }
+.window input[type=time] { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.day { padding: 2px 8px; border-radius: 999px; font-size: 13px; }
+.day[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .new-list { padding-top: 10px; border-top: 1px solid var(--line); }
 .new-list input { flex: 1; min-width: 180px; }
 select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
@@ -146,7 +152,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <button type="submit">Create list</button>
       </form>
       <div id="sources-msg" class="msg"></div>
-      <p class="small muted" style="margin-bottom:0">Pauses end by themselves. Turning a source off lasts until you turn it back on. Both survive CoreDNS restarts.</p>
+      <p class="small muted" style="margin-bottom:0">Pauses end by themselves. Turning a source off lasts until you turn it back on. A schedule makes a source active only at certain times. All of them survive CoreDNS restarts.</p>
     </section>
 
     <section>
@@ -210,7 +216,26 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     <div><b class="src-name"></b> <span class="count small muted"></span><div class="small muted src-desc"></div></div>
     <div class="row"><span class="pill"></span>
       <button data-act="pause">Pause</button><button data-act="resume">Resume</button><button data-act="toggle"></button>
+      <button data-act="schedule">Schedule</button>
       <button data-act="rename" hidden>Rename</button><button data-act="delete" hidden>Delete</button></div>
+    <div class="sched-editor" hidden>
+      <p class="small muted" style="margin:0 0 8px">Active only during these times, on the server's clock (<span class="server-clock"></span>).
+        With no windows the source is always active.</p>
+      <div class="windows"></div>
+      <div class="row" style="margin-top:8px">
+        <button data-act="add-window">Add time window</button>
+        <button class="primary" data-act="save-schedule">Save schedule</button>
+        <button data-act="cancel-schedule">Cancel</button>
+      </div>
+      <div class="msg"></div>
+    </div>
+  </div>
+</template>
+<template id="window-tpl">
+  <div class="window row">
+    <span class="days"></span>
+    <input type="time" class="from" required aria-label="From"> to <input type="time" class="to" required aria-label="To">
+    <button data-act="remove-window" aria-label="Remove this window">Remove</button>
   </div>
 </template>
 <template id="list-tab-tpl">

@@ -57,6 +57,17 @@ type source struct {
 	disabled    atomic.Bool
 	pausedUntil atomic.Int64 // unix nanoseconds; 0 when not paused
 	entries     atomic.Int64 // distinct entries in the loaded list
+
+	sched    atomic.Pointer[[]window] // when the source is active; nil or empty means always
+	schedOff atomic.Bool              // outside its schedule, set by updateSchedules
+}
+
+// schedule returns the source's windows; nil means always active.
+func (s *source) schedule() []window {
+	if p := s.sched.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 func newSource(id, name string, kind sourceKind) *source {
@@ -67,9 +78,9 @@ func newSource(id, name string, kind sourceKind) *source {
 
 func (s *source) Name() string { return *s.name.Load() }
 
-// active reports whether s is on and not paused.
+// active reports whether s is on, inside its schedule and not paused.
 func (s *source) active() bool {
-	if s.disabled.Load() {
+	if s.disabled.Load() || s.schedOff.Load() {
 		return false
 	}
 	p := s.pausedUntil.Load()
@@ -225,6 +236,8 @@ type settings struct {
 	// Lists are the named block lists, in order. Nil in files written
 	// before named lists existed, which triggers the migration.
 	Lists *[]listInfo `json:"lists,omitempty"`
+	// Schedules maps a source id to the windows when it is active.
+	Schedules map[string][]window `json:"schedules,omitempty"`
 }
 
 type listInfo struct {
@@ -283,7 +296,16 @@ func (na *NoAds) loadSettings(dir string) {
 			until = t.UnixNano()
 		}
 		src.pausedUntil.Store(until)
+		if ws, ok := s.Schedules[src.id]; ok {
+			ws, err := validateSchedule(ws)
+			if err != nil {
+				log.Warningf("Ignoring the schedule of %q in %s: %v", src.Name(), settingsFile, err)
+			} else {
+				src.sched.Store(&ws)
+			}
+		}
 	}
+	na.updateSchedules(now)
 
 	if migrate {
 		if err := na.saveSettings(dir); err != nil {
@@ -319,7 +341,7 @@ func migrateExtra(dir string) error {
 // saveSettings writes the named lists, on/off state and pauses to
 // sources.json. The caller serializes calls.
 func (na *NoAds) saveSettings(dir string) error {
-	cur := settings{Disabled: []string{}, Paused: map[string]time.Time{}, Lists: &[]listInfo{}}
+	cur := settings{Disabled: []string{}, Paused: map[string]time.Time{}, Lists: &[]listInfo{}, Schedules: map[string][]window{}}
 	for _, s := range na.src.all() {
 		if s.disabled.Load() {
 			cur.Disabled = append(cur.Disabled, s.id)
@@ -329,6 +351,9 @@ func (na *NoAds) saveSettings(dir string) error {
 		}
 		if s.kind == kindList {
 			*cur.Lists = append(*cur.Lists, listInfo{ID: s.id, Name: s.Name()})
+		}
+		if ws := s.schedule(); len(ws) > 0 {
+			cur.Schedules[s.id] = ws
 		}
 	}
 	data, err := json.MarshalIndent(cur, "", "  ")
