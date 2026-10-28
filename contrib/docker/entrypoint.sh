@@ -204,19 +204,26 @@ if [ ! -e "$NOADS_DIR/rebuild.request" ]; then
     touch "$NOADS_DIR/rebuild.request"
 fi
 
-marker="$NOADS_CACHE/.last_build_marker"
-touch "$marker"
+# The request's modification time, to the nanosecond. "test -nt" compares
+# whole seconds in busybox, which misses a request made in the same second
+# a build starts.
+request="$NOADS_DIR/rebuild.request"
+request_time() { stat -c %y "$request" 2>/dev/null || true; }
 
 # Background watcher for UI rebuild requests and periodic updates
 (
     last_periodic=$(date +%s)
+    # Requests made before this start are not acted on.
+    last_request=$(request_time)
     while true; do
         sleep 5
         now=$(date +%s)
         rebuild_needed=0
+        current=$(request_time)
 
-        if [ -s "$NOADS_DIR/rebuild.request" ] && [ "$NOADS_DIR/rebuild.request" -nt "$marker" ]; then
+        if [ -s "$request" ] && [ "$current" != "$last_request" ]; then
             echo "[noads] UI requested rebuild."
+            last_request=$current
             rebuild_needed=1
         elif [ "$REBUILD_INTERVAL" -gt 0 ] && [ $((now - last_periodic)) -ge "$REBUILD_INTERVAL" ]; then
             echo "[noads] Scheduled rebuild interval elapsed."
@@ -225,7 +232,6 @@ touch "$marker"
         fi
 
         if [ "$rebuild_needed" -eq 1 ]; then
-            touch "$marker"
             run_builder
         fi
     done
