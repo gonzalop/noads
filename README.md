@@ -97,8 +97,16 @@ podman run -d --name noads \
 Example `noads.env`:
 ```env
 NOADS_PASSWORD=your-secret-password
-REBUILD_INTERVAL=604800  # seconds between periodic rebuilds (default: 7 days; 0 to disable)
+UPSTREAM_DNS=cloudflare    # cloudflare (default), quad9, google, or custom forwarder
+REBUILD_INTERVAL=604800    # seconds between periodic rebuilds (default: 7 days; 0 to disable)
 ```
+
+The container's default Corefile configures:
+- Encrypted upstream resolution via DNS-over-TLS (DoT) with sequential failover.
+- Firefox DoH canary rewrite (`use-application-dns.net`) preventing browsers from bypassing local blocking.
+- Resilient stale-cache serving (`cache 3600 { serve_stale }`).
+- Optional custom records via `/etc/coredns/hosts`.
+- Prometheus metrics on `:9153`.
 
 ## Configuration
 

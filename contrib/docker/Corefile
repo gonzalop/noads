@@ -1,10 +1,34 @@
-. {
+.:53 {
+    prometheus :9153
+    errors
+
     noads /var/lib/coredns/noads {
         reload 1m
         ui 0.0.0.0:8053
     }
-    forward . 1.1.1.1 1.0.0.1
-    cache 30
-    log
-    errors
+
+    # Disable Firefox automatic DNS-over-HTTPS fallback so noads is not bypassed.
+    rewrite name use-application-dns.net localhost
+
+    hosts /etc/coredns/hosts {
+        fallthrough
+    }
+
+    forward . 127.0.0.1:5301 127.0.0.1:5302 {
+        policy sequential
+    }
+
+    cache 3600 {
+        serve_stale
+    }
+}
+
+.:5301 {
+    bind 127.0.0.1
+    import /etc/coredns/upstream_primary.conf
+}
+
+.:5302 {
+    bind 127.0.0.1
+    import /etc/coredns/upstream_secondary.conf
 }

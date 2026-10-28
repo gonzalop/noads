@@ -9,6 +9,112 @@ REBUILD_INTERVAL="${REBUILD_INTERVAL:-604800}"
 
 mkdir -p "$NOADS_DIR" "$NOADS_CACHE"
 
+# Configure secure upstream DNS if the config directory is writeable
+configure_upstreams() {
+    upstream="${UPSTREAM_DNS:-cloudflare}"
+    config_dir="$(dirname "$NOADS_CONFIG")"
+    if [ ! -w "$config_dir" ]; then
+        return 0
+    fi
+
+    if [ ! -f "$config_dir/hosts" ]; then
+        touch "$config_dir/hosts"
+    fi
+
+    case "$upstream" in
+        cloudflare)
+            echo "[noads] Upstream DNS: Cloudflare Security DoT (primary) + Quad9 DoT (secondary)"
+            cat << 'EOF' > "$config_dir/upstream_primary.conf"
+forward . tls://1.1.1.2 tls://1.0.0.2 {
+    tls
+    tls_servername cloudflare-dns.com
+    max_fails 1
+    expire 1h
+    health_check 5s
+    policy round_robin
+}
+EOF
+            cat << 'EOF' > "$config_dir/upstream_secondary.conf"
+forward . tls://9.9.9.9 tls://149.112.112.112 {
+    tls
+    tls_servername dns.quad9.net
+    max_fails 1
+    expire 1h
+    health_check 5s
+    policy round_robin
+}
+EOF
+            ;;
+        quad9)
+            echo "[noads] Upstream DNS: Quad9 DoT (primary) + Cloudflare Security DoT (secondary)"
+            cat << 'EOF' > "$config_dir/upstream_primary.conf"
+forward . tls://9.9.9.9 tls://149.112.112.112 {
+    tls
+    tls_servername dns.quad9.net
+    max_fails 1
+    expire 1h
+    health_check 5s
+    policy round_robin
+}
+EOF
+            cat << 'EOF' > "$config_dir/upstream_secondary.conf"
+forward . tls://1.1.1.2 tls://1.0.0.2 {
+    tls
+    tls_servername cloudflare-dns.com
+    max_fails 1
+    expire 1h
+    health_check 5s
+    policy round_robin
+}
+EOF
+            ;;
+        google)
+            echo "[noads] Upstream DNS: Google DoT (primary) + Cloudflare DoT (secondary)"
+            cat << 'EOF' > "$config_dir/upstream_primary.conf"
+forward . tls://8.8.8.8 tls://8.8.4.4 {
+    tls
+    tls_servername dns.google
+    max_fails 1
+    expire 1h
+    health_check 5s
+    policy round_robin
+}
+EOF
+            cat << 'EOF' > "$config_dir/upstream_secondary.conf"
+forward . tls://1.1.1.1 tls://1.0.0.1 {
+    tls
+    tls_servername cloudflare-dns.com
+    max_fails 1
+    expire 1h
+    health_check 5s
+    policy round_robin
+}
+EOF
+            ;;
+        *)
+            echo "[noads] Upstream DNS: custom forwarder ($upstream)"
+            cat << EOF > "$config_dir/upstream_primary.conf"
+forward . $upstream {
+    max_fails 1
+    expire 1h
+    health_check 5s
+    policy round_robin
+}
+EOF
+            cat << EOF > "$config_dir/upstream_secondary.conf"
+forward . $upstream {
+    max_fails 1
+    expire 1h
+    health_check 5s
+    policy round_robin
+}
+EOF
+            ;;
+    esac
+}
+
+configure_upstreams
+
 run_builder() {
     echo "[noads] Running blocklist builder..."
     /usr/local/bin/noads-builder \

@@ -4,9 +4,10 @@
 #   podman build -t noads .
 #   # or: docker build -t noads .
 #
-# Run with optional password authentication:
+# Run with optional password authentication & upstream DNS:
 #   # 1. Env file (recommended for Docker/Podman):
 #   echo "NOADS_PASSWORD=secret" > noads.env
+#   echo "UPSTREAM_DNS=cloudflare" >> noads.env  # cloudflare, quad9, google, or custom
 #   podman run -d --name noads -p 53:53/udp -p 53:53/tcp -p 8053:8053 \
 #     -v noads-data:/var/lib/coredns/noads --env-file noads.env noads:latest
 #
@@ -52,6 +53,9 @@ RUN apk add --no-cache ca-certificates tzdata
 COPY --from=builder /build/coredns /usr/local/bin/coredns
 COPY --from=builder /build/noads-builder /usr/local/bin/noads-builder
 COPY contrib/docker/Corefile /etc/coredns/Corefile
+COPY contrib/docker/upstream_primary.conf /etc/coredns/upstream_primary.conf
+COPY contrib/docker/upstream_secondary.conf /etc/coredns/upstream_secondary.conf
+COPY contrib/docker/hosts /etc/coredns/hosts
 COPY contrib/docker/entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh /usr/local/bin/coredns /usr/local/bin/noads-builder && \
@@ -59,6 +63,6 @@ RUN chmod +x /entrypoint.sh /usr/local/bin/coredns /usr/local/bin/noads-builder 
 
 VOLUME ["/var/lib/coredns/noads"]
 
-EXPOSE 53/udp 53/tcp 8053/tcp
+EXPOSE 53/udp 53/tcp 8053/tcp 9153/tcp
 
 ENTRYPOINT ["/entrypoint.sh"]
