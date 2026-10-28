@@ -1,0 +1,5 @@
+.git
+.gograph
+cover.out
+dist/
+cmd/builder/builder

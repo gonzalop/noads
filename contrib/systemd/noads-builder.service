@@ -22,6 +22,17 @@ ExecStart=/usr/local/bin/noads-builder \
 # blocklists.json. Until that file exists, the built-in defaults are used,
 # or the -url flags if you add them in a drop-in:
 #   -url https://example.com/list1.txt -url https://example.com/list2.txt
+#
+# Web UI Password:
+# To set an optional password for the noads web UI, add it to your CoreDNS service
+# (e.g. systemctl edit coredns.service):
+#   [Service]
+#   # Using systemd credentials (recommended):
+#   LoadCredential=noads_password:/etc/coredns/noads_password
+#   # Or directly:
+#   # SetCredential=noads_password:your-secret-password
+#   # Or via environment variable:
+#   # Environment="NOADS_PASSWORD=your-secret-password"
 
 # Hardening
 NoNewPrivileges=yes

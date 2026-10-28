@@ -16,6 +16,9 @@ async function api(method, path, body) {
   } catch (e) {
     return { ok: false, status: 0, data: { error: "Could not reach CoreDNS. Is it running?" } };
   }
+  if (res.status === 401 && path !== "/api/login" && path !== "/api/auth") {
+    showLogin();
+  }
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty or non-JSON body */ }
   return { ok: res.ok, status: res.status, data };
@@ -1190,16 +1193,93 @@ $("recent-clear").addEventListener("click", async () => {
   refreshRecent(); // sees the new clear_id and empties the table
 });
 
+let authRequired = false;
+let authenticated = true;
+const loginDialog = $("login-dialog");
+
+if (loginDialog) {
+  loginDialog.addEventListener("cancel", (e) => {
+    if (authRequired && !authenticated) {
+      e.preventDefault();
+    }
+  });
+}
+
+function showLogin() {
+  authenticated = false;
+  $("logout-btn").hidden = true;
+  $("login-password").value = "";
+  $("login-msg").textContent = "";
+  if (loginDialog && !loginDialog.open) {
+    loginDialog.showModal();
+  }
+  $("login-password").focus();
+}
+
+async function checkAuth() {
+  const { ok, data } = await api("GET", "/api/auth");
+  if (ok && data) {
+    authRequired = data.auth_required;
+    authenticated = data.authenticated;
+    if (authRequired) {
+      if (!authenticated) {
+        showLogin();
+        return false;
+      }
+      $("logout-btn").hidden = false;
+    } else {
+      $("logout-btn").hidden = true;
+    }
+  }
+  return true;
+}
+
+$("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const password = $("login-password").value;
+  const msg = $("login-msg");
+  msg.textContent = "";
+  const { ok, data } = await api("POST", "/api/login", { password });
+  if (ok) {
+    authenticated = true;
+    if (loginDialog && loginDialog.open) loginDialog.close();
+    $("logout-btn").hidden = false;
+    startApp();
+  } else {
+    msg.textContent = (data && data.error) || "Invalid password";
+    $("login-password").focus();
+  }
+});
+
+$("logout-btn").addEventListener("click", async () => {
+  await api("POST", "/api/logout");
+  showLogin();
+});
+
 function tick() {
-  if (document.hidden) return; // nothing to update while the tab is in the background
+  if (document.hidden || (authRequired && !authenticated)) return;
   refreshStatus();
   refreshRecent();
 }
 
 document.addEventListener("visibilitychange", tick);
 
-Object.values(editors).forEach(loadList);
-loadBlocklists();
-// Status first, so recent rows can show source names.
-refreshStatus().finally(refreshRecent);
-setInterval(tick, 5000);
+let appStarted = false;
+function startApp() {
+  if (appStarted) {
+    refreshStatus().finally(refreshRecent);
+    return;
+  }
+  appStarted = true;
+  Object.values(editors).forEach(loadList);
+  loadBlocklists();
+  // Status first, so recent rows can show source names.
+  refreshStatus().finally(refreshRecent);
+  setInterval(tick, 5000);
+}
+
+checkAuth().then((authed) => {
+  if (authed) {
+    startApp();
+  }
+});

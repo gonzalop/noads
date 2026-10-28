@@ -3,7 +3,10 @@ package noads
 import (
 	"bufio"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -44,13 +47,39 @@ type webUI struct {
 	startedAt time.Time
 	hosts     map[string]bool // host names accepted besides IPs and localhost
 
+	password string // if non-empty, requires authentication
+	authKey  []byte // secret key for signing session tokens
+
 	mu       sync.Mutex    // serializes changes to the files the UI writes
 	checking chan struct{} // holds a token while a blocklist is checked
 	srv      *http.Server
 }
 
+var (
+	processAuthKeyOnce sync.Once
+	processAuthKey     []byte
+)
+
+func getProcessAuthKey() []byte {
+	processAuthKeyOnce.Do(func() {
+		processAuthKey = make([]byte, 32)
+		if _, err := rand.Read(processAuthKey); err != nil {
+			panic("failed to generate auth key: " + err.Error())
+		}
+	})
+	return processAuthKey
+}
+
 func newWebUI(na *NoAds, dir string) *webUI {
-	u := &webUI{na: na, dir: dir, startedAt: time.Now().Round(0), hosts: map[string]bool{"localhost": true}, checking: make(chan struct{}, 1)}
+	u := &webUI{
+		na:        na,
+		dir:       dir,
+		startedAt: time.Now().Round(0),
+		hosts:     map[string]bool{"localhost": true},
+		checking:  make(chan struct{}, 1),
+		password:  loadPassword(),
+		authKey:   getProcessAuthKey(),
+	}
 	if hn, err := os.Hostname(); err == nil {
 		hn = strings.ToLower(hn)
 		u.hosts[hn] = true
@@ -100,26 +129,175 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// loadPassword resolves the web UI password using the following precedence:
+// 1. $CREDENTIALS_DIRECTORY/noads_password (systemd LoadCredential/SetCredential)
+// 2. $NOADS_PASSWORD_FILE (custom secret file path)
+// 3. /run/secrets/noads_password (Docker/Podman secret mount)
+// 4. $NOADS_PASSWORD (environment variable, e.g. from container --env-file)
+// Returns empty string if no password is configured.
+func loadPassword() string {
+	if credDir := os.Getenv("CREDENTIALS_DIRECTORY"); credDir != "" {
+		if pw, err := readSecretFile(filepath.Join(credDir, "noads_password")); err == nil && pw != "" {
+			return pw
+		}
+	}
+	if path := os.Getenv("NOADS_PASSWORD_FILE"); path != "" {
+		if pw, err := readSecretFile(path); err == nil && pw != "" {
+			return pw
+		}
+	}
+	if pw, err := readSecretFile("/run/secrets/noads_password"); err == nil && pw != "" {
+		return pw
+	}
+	if pw := strings.TrimRight(os.Getenv("NOADS_PASSWORD"), "\r\n"); pw != "" {
+		return pw
+	}
+	return ""
+}
+
+func readSecretFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(data), "\r\n"), nil
+}
+
+const (
+	sessionCookieName = "noads_session"
+	sessionDuration   = 7 * 24 * time.Hour
+)
+
+func (u *webUI) signSession(expiry int64) string {
+	mac := hmac.New(sha256.New, u.authKey)
+	fmt.Fprintf(mac, "%d:%s", expiry, u.password)
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (u *webUI) verifySession(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 2 {
+		return false
+	}
+	exp, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return false
+	}
+	if time.Now().Unix() > exp {
+		return false
+	}
+	sig, err := hex.DecodeString(parts[1])
+	if err != nil {
+		return false
+	}
+	expectedHex := u.signSession(exp)
+	expectedSig, err := hex.DecodeString(expectedHex)
+	if err != nil {
+		return false
+	}
+	return hmac.Equal(sig, expectedSig)
+}
+
+func (u *webUI) isAuthenticated(r *http.Request) bool {
+	if u.password == "" {
+		return true
+	}
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return false
+	}
+	return u.verifySession(c.Value)
+}
+
+func (u *webUI) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !u.isAuthenticated(r) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+type authResponse struct {
+	AuthRequired  bool `json:"auth_required"`
+	Authenticated bool `json:"authenticated"`
+}
+
+func (u *webUI) handleAuth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, authResponse{
+		AuthRequired:  u.password != "",
+		Authenticated: u.isAuthenticated(r),
+	})
+}
+
+type loginRequest struct {
+	Password string `json:"password"`
+}
+
+func (u *webUI) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if u.password == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	var req loginRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(u.password)) != 1 {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid password"})
+		return
+	}
+	expiry := time.Now().Add(sessionDuration).Unix()
+	token := fmt.Sprintf("%d.%s", expiry, u.signSession(expiry))
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(sessionDuration.Seconds()),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (u *webUI) handleLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (u *webUI) handler() http.Handler {
 	static, _ := fs.Sub(uiFiles, "ui")
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(static))
-	mux.HandleFunc("GET /api/status", u.handleStatus)
-	mux.HandleFunc("GET /api/lists/{list}", u.handleGetList)
-	mux.HandleFunc("PUT /api/lists/{list}", u.handlePutList)
-	mux.HandleFunc("POST /api/rebuild", u.handleRebuild)
-	mux.HandleFunc("GET /api/blocklists", u.handleGetBlocklists)
-	mux.HandleFunc("GET /api/blocklists/suggested", u.handleSuggestedBlocklists)
-	mux.HandleFunc("PUT /api/blocklists", u.handlePutBlocklists)
-	mux.HandleFunc("POST /api/blocklists/check", u.handleCheckBlocklist)
-	mux.HandleFunc("POST /api/pause", u.handlePause)
-	mux.HandleFunc("POST /api/sources", u.handleCreateSource)
-	mux.HandleFunc("POST /api/sources/{source}", u.handleSource)
-	mux.HandleFunc("DELETE /api/sources/{source}", u.handleDeleteSource)
-	mux.HandleFunc("PUT /api/sources/{source}/schedule", u.handleSchedule)
-	mux.HandleFunc("GET /api/check", u.handleCheck)
-	mux.HandleFunc("GET /api/recent", u.handleRecent)
-	mux.HandleFunc("POST /api/recent/clear", u.handleClearRecent)
+	mux.HandleFunc("GET /api/auth", u.handleAuth)
+	mux.HandleFunc("POST /api/login", u.handleLogin)
+	mux.HandleFunc("POST /api/logout", u.handleLogout)
+	mux.HandleFunc("GET /api/status", u.requireAuth(u.handleStatus))
+	mux.HandleFunc("GET /api/lists/{list}", u.requireAuth(u.handleGetList))
+	mux.HandleFunc("PUT /api/lists/{list}", u.requireAuth(u.handlePutList))
+	mux.HandleFunc("POST /api/rebuild", u.requireAuth(u.handleRebuild))
+	mux.HandleFunc("GET /api/blocklists", u.requireAuth(u.handleGetBlocklists))
+	mux.HandleFunc("GET /api/blocklists/suggested", u.requireAuth(u.handleSuggestedBlocklists))
+	mux.HandleFunc("PUT /api/blocklists", u.requireAuth(u.handlePutBlocklists))
+	mux.HandleFunc("POST /api/blocklists/check", u.requireAuth(u.handleCheckBlocklist))
+	mux.HandleFunc("POST /api/pause", u.requireAuth(u.handlePause))
+	mux.HandleFunc("POST /api/sources", u.requireAuth(u.handleCreateSource))
+	mux.HandleFunc("POST /api/sources/{source}", u.requireAuth(u.handleSource))
+	mux.HandleFunc("DELETE /api/sources/{source}", u.requireAuth(u.handleDeleteSource))
+	mux.HandleFunc("PUT /api/sources/{source}/schedule", u.requireAuth(u.handleSchedule))
+	mux.HandleFunc("GET /api/check", u.requireAuth(u.handleCheck))
+	mux.HandleFunc("GET /api/recent", u.requireAuth(u.handleRecent))
+	mux.HandleFunc("POST /api/recent/clear", u.requireAuth(u.handleClearRecent))
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
 }

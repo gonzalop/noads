@@ -47,6 +47,11 @@ if [ "$1" = "--diff" ]; then
 	if [ ! -e "$STATE/rebuild.request" ]; then
 		echo "+ $STATE/rebuild.request will be created"
 	fi
+	if [ -f "/etc/coredns/noads_password" ]; then
+		echo "✓ Web UI password file /etc/coredns/noads_password exists"
+	else
+		echo "• Web UI password is not configured (/etc/coredns/noads_password does not exist)"
+	fi
 	if command -v systemctl >/dev/null 2>&1; then
 		if ! systemctl is-enabled --quiet noads-builder.timer 2>/dev/null; then
 			echo "• noads-builder.timer is not enabled: no scheduled rebuilds"
@@ -127,6 +132,46 @@ if command -v systemctl >/dev/null 2>&1; then
 		echo "ℹ  Rebuild on request is not enabled. Enable with: systemctl enable --now noads-builder.path"
 	fi
 	echo "ℹ  To build now: systemctl start noads-builder.service"
+fi
+
+# 5. Password configuration check & guidance
+PW_FILE="/etc/coredns/noads_password"
+pw_configured=0
+if command -v systemctl >/dev/null 2>&1; then
+	svc_cat=$(systemctl cat coredns.service 2>/dev/null || true)
+	if echo "$svc_cat" | grep -q "LoadCredential=noads_password"; then
+		echo "✓ Web UI password configured in coredns.service (LoadCredential)"
+		pw_configured=1
+	elif echo "$svc_cat" | grep -q "SetCredential=noads_password"; then
+		echo "✓ Web UI password configured in coredns.service (SetCredential)"
+		pw_configured=1
+	elif echo "$svc_cat" | grep -q "NOADS_PASSWORD"; then
+		echo "✓ Web UI password configured in coredns.service (Environment)"
+		pw_configured=1
+	fi
+fi
+
+if [ -f "$PW_FILE" ]; then
+	perms=$(stat -c "%a" "$PW_FILE" 2>/dev/null || true)
+	case "$perms" in
+		*77|*66|*44|*7|*6|*4)
+			echo "⚠  $PW_FILE is readable by other users (mode $perms). Recommend: chmod 0600 $PW_FILE"
+			;;
+	esac
+	if [ "$pw_configured" -eq 0 ]; then
+		echo "ℹ  $PW_FILE exists, but coredns.service is not configured to load it."
+		echo "   Enable it with: systemctl edit coredns.service"
+		echo "     [Service]"
+		echo "     LoadCredential=noads_password:$PW_FILE"
+	fi
+elif [ "$pw_configured" -eq 0 ]; then
+	echo "ℹ  Web UI password is not configured (open access)."
+	echo "   To protect the web UI with a password:"
+	echo "     1. install -d -m 0755 /etc/coredns"
+	echo "     2. echo \"your-secret\" > $PW_FILE && chmod 0600 $PW_FILE"
+	echo "     3. systemctl edit coredns.service"
+	echo "        [Service]"
+	echo "        LoadCredential=noads_password:$PW_FILE"
 fi
 
 echo "Done."

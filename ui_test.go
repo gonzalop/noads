@@ -3,6 +3,7 @@ package noads
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -557,5 +558,126 @@ func TestUIStaleSourceAfterIDReuse(t *testing.T) {
 	}
 	if _, err := os.Stat(listPath(u.dir, u.na.src.get(again.ID))); err != nil {
 		t.Errorf("new list's file: %v", err)
+	}
+}
+
+func TestLoadPassword(t *testing.T) {
+	// Clean environment
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	t.Setenv("NOADS_PASSWORD_FILE", "")
+	t.Setenv("NOADS_PASSWORD", "")
+
+	if pw := loadPassword(); pw != "" {
+		t.Fatalf("expected empty password, got %q", pw)
+	}
+
+	// 1. Env variable with trailing newline
+	t.Setenv("NOADS_PASSWORD", "env-secret\n")
+	if pw := loadPassword(); pw != "env-secret" {
+		t.Fatalf("expected env-secret, got %q", pw)
+	}
+
+	// 2. Secret file overrides env var
+	f := filepath.Join(t.TempDir(), "pwfile")
+	os.WriteFile(f, []byte("file-secret\r\n"), 0600)
+	t.Setenv("NOADS_PASSWORD_FILE", f)
+	if pw := loadPassword(); pw != "file-secret" {
+		t.Fatalf("expected file-secret, got %q", pw)
+	}
+
+	// 3. Systemd credential overrides secret file
+	credDir := t.TempDir()
+	os.WriteFile(filepath.Join(credDir, "noads_password"), []byte("cred-secret\n"), 0600)
+	t.Setenv("CREDENTIALS_DIRECTORY", credDir)
+	if pw := loadPassword(); pw != "cred-secret" {
+		t.Fatalf("expected cred-secret, got %q", pw)
+	}
+}
+
+func TestUIAuth(t *testing.T) {
+	u, h := newTestUI(t)
+
+	// Without password: auth is not required
+	w := do(h, http.MethodGet, "/api/auth", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("auth check: %d", w.Code)
+	}
+	var a authResponse
+	json.Unmarshal(w.Body.Bytes(), &a)
+	if a.AuthRequired || !a.Authenticated {
+		t.Errorf("expected no auth required, got %+v", a)
+	}
+
+	// Now configure a password
+	u.password = "my-secret"
+
+	// Unauthenticated checks
+	w = do(h, http.MethodGet, "/api/auth", "")
+	json.Unmarshal(w.Body.Bytes(), &a)
+	if !a.AuthRequired || a.Authenticated {
+		t.Errorf("expected auth required and not authenticated, got %+v", a)
+	}
+	if w := do(h, http.MethodGet, "/api/status", ""); w.Code != http.StatusUnauthorized {
+		t.Errorf("status without cookie: got %d, want 401", w.Code)
+	}
+	if w := do(h, http.MethodPut, "/api/lists/blocked", `{"content":"a.com","version":"1"}`); w.Code != http.StatusUnauthorized {
+		t.Errorf("put without cookie: got %d, want 401", w.Code)
+	}
+
+	// Login with invalid password
+	if w := do(h, http.MethodPost, "/api/login", `{"password":"wrong"}`); w.Code != http.StatusUnauthorized {
+		t.Errorf("login wrong: got %d, want 401", w.Code)
+	}
+
+	// Login with correct password
+	w = do(h, http.MethodPost, "/api/login", `{"password":"my-secret"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("login ok: got %d, want 200", w.Code)
+	}
+	cookie := w.Result().Header.Get("Set-Cookie")
+	if !strings.Contains(cookie, sessionCookieName+"=") {
+		t.Fatalf("expected %s in Set-Cookie, got %q", sessionCookieName, cookie)
+	}
+
+	// Extract cookie value
+	rawCookie := strings.Split(strings.Split(cookie, ";")[0], "=")[1]
+
+	// Send authenticated request
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8053/api/status", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: rawCookie})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("authenticated status: got %d, want 200", rec.Code)
+	}
+
+	// Tampered cookie fails
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8053/api/status", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: rawCookie + "bad"})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("tampered cookie: got %d, want 401", rec.Code)
+	}
+
+	// Expired cookie fails
+	pastExp := time.Now().Add(-time.Hour).Unix()
+	pastToken := fmt.Sprintf("%d.%s", pastExp, u.signSession(pastExp))
+	req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8053/api/status", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: pastToken})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("expired cookie: got %d, want 401", rec.Code)
+	}
+
+	// Logout clears cookie
+	w = do(h, http.MethodPost, "/api/logout", "")
+	if w.Code != http.StatusOK {
+		t.Errorf("logout: got %d, want 200", w.Code)
+	}
+	clearedCookie := w.Result().Header.Get("Set-Cookie")
+	if !strings.Contains(clearedCookie, "Max-Age=0") && !strings.Contains(clearedCookie, "Max-Age=-1") {
+		t.Errorf("expected cleared cookie, got %q", clearedCookie)
 	}
 }

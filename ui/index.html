@@ -100,7 +100,7 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 .new-list { padding-top: 10px; border-top: 1px solid var(--line); }
 .new-list input { flex: 1; min-width: 180px; }
 select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
-input[type=text], textarea { font: inherit; color: var(--fg); background: var(--bg);
+input[type=text], input[type=password], textarea { font: inherit; color: var(--fg); background: var(--bg);
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
 input[type=text] { flex: 1; min-width: 200px; }
 textarea { width: 100%; min-height: 200px; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; resize: vertical; }
@@ -159,8 +159,24 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
       </div>
       <button id="header-resume" hidden>Resume all</button>
       <button id="check-open" title="Check a domain (/)">Check a domain</button>
+      <button id="logout-btn" title="Log out" hidden>Log out</button>
     </div>
   </header>
+
+  <dialog id="login-dialog" aria-labelledby="login-title">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 id="login-title" style="margin:0">Log in to noads</h2>
+    </div>
+    <form id="login-form">
+      <div style="margin-bottom:12px">
+        <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" style="width:100%" autofocus>
+      </div>
+      <div class="row" style="justify-content:flex-end">
+        <button class="primary" type="submit">Log in</button>
+      </div>
+      <div id="login-msg" class="msg bad"></div>
+    </form>
+  </dialog>
 
   <dialog id="check-dialog" aria-labelledby="check-title">
     <div class="row" style="justify-content:space-between;margin-bottom:12px">

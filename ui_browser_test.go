@@ -660,3 +660,44 @@ func TestBrowserSuggestedBlocklists(t *testing.T) {
 	want(t, out, "saveDisabledAfter", "false")
 	want(t, out, "dialogClosed", "true")
 }
+
+func TestBrowserAuth(t *testing.T) {
+	e := newBrowserEnv(t, func(e *browserEnv) {
+		t.Setenv("NOADS_PASSWORD", "testpass")
+	})
+	out := e.run(`
+    // On load, login dialog is open and logout button is hidden
+    out.dialogOpen = document.getElementById("login-dialog").open.toString();
+    out.logoutHidden = document.getElementById("logout-btn").hidden.toString();
+
+    // Bad password fails
+    document.getElementById("login-password").value = "wrongpass";
+    document.getElementById("login-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await sleep(300);
+    out.badMsg = text("#login-msg");
+    out.stillOpen = document.getElementById("login-dialog").open.toString();
+
+    // Correct password logs in
+    document.getElementById("login-password").value = "testpass";
+    document.getElementById("login-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await sleep(400);
+    out.loggedInOpen = document.getElementById("login-dialog").open.toString();
+    out.logoutVisible = (!document.getElementById("logout-btn").hidden).toString();
+    out.statePill = text("#state");
+
+    // Click logout
+    click("#logout-btn");
+    await sleep(300);
+    out.afterLogoutOpen = document.getElementById("login-dialog").open.toString();
+    out.afterLogoutHidden = document.getElementById("logout-btn").hidden.toString();
+`, "", 5*time.Second)
+	want(t, out, "dialogOpen", "true")
+	want(t, out, "logoutHidden", "true")
+	want(t, out, "badMsg", "invalid password")
+	want(t, out, "stillOpen", "true")
+	want(t, out, "loggedInOpen", "false")
+	want(t, out, "logoutVisible", "true")
+	want(t, out, "statePill", "Blocking")
+	want(t, out, "afterLogoutOpen", "true")
+	want(t, out, "afterLogoutHidden", "true")
+}

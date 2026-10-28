@@ -77,6 +77,29 @@ sudo systemctl start noads-builder.service   # optional: build once now
 
 `install.sh` also starts the timer and path units if they are enabled (enabling alone only starts them at the next boot), and creates an empty `rebuild.request` so the first rebuild request is not missed. It overwrites the units on every run, so put local changes (extra `-url` flags, different paths) in a drop-in with `systemctl edit noads-builder.service` instead of editing the unit (to override `ExecStart`, add an empty `ExecStart=` line before the new one). Combine it with `reload` in the `Corefile` (see below) so CoreDNS picks up the new file without a restart.
 
+### Running with Podman or Docker
+
+A multi-stage `Containerfile` (also symlinked as `Dockerfile`) packages CoreDNS with the `noads` plugin, the `noads-builder` tool, a default `Corefile` listening on `:8053`, and an entrypoint script that handles initial bootstrap, periodic updates, and UI rebuild requests:
+
+```bash
+# Build the container
+podman build -t noads .
+
+# Run with persistent volume for blocklists and settings
+podman run -d --name noads \
+  -p 53:53/udp -p 53:53/tcp \
+  -p 8053:8053 \
+  -v noads-data:/var/lib/coredns/noads \
+  --env-file noads.env \
+  noads:latest
+```
+
+Example `noads.env`:
+```env
+NOADS_PASSWORD=your-secret-password
+REBUILD_INTERVAL=604800  # seconds between periodic rebuilds (default: 7 days; 0 to disable)
+```
+
 ## Configuration
 
 To use `noads`, you need to add it to the `plugin.cfg` file in the CoreDNS source code, and then recompile CoreDNS.
@@ -126,7 +149,26 @@ With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a 
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
 
-There is no login. Anyone who can reach the address can change your blocklist, pause blocking, and make CoreDNS download any http(s) URL on your network or the internet through the list check, so keep the default loopback address (use an SSH tunnel to reach it remotely) unless you trust your network; CoreDNS logs a warning when it listens elsewhere. Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
+#### Authentication
+
+Password authentication is optional. If configured, visiting the web UI presents a login prompt and protects all API endpoints using an `HttpOnly`, `SameSite=Lax` session cookie.
+
+The password is read at startup from the first source that is present:
+1. **Systemd credential**: `$CREDENTIALS_DIRECTORY/noads_password` (set via `LoadCredential=noads_password:/path/to/secret` or `SetCredential=noads_password:...` in your systemd service override).
+2. **Secret file**: Path specified in the `NOADS_PASSWORD_FILE` environment variable.
+3. **Container secret**: `/run/secrets/noads_password` (standard Docker/Podman secret mount).
+4. **Environment variable**: `NOADS_PASSWORD` (e.g. from an env file: `--env-file .env`).
+
+For systemd installations, configure it with `sudo systemctl edit coredns.service`:
+
+```ini
+[Service]
+LoadCredential=noads_password:/etc/coredns/noads_password
+```
+
+If none of these are present, authentication is disabled (convenient when running behind an authenticating reverse proxy or restricted to `127.0.0.1`).
+
+Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
 
 Example:
 

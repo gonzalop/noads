@@ -1,0 +1,10 @@
+. {
+    noads /var/lib/coredns/noads {
+        reload 1m
+        ui 0.0.0.0:8053
+    }
+    forward . 1.1.1.1 1.0.0.1
+    cache 30
+    log
+    errors
+}
