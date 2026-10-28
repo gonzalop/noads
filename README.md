@@ -205,7 +205,15 @@ The password is read at startup from the first source that is present:
 3. **Container secret**: `/run/secrets/noads_password` (standard Docker/Podman secret mount).
 4. **Environment variable**: `NOADS_PASSWORD` (e.g. from an env file: `--env-file .env`).
 
-For systemd installations, configure it with `sudo systemctl edit coredns.service`:
+For systemd bare-metal installations, create the secret file with restrictive permissions (`0600`):
+
+```bash
+sudo install -d -m 0755 /etc/coredns
+sudo install -m 0600 /dev/null /etc/coredns/noads_password
+echo "your-secret-password" | sudo tee /etc/coredns/noads_password
+```
+
+And load it via `sudo systemctl edit coredns.service`:
 
 ```ini
 [Service]

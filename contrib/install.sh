@@ -259,8 +259,9 @@ if [ "$TARGET_MODE" = "container" ]; then
 		env_src="$DIR/noads.env.example"
 		[ ! -f "$env_src" ] && env_src="$DIR/systemd/noads.env.example"
 		if [ -f "$env_src" ]; then
-			cp "$env_src" "$ENV_FILE"
+			install -m 0600 "$env_src" "$ENV_FILE"
 		else
+			install -m 0600 /dev/null "$ENV_FILE"
 			cat << 'EOF' > "$ENV_FILE"
 # /etc/coredns/noads.env - Configuration for noads container
 NOADS_PASSWORD=
@@ -278,7 +279,6 @@ EOF
 				echo "✓ Migrated password from $PW_FILE into $ENV_FILE"
 			fi
 		fi
-		chmod 0600 "$ENV_FILE"
 		echo "✓ Created $ENV_FILE (mode 0600)"
 	else
 		echo "✓ Kept existing configuration $ENV_FILE"
@@ -307,8 +307,14 @@ EOF
 
 	echo ""
 	echo "Container installation complete."
-	echo "Edit $ENV_FILE to configure upstreams or passwords, then restart with:"
-	echo "  systemctl restart noads-container.service"
+	if grep -E -q '^NOADS_PASSWORD=..*' "$ENV_FILE" 2>/dev/null; then
+		echo "✓ Web UI password configured in $ENV_FILE"
+	else
+		echo "ℹ  Web UI password is not configured in $ENV_FILE (open access)."
+		echo "   To set a password, edit $ENV_FILE (mode 0600):"
+		echo "     NOADS_PASSWORD=your-secret"
+		echo "   and restart: systemctl restart noads-container.service"
+	fi
 	echo "To switch back to bare-metal anytime: ./install.sh --bare-metal"
 	exit 0
 fi
@@ -424,7 +430,7 @@ elif [ "$pw_configured" -eq 0 ]; then
 	echo "ℹ  Web UI password is not configured (open access)."
 	echo "   To protect the web UI with a password:"
 	echo "     1. install -d -m 0755 /etc/coredns"
-	echo "     2. echo \"your-secret\" > $PW_FILE && chmod 0600 $PW_FILE"
+	echo "     2. install -m 0600 /dev/null $PW_FILE && echo \"your-secret\" > $PW_FILE"
 	echo "     3. systemctl edit coredns.service"
 	echo "        [Service]"
 	echo "        LoadCredential=noads_password:$PW_FILE"
