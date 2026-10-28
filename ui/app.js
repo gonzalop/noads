@@ -921,52 +921,80 @@ function sourceLabel(id) {
   return src ? src.name : id;
 }
 
+const copyIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
+const checkIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>';
+
 function recentRow(e) {
   const tr = document.createElement("tr");
   const name = e.name.replace(/\.$/, "");
-  const cells = [
-    [new Date(e.time).toLocaleTimeString(), ""],
-    [name, "name"],
-    [e.type, "hide-sm"],
-    [e.client, "hide-sm"],
-    [sourceLabel(e.source), "hide-sm"],
-  ];
-  for (const [text, cls] of cells) {
+  const when = new Date(e.time);
+  tr.dataset.key = [name, e.client, e.source].join("|");
+  tr.dataset.time = String(when.getTime());
+  tr.dataset.types = e.type;
+  const cell = (cls, text) => {
     const td = document.createElement("td");
-    if (cls === "name") {
-      // A link rather than a button, so its text can be selected.
-      const link = document.createElement("a");
-      link.href = "#check";
-      link.className = "link";
-      link.title = "Check " + text;
-      link.textContent = text;
-      link.addEventListener("click", (ev) => { ev.preventDefault(); checkDomain(text); });
-      td.append(link);
-    } else {
-      td.textContent = text;
-    }
-    if (cls) td.className = cls;
+    td.className = cls;
+    if (text !== undefined) td.textContent = text;
     tr.append(td);
-  }
-  const td = document.createElement("td");
+    return td;
+  };
+
+  cell("time", when.toLocaleTimeString()).title = when.toLocaleString();
+
+  // A link rather than a button, so its text can be selected.
+  const link = document.createElement("a");
+  link.href = "#check";
+  link.className = "link";
+  link.title = "Check " + name;
+  link.textContent = name;
+  link.addEventListener("click", (ev) => { ev.preventDefault(); checkDomain(name); });
+  cell("name").append(link);
+
+  cell("type hide-sm", e.type);
+  cell("client hide-sm", e.client);
+
+  const src = document.createElement("span");
+  src.className = e.source === "lists" ? "src" : "src custom";
+  src.textContent = sourceLabel(e.source);
+  cell("hide-sm").append(src);
+
   const btn = document.createElement("button");
-  btn.textContent = "Copy";
+  btn.className = "icon-btn";
+  btn.title = "Copy " + name;
+  btn.setAttribute("aria-label", "Copy " + name);
+  btn.innerHTML = copyIcon;
   btn.addEventListener("click", async () => {
     if (await copyText(name)) {
-      btn.textContent = "Copied";
+      btn.innerHTML = checkIcon;
     } else {
       // Leave the name selected so the user can copy it by hand.
       const range = document.createRange();
-      range.selectNodeContents(tr.querySelector(".name"));
+      range.selectNodeContents(link);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
       btn.textContent = "Ctrl+C to copy";
     }
-    setTimeout(() => { btn.textContent = "Copy"; }, 2000);
+    btn.classList.add("done");
+    setTimeout(() => { btn.innerHTML = copyIcon; btn.classList.remove("done"); }, 2000);
   });
-  td.append(btn);
-  tr.append(td);
+  cell("act").append(btn);
   return tr;
+}
+
+// mergeInto adds e's record type to row tr when e is the same lookup in
+// another type (e.g. A then AAAA) made at about the same time, and reports
+// whether it did. Clients usually ask for both at once.
+function mergeInto(tr, e) {
+  if (!tr) return false;
+  const key = [e.name.replace(/\.$/, ""), e.client, e.source].join("|");
+  const types = tr.dataset.types.split(", ");
+  if (tr.dataset.key !== key || types.includes(e.type)) return false;
+  if (Math.abs(new Date(e.time).getTime() - Number(tr.dataset.time)) > 2000) return false;
+  types.push(e.type);
+  types.sort();
+  tr.dataset.types = types.join(", ");
+  tr.querySelector("td.type").textContent = tr.dataset.types;
+  return true;
 }
 
 // refreshRecent runs loadRecent, one call at a time: two at once would ask
@@ -1009,12 +1037,18 @@ async function loadRecent() {
     $("unseen").hidden = false;
   }
   if (data.entries.length) {
-    const rows = document.createDocumentFragment();
-    for (const e of data.entries) {
-      const tr = recentRow(e);
-      if (!first) tr.className = "new";
-      rows.append(tr);
+    // Entries come newest first; walk them oldest first so each one can
+    // join the row just above it, starting with the current top row.
+    const added = [];
+    let top = body.firstElementChild;
+    for (const e of [...data.entries].reverse()) {
+      if (mergeInto(top, e)) continue;
+      top = recentRow(e);
+      if (!first) top.className = "new";
+      added.push(top);
     }
+    const rows = document.createDocumentFragment();
+    rows.append(...added.reverse());
     // Keep what the user is looking at in place if they scrolled down.
     const box = body.closest(".scroll");
     const before = box.scrollHeight;
