@@ -212,7 +212,8 @@ func (b *Builder) resolve(bn *builderNode, inBlocked bool) bool {
 
 // pack recursively transforms the temporary builder tree into a compact linear structure.
 // It pre-allocates contiguous space for children to ensure they can be accessed
-// using a starting index and a length, without an indirection table.
+// using a starting index and a length without an indirection table, and deduplicates
+// labels in the global Labels array.
 func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie, labelOffsets map[string]uint32) {
 	if len(bn.children) == 0 {
 		return
