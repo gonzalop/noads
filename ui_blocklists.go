@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gonzalop/noads/blocklists"
-	"github.com/gonzalop/noads/trie"
+	"github.com/gonzalop/noads/internal/blocklists"
+	"github.com/gonzalop/noads/internal/trie"
 )
 
 const (

@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/gonzalop/noads/trie"
+	"github.com/gonzalop/noads/internal/trie"
 )
 
 // Files in the blocklist directory besides baddomains.bin.

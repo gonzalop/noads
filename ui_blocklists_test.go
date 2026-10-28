@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gonzalop/noads/blocklists"
+	"github.com/gonzalop/noads/internal/blocklists"
 )
 
 func TestUIBlocklistsRoundTrip(t *testing.T) {

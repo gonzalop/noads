@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/coredns/coredns/plugin/pkg/reuseport"
-	"github.com/gonzalop/noads/trie"
+	"github.com/gonzalop/noads/internal/trie"
 	"github.com/miekg/dns"
 )
 

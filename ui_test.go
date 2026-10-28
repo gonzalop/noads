@@ -16,7 +16,7 @@ import (
 	"github.com/coredns/caddy"
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
 	"github.com/coredns/coredns/plugin/test"
-	"github.com/gonzalop/noads/trie"
+	"github.com/gonzalop/noads/internal/trie"
 	"github.com/miekg/dns"
 )
 

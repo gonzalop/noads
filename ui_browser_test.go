@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gonzalop/noads/blocklists"
+	"github.com/gonzalop/noads/internal/blocklists"
 	"github.com/miekg/dns"
 )
 

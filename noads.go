@@ -14,7 +14,7 @@ import (
 
 	"github.com/coredns/coredns/plugin"
 	clog "github.com/coredns/coredns/plugin/pkg/log"
-	"github.com/gonzalop/noads/trie"
+	"github.com/gonzalop/noads/internal/trie"
 	"github.com/miekg/dns"
 )
 

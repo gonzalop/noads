@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gonzalop/noads/blocklists"
-	"github.com/gonzalop/noads/trie"
+	"github.com/gonzalop/noads/internal/blocklists"
+	"github.com/gonzalop/noads/internal/trie"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
