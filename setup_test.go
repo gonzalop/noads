@@ -29,6 +29,30 @@ func TestSetup(t *testing.T) {
 		{false, `noads {
 			reload 30s
 		}`},
+		{false, `noads {
+			ttl 15
+		}`},
+		{false, `noads {
+			ttl 30s
+		}`},
+		{false, `noads {
+			ttl 0
+		}`},
+		{true, `noads {
+			ttl
+		}`},
+		{true, `noads {
+			ttl -5
+		}`},
+		{true, `noads {
+			ttl -5s
+		}`},
+		{true, `noads {
+			ttl invalid
+		}`},
+		{true, `noads {
+			ttl 10 20
+		}`},
 		{true, `noads {
 			reload
 		}`},
@@ -66,5 +90,29 @@ func TestFailedReloadStopsNewInstances(t *testing.T) {
 
 	if stopped["old"] || !stopped["new1"] || !stopped["new2"] {
 		t.Errorf("stopped = %v, want new1 and new2 only", stopped)
+	}
+}
+
+func TestSetupTTL(t *testing.T) {
+	tests := []struct {
+		input   string
+		wantTTL uint32
+	}{
+		{"noads", defaultTTL},
+		{"noads {\n ttl 15\n}", 15},
+		{"noads {\n ttl 2m\n}", 120},
+		{"noads {\n ttl 0\n}", 0},
+	}
+	for _, tt := range tests {
+		c := caddy.NewTestController("dns", tt.input)
+		c.Next()
+		na, _, _, err := parseNoAds(c)
+		if err != nil {
+			t.Errorf("%q: unexpected error: %v", tt.input, err)
+			continue
+		}
+		if na.ttl != tt.wantTTL {
+			t.Errorf("%q: na.ttl = %d, want %d", tt.input, na.ttl, tt.wantTTL)
+		}
 	}
 }

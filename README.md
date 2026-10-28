@@ -1,6 +1,6 @@
 # noads - A CoreDNS ad-blocking plugin
 
-`noads` is a CoreDNS plugin that blocks DNS queries for ad-serving domains by resolving them to a non-routable address. Blocked answers have a TTL of 10 seconds, so pausing or unblocking a domain reaches clients that cached the answer within seconds. It uses an efficient packed Trie data structure for fast lookups and low memory overhead.
+`noads` is a CoreDNS plugin that blocks DNS queries for ad-serving domains by resolving them to a non-routable address. Blocked answers have a default TTL of 10 seconds (configurable), so pausing or unblocking a domain reaches clients that cached the answer within seconds. It uses an efficient packed Trie data structure for fast lookups and low memory overhead.
 
 ## Features
 
@@ -173,6 +173,7 @@ In your `Corefile`, configure the plugin as follows:
     noads [/path/to/blocklists] [log] {
         reload <duration>
         ui [address]
+        ttl <duration|seconds>
     }
     # other plugins
 }
@@ -182,6 +183,7 @@ In your `Corefile`, configure the plugin as follows:
 -   `log` is an optional parameter that enables verbose logging for blocked domains.
 -   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The files are reloaded only if `baddomains.bin`, `extra.domains`, `allow.domains` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. If not specified, they are only loaded at startup.
 -   `ui [address]` starts a web interface, by default on `127.0.0.1:8053`. See below.
+-   `ttl <duration|seconds>` is an optional parameter that specifies the TTL of blocked A and AAAA answers (e.g., `10`, `30s`, `1m`). Defaults to `10s`.
 
 ### Your own lists
 

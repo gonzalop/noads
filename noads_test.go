@@ -21,7 +21,7 @@ func TestServeDNS(t *testing.T) {
 	_ = b.Add("coredns.io.")
 	tr := b.Build()
 
-	na := &NoAds{verbose: true}
+	na := &NoAds{verbose: true, ttl: defaultTTL}
 	setDownloaded(na, tr)
 	na.AddPlugin(test.NextHandler(0, nil))
 
@@ -71,8 +71,8 @@ func TestServeDNS(t *testing.T) {
 			continue
 		}
 		ans := rec.Msg.Answer[0]
-		if ans.Header().Ttl != blockedTTL {
-			t.Errorf("blocked %v %v: TTL %d, want %d", tc.name, tc.qtype, ans.Header().Ttl, blockedTTL)
+		if ans.Header().Ttl != defaultTTL {
+			t.Errorf("blocked %v %v: TTL %d, want %d", tc.name, tc.qtype, ans.Header().Ttl, defaultTTL)
 		}
 		if tc.name != ans.Header().Name {
 			t.Errorf("wrong name in answer; want %q, got %q", tc.name, ans.Header().Name)
@@ -88,6 +88,33 @@ func TestServeDNS(t *testing.T) {
 		if !a.AAAA.Equal(net.IPv6zero) {
 			t.Errorf("wrong IPv6 in answer; want %v, got %v", net.IPv6zero, a.AAAA)
 		}
+	}
+}
+
+func TestServeDNSCustomTTL(t *testing.T) {
+	b := trie.NewBuilder()
+	_ = b.Add("coredns.io.")
+	tr := b.Build()
+
+	na := &NoAds{ttl: 300}
+	setDownloaded(na, tr)
+
+	req := &dns.Msg{}
+	req.SetQuestion("coredns.io.", dns.TypeA)
+	rec := dnstest.NewRecorder(&test.ResponseWriter{})
+
+	code, err := na.ServeDNS(context.TODO(), rec, req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if code != dns.RcodeSuccess {
+		t.Fatalf("expected code %d, got %d", dns.RcodeSuccess, code)
+	}
+	if len(rec.Msg.Answer) != 1 {
+		t.Fatalf("expected 1 answer, got %d", len(rec.Msg.Answer))
+	}
+	if got := rec.Msg.Answer[0].Header().Ttl; got != 300 {
+		t.Errorf("got TTL %d, want 300", got)
 	}
 }
 

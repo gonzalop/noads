@@ -23,6 +23,7 @@ var log = clog.NewWithPlugin("noads")
 type NoAds struct {
 	next    plugin.Handler
 	src     sources // downloaded lists, named block lists, allowlist
+	ttl     uint32  // TTL of blocked A/AAAA answers, in seconds
 	verbose bool
 	stamp   string // dirStamp of the last load, used by ReloadIfChanged
 
@@ -75,7 +76,7 @@ func (na *NoAds) block(w dns.ResponseWriter, r *dns.Msg, by *source, via string)
 	qc := r.Question[0].Qclass
 	qt := r.Question[0].Qtype
 	if qc == dns.ClassINET && (qt == dns.TypeAAAA || qt == dns.TypeA) {
-		m.Answer = []dns.RR{answer(name, qt)}
+		m.Answer = []dns.RR{na.answer(name, qt)}
 	} else {
 		// No records (NODATA). Clients take it as a normal answer, while
 		// REFUSED can make them retry another resolver.
@@ -107,16 +108,16 @@ func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
 	return cw.ResponseWriter.WriteMsg(res)
 }
 
-// blockedTTL is the TTL of blocked answers, in seconds. It is short so
+// defaultTTL is the default TTL of blocked answers, in seconds. It is short so
 // that pausing or unblocking reaches clients that cached the answer.
-const blockedTTL = 10
+const defaultTTL = 10
 
-func answer(name string, rtype uint16) dns.RR {
+func (na *NoAds) answer(name string, rtype uint16) dns.RR {
 	header := dns.RR_Header{
 		Name:   name,
 		Rrtype: rtype,
 		Class:  dns.ClassINET,
-		Ttl:    blockedTTL,
+		Ttl:    na.ttl,
 	}
 
 	if rtype == dns.TypeAAAA {

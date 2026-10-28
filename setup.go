@@ -2,8 +2,10 @@ package noads
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -145,9 +147,9 @@ func (s *startedSet) stopAll() {
 // noads [/absolute/path/to/load] [log]
 // noads [log] [/absolute/path/to/load]
 //
-// Block properties: reload <duration>, ui [address].
+// Block properties: reload <duration>, ui [address], ttl <duration|seconds>.
 func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
-	na := &NoAds{}
+	na := &NoAds{ttl: defaultTTL}
 	dir := defaultDir
 	dirset := false
 	vset := false
@@ -197,6 +199,18 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 				return c.Errf("invalid ui address %q: %v", addr, err)
 			}
 			na.uiAddr = addr
+		case "ttl":
+			if !c.NextArg() {
+				return c.ArgErr()
+			}
+			ttl, err := parseTTL(c.Val())
+			if err != nil {
+				return c.Err(err.Error())
+			}
+			if c.NextArg() {
+				return c.ArgErr()
+			}
+			na.ttl = ttl
 		default:
 			return c.Errf("unknown property '%s'", c.Val())
 		}
@@ -224,4 +238,21 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 	}
 
 	return na, dir, reload, nil
+}
+
+func parseTTL(val string) (uint32, error) {
+	if v, err := strconv.ParseUint(val, 10, 32); err == nil {
+		return uint32(v), nil
+	}
+	dur, err := time.ParseDuration(val)
+	if err != nil {
+		return 0, fmt.Errorf("invalid ttl %q: must be integer seconds or duration", val)
+	}
+	if dur < 0 {
+		return 0, fmt.Errorf("invalid ttl %q: must be non-negative", val)
+	}
+	if dur > math.MaxUint32*time.Second {
+		return 0, fmt.Errorf("invalid ttl %q: exceeds maximum value", val)
+	}
+	return uint32(dur / time.Second), nil
 }
