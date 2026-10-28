@@ -82,7 +82,7 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 .source .pill { justify-self: start; text-align: center; white-space: nowrap; }
 #source-rows .group { grid-column: 1 / -1; margin: 18px 0 2px; font-size: 15px; }
 .src-actions { display: flex; gap: 8px; justify-content: flex-end; }
-.source .sched-editor { grid-column: 1 / -1; }
+.source .sched-editor, .source .clients-editor { grid-column: 1 / -1; }
 @media (max-width: 560px) {
   #source-rows { grid-template-columns: 1fr auto; }
   .source .pill { grid-column: 1 / -1; }
@@ -99,7 +99,8 @@ dialog::backdrop { background: rgb(0 0 0 / .35); }
 .format summary { cursor: pointer; margin-bottom: 6px; }
 .format p { margin: 0 0 8px; }
 .pill.idle { background: var(--line); color: var(--muted); }
-.sched-editor { width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
+.sched-editor, .clients-editor { width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg); }
+.clients-editor textarea { min-height: 90px; background: var(--card); }
 .window { padding: 4px 0; }
 .window input[type=time] { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 .day { padding: 2px 8px; border-radius: 999px; font-size: 13px; }
@@ -208,11 +209,14 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
       <h3>Schedules &amp; Pauses</h3>
       <p>Any source can be paused temporarily or given time-of-day schedules (weekday + hours in server local time). A background ticker updates atomic flags once a minute, meaning DNS lookups never wait on clocks or mutexes.</p>
 
+      <h3>Clients</h3>
+      <p>Any source can apply only to some clients, or to everyone except some (<em>⋯ → Clients…</em>), by IP address or subnet. Clients are told apart by the address CoreDNS sees, so point devices at CoreDNS directly rather than through a router's DNS proxy.</p>
+
       <h3>Configuration &amp; Files</h3>
       <div class="code-box">
         <ul style="margin:0;padding-left:16px">
           <li><code>/var/lib/coredns/noads/password</code> – Web UI password (mode 0600).</li>
-          <li><code>/var/lib/coredns/noads/sources.json</code> – Source registry, schedules, and pause states.</li>
+          <li><code>/var/lib/coredns/noads/sources.json</code> – Source registry, schedules, client scopes, and pause states.</li>
           <li><code>/var/lib/coredns/noads/lists/*.domains</code> – Custom domain lists.</li>
           <li><code>/var/lib/coredns/noads/allow.domains</code> – Whitelisted domains and wildcards.</li>
           <li><code>/var/lib/coredns/noads/blocklists.json</code> – Subscribed feed URLs.</li>
@@ -238,6 +242,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     </div>
     <form id="check-form" class="row">
       <input type="text" id="check-domain" placeholder="ads.example.com" autocomplete="off" spellcheck="false">
+      <input type="text" id="check-client" placeholder="Client IP (optional)" aria-label="Client IP address (optional)" autocomplete="off" spellcheck="false" style="width:11em">
       <button class="primary" type="submit">Check</button>
     </form>
     <div id="check-msg" class="msg"></div>
@@ -368,6 +373,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <button class="menu-btn" aria-haspopup="true" aria-label="More actions">⋯</button>
         <div class="menu-list" hidden>
           <button data-act="schedule">Schedule…</button>
+          <button data-act="clients">Clients…</button>
           <button data-act="rename" hidden>Rename…</button>
           <button data-act="delete" hidden>Delete…</button>
         </div>
@@ -381,6 +387,21 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <button data-act="add-window">Add time window</button>
         <button class="primary" data-act="save-schedule">Save schedule</button>
         <button data-act="cancel-schedule">Cancel</button>
+      </div>
+      <div class="msg"></div>
+    </div>
+    <div class="clients-editor" hidden>
+      <div class="row small scope-mode">
+        <label><input type="radio" value="all"> Everyone</label>
+        <label><input type="radio" value="only"> Only these clients</label>
+        <label><input type="radio" value="except"> Everyone except these</label>
+      </div>
+      <textarea class="clients" spellcheck="false" aria-label="Clients" placeholder="192.168.1.40 # tablet&#10;192.168.1.0/24"></textarea>
+      <p class="small muted" style="margin:4px 0 0">One IP address or subnet per line, optionally followed by # and a note.
+        Clients are told apart by the address CoreDNS sees, so this does not work behind another DNS forwarder.</p>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" data-act="save-clients">Save clients</button>
+        <button data-act="cancel-clients">Cancel</button>
       </div>
       <div class="msg"></div>
     </div>

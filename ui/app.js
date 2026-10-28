@@ -118,6 +118,56 @@ function scheduleText(ws) {
   return ws.map((w) => daysText(w.days) + " " + (w.from === w.to ? "all day" : w.from + "–" + w.to)).join("; ");
 }
 
+// --- client scopes ---
+
+// clientList shows "192.168.1.40 # tablet" lines as "192.168.1.40 (tablet)",
+// the first few only.
+function clientList(c) {
+  const shown = c.clients.slice(0, 3).map((x) => {
+    const [addr, note] = x.split(" # ");
+    return note ? addr + " (" + note + ")" : addr;
+  });
+  const more = c.clients.length - shown.length;
+  return shown.join(", ") + (more > 0 ? " and " + more + " more" : "");
+}
+
+function clientsText(c) {
+  if (!c) return "";
+  return (c.except ? "Not for " : "Only for ") + clientList(c);
+}
+
+function wireClientsEditor(row, id) {
+  const ed = row.querySelector(".clients-editor");
+  const area = ed.querySelector("textarea");
+  const msg = ed.querySelector(".msg");
+  const radios = [...ed.querySelectorAll('input[type="radio"]')];
+  for (const r of radios) r.name = "scope-" + id;
+  const mode = () => radios.find((r) => r.checked).value;
+  const sync = () => { area.disabled = mode() === "all"; };
+  for (const r of radios) r.addEventListener("change", sync);
+  const open = () => {
+    const c = (srcById(lastStatus, id) || {}).clients;
+    const cur = !c ? "all" : c.except ? "except" : "only";
+    for (const r of radios) r.checked = r.value === cur;
+    area.value = c ? c.clients.join("\n") : "";
+    sync();
+    setMsg(msg, "", "");
+    ed.hidden = false;
+    if (!area.disabled) area.focus();
+  };
+  row.querySelector('[data-act="clients"]').addEventListener("click", () => (ed.hidden ? open() : (ed.hidden = true)));
+  ed.querySelector('[data-act="cancel-clients"]').addEventListener("click", () => { ed.hidden = true; });
+  ed.querySelector('[data-act="save-clients"]').addEventListener("click", async () => {
+    const m = mode();
+    const clients = m === "all" ? [] : area.value.split("\n");
+    if (m !== "all" && !clients.some((x) => x.trim())) return setMsg(msg, "bad", "Add at least one client, or choose Everyone.");
+    const { ok, data } = await api("PUT", "/api/sources/" + id + "/clients", { except: m === "except", clients });
+    if (!ok) return setMsg(msg, "bad", "Not saved: " + (data && data.error));
+    ed.hidden = true;
+    refreshStatus();
+  });
+}
+
 
 
 // reloadText says when CoreDNS picks up changed files. The countdown is
@@ -196,6 +246,7 @@ function sourceRow(src) {
     });
   }
   wireScheduleEditor(row, src.id);
+  wireClientsEditor(row, src.id);
   return row;
 }
 
@@ -276,8 +327,9 @@ function renderSources(s) {
       scheduled: "Off" + until,
       off: "Paused",
     }[st];
-    // Only schedules get a description line.
-    row.querySelector(".src-desc").textContent = src.schedule.length ? scheduleText(src.schedule) : "";
+    // Only schedules and client scopes get a description line.
+    row.querySelector(".src-desc").textContent = [src.schedule.length ? scheduleText(src.schedule) : "", clientsText(src.clients)]
+      .filter(Boolean).join(" · ");
     row.querySelector(".server-clock").textContent = s.clock + " " + s.zone;
     const paused = st === "paused" || st === "off";
     row.querySelector(".pause-menu").hidden = paused;
@@ -481,10 +533,12 @@ function openCheck() {
   $("check-domain").select();
 }
 
-// checkDomain opens the dialog with a name filled in and checks it.
-function checkDomain(name) {
+// checkDomain opens the dialog with a name, and optionally the client
+// that asked for it, filled in and checks it.
+function checkDomain(name, client = "") {
   openCheck();
   $("check-domain").value = name;
+  $("check-client").value = client;
   $("check-form").requestSubmit();
 }
 
@@ -510,8 +564,9 @@ $("check-form").addEventListener("submit", async (ev) => {
   const el = $("check-msg");
   const domain = $("check-domain").value.trim();
   if (!domain) return;
+  const client = $("check-client").value.trim();
   const [{ ok, data: r }, s] = await Promise.all([
-    api("GET", "/api/check?domain=" + encodeURIComponent(domain)),
+    api("GET", "/api/check?domain=" + encodeURIComponent(domain) + (client ? "&client=" + encodeURIComponent(client) : "")),
     refreshStatus(),
   ]);
   if (!ok) return setMsg(el, "bad", r && r.error);
@@ -520,15 +575,25 @@ $("check-form").addEventListener("submit", async (ev) => {
   const allow = s.sources.find((x) => x.kind === "allow");
   const blockers = s.sources.filter((x) => x.kind !== "allow");
   // "Your allowed list has it, but it is paused." and the like.
-  const has = (src) => capitalize(srcRef(src)) + (src.kind === "downloaded" ? " have it, but they are " : " has it, but it is ") + stateText(src) + ".";
+  const hasBut = (src) => capitalize(srcRef(src)) + (src.kind === "downloaded" ? " have it, but " : " has it, but ");
+  const has = (src) => hasBut(src) + (src.kind === "downloaded" ? "they are " : "it is ") + stateText(src) + ".";
+  // A source that is on but whose client scope leaves this client out.
+  const scoped = (src) => hasBut(src) + (src.clients.except ? "not for " + (r.client || "this client") : "only for " + clientList(src.clients)) + ".";
+  const applies = (src) => r.applies[src.id] !== false;
+  const forClient = r.client ? " for " + r.client : "";
   const out = [];
   if (r.blocked) {
-    out.push(r.domain + " is blocked by " + srcRef(srcById(s, r.by)) + ".");
+    out.push(r.domain + " is blocked" + forClient + " by " + srcRef(srcById(s, r.by)) + ".");
     if (r.loaded.allow && srcState(allow) !== "on") out.push(has(allow));
+    else if (r.loaded.allow && !applies(allow)) out.push(scoped(allow));
   } else {
-    const wouldBlock = blockers.some((x) => r.loaded[x.id] && srcState(x) === "on");
-    out.push(r.domain + (wouldBlock && r.loaded.allow ? " is not blocked: your allowed list exempts it." : " is not blocked."));
-    for (const x of blockers) if (r.loaded[x.id] && srcState(x) !== "on") out.push(has(x));
+    const wouldBlock = blockers.some((x) => r.loaded[x.id] && srcState(x) === "on" && applies(x));
+    out.push(r.domain + " is not blocked" + forClient + (wouldBlock && r.loaded.allow ? ": your allowed list exempts it." : "."));
+    for (const x of blockers) {
+      if (!r.loaded[x.id]) continue;
+      if (srcState(x) !== "on") out.push(has(x));
+      else if (!applies(x)) out.push(scoped(x));
+    }
   }
   // Saved list files that CoreDNS has not loaded yet.
   const unsaved = [];
@@ -1032,7 +1097,7 @@ function recentRow(e) {
   link.className = "link";
   link.title = "Check " + listed;
   link.textContent = name;
-  link.addEventListener("click", (ev) => { ev.preventDefault(); checkDomain(listed); });
+  link.addEventListener("click", (ev) => { ev.preventDefault(); checkDomain(listed, e.client); });
   const nameCell = cell("name");
   nameCell.append(link);
   if (via) {

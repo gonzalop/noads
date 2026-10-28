@@ -10,6 +10,7 @@
 -   **No Bypass**: Answers NXDOMAIN for `use-application-dns.net`, so Firefox does not turn on DNS-over-HTTPS by itself, and for `mask.icloud.com` and `mask-h2.icloud.com`, so Apple devices turn iCloud Private Relay off on this network. Either would send queries around `noads`. Add a name to `allow.domains` to let it through.
 -   **Your Own Lists**: Named block lists ("Blocked domains", "Social Media", …) add blocks, and `allow.domains` exempts domains, even below a wildcard block. CoreDNS reads them directly, so edits apply without a rebuild.
 -   **Sources**: The downloaded lists, each named list and the allowlist can each be paused, disabled, or scheduled to be active only at certain times (for example, a "Social Media" list from 21:00 to 07:00).
+-   **Per-client lists**: Any source can apply only to some clients, or to everyone except some, by IP address or subnet (for example, a "Social Media" list only for the kids' tablets).
 -   **Web Interface**: Optional local admin page to edit your lists, pause or turn off sources, rebuild and see recent blocks.
 -   **Binary Format**: Supports loading a pre-compiled binary blocklist for near-instant startup.
 -   **Metrics**: Prometheus metrics for blocked requests.
@@ -64,7 +65,7 @@ Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` 
 
 -   `baddomains.bin`: the compiled downloaded lists.
 -   `lists/<id>.domains`, `allow.domains`: your own lists, read by CoreDNS (see [Your own lists](#your-own-lists)).
--   `sources.json`: the named lists, which sources are disabled or paused (and until when), and their schedules.
+-   `sources.json`: the named lists, which sources are disabled or paused (and until when), their schedules and the clients they apply to.
 -   `extra.domains`: the single block list of older versions. On first start it is copied into the "Blocked domains" list and no longer read. (Even older installs kept it in `/etc/coredns/noads`; `install.sh` copies it over once.)
 -   `blocklists.json`: the lists to download, edited from the web UI (see `-lists`).
 -   `last-build.json`: the result of the last build (see `-status`).
@@ -192,7 +193,7 @@ Besides the downloaded lists, CoreDNS reads your own lists from the blocklist di
 -   Named block lists, in `lists/<id>.domains`: domains to block. You can have several ("Blocked domains", "Social Media", "Games", …), created, renamed and deleted from the web interface; their names are kept in `sources.json`. The first one, "Blocked domains", is created automatically.
 -   `allow.domains`: domains never to block. An allowed domain wins over the downloaded lists and every named list; `*.example.com` allows `example.com` and all its subdomains, and an exact entry such as `cdn.example.com` is honored even if a list blocks `*.example.com`.
 
-Edits take effect at the next `reload` check, without a rebuild. Each source (the downloaded lists, every named list, `allow.domains`) can be paused, disabled or scheduled from the web interface; all of it is saved in `sources.json`, so it survives restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored.
+Edits take effect at the next `reload` check, without a rebuild. Each source (the downloaded lists, every named list, `allow.domains`) can be paused, disabled, scheduled or limited to some clients from the web interface; all of it is saved in `sources.json`, so it survives restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored.
 
 ### Web interface
 
@@ -202,10 +203,11 @@ With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a 
 -   create, rename and delete named lists, and edit them and `allow.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
 -   pause all blocking from the header, or each source on its own with its Pause menu: for 5 minutes to 4 hours, or until you resume it (this disables the source and survives restarts until resumed). Resume all brings back every paused source;
 -   schedule a source: give it time windows (days of the week, from and to, possibly across midnight) when it is active; outside them it is "scheduled off". Times use the clock and time zone of the machine running CoreDNS, which the page shows. Pausing a source wins over its schedule;
+-   limit a source to some clients: only these clients, or everyone except these. Each line is an IP address or a subnet (`192.168.1.40`, `192.168.1.0/24`, `fd00::/8`), optionally followed by `# note`. Clients are told apart by the address CoreDNS sees the query come from, so this does not work when queries reach CoreDNS through another forwarder (a router's DNS proxy, for example): point the clients at CoreDNS directly. A scoped allowlist only exempts its clients;
 -   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. A curated list of popular suggested blocklists (ads, security/threat feeds, content filters) can be browsed and added with one click. Custom URLs can also be checked and added; before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout, not from the CoreDNS machine itself or link-local addresses such as 169.254.169.254) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
 -   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
--   check whether a domain is blocked, by which source, and why a list that has it does not apply (paused, off, or not reloaded yet);
--   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds. Repeats of the same domain from the same client, one after another and less than 5 minutes apart, fold into one row with a ×N count and every record type seen. Click a domain to check it, or copy it to paste into a list. Clear empties the list for everyone viewing it.
+-   check whether a domain is blocked, optionally for a given client, by which source, and why a list that has it does not apply (paused, off, not for this client, or not reloaded yet). Without a client, the check is for a client that no client scope names;
+-   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds. Repeats of the same domain from the same client, one after another and less than 5 minutes apart, fold into one row with a ×N count and every record type seen. Click a domain to check it for the client that asked, or copy it to paste into a list. Clear empties the list for everyone viewing it.
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
 

@@ -1,6 +1,7 @@
 package noads
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,7 +52,7 @@ func TestBlockedBySources(t *testing.T) {
 		"other.example.":        "",
 	}
 	for name, want := range tests {
-		if got := idOf(na.blockedBy(name)); got != want {
+		if got := idOf(na.blockedBy(name, netip.Addr{})); got != want {
 			t.Errorf("blockedBy(%q) = %q, want %q", name, got, want)
 		}
 	}
@@ -65,7 +66,7 @@ func TestBlockedBySources(t *testing.T) {
 
 	// Allowlist off: its exemptions stop applying.
 	na.src.allow.disabled.Store(true)
-	if got := idOf(na.blockedBy("cdn.wild.example.")); got != idDownloaded {
+	if got := idOf(na.blockedBy("cdn.wild.example.", netip.Addr{})); got != idDownloaded {
 		t.Errorf("allow off: got %q", got)
 	}
 	na.src.allow.disabled.Store(false)
@@ -239,13 +240,13 @@ func TestFromDirBadBinLoadsUserLists(t *testing.T) {
 
 	na := newTestNoAds(t, dir)
 
-	if got := idOf(na.blockedBy("mine.example.")); got != firstListID {
+	if got := idOf(na.blockedBy("mine.example.", netip.Addr{})); got != firstListID {
 		t.Errorf("mine.example. blocked by %q, want %q", got, firstListID)
 	}
-	if got := idOf(na.blockedBy("cdn.wild.example.")); got != "" {
+	if got := idOf(na.blockedBy("cdn.wild.example.", netip.Addr{})); got != "" {
 		t.Errorf("cdn.wild.example. blocked by %q, want allowed", got)
 	}
-	if got := idOf(na.blockedBy("x.wild.example.")); got != idDownloaded {
+	if got := idOf(na.blockedBy("x.wild.example.", netip.Addr{})); got != idDownloaded {
 		t.Errorf("x.wild.example. blocked by %q, want %q (text fallback)", got, idDownloaded)
 	}
 	if got := testutil.ToFloat64(reloadTimestamp); got != 42 {

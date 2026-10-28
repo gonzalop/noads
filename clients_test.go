@@ -1,0 +1,194 @@
+package noads
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/coredns/coredns/plugin/pkg/dnstest"
+	"github.com/coredns/coredns/plugin/test"
+	"github.com/miekg/dns"
+)
+
+func TestParseClients(t *testing.T) {
+	sc, err := parseClients([]string{
+		" 192.168.1.40 ",
+		"",
+		"10.0.0.7/24 # kids' room",
+		"::ffff:192.168.2.1",
+		"FD00::/8",
+		"2001:db8::1/128",
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "192.168.1.40|10.0.0.0/24 # kids' room|192.168.2.1|fd00::/8|2001:db8::1"
+	if got := strings.Join(sc.Clients, "|"); got != want {
+		t.Errorf("clients = %q, want %q", got, want)
+	}
+	for _, bad := range [][]string{
+		nil,
+		{"", "  "},
+		{"192.168.1"},
+		{"example.com"},
+		{"10.0.0.0/33"},
+		{"fe80::1%eth0"},
+		{"# just a note"},
+		{"10.0.0.1 # " + strings.Repeat("x", maxClientNote+1)},
+	} {
+		if _, err := parseClients(bad, false); err == nil {
+			t.Errorf("parseClients(%q) accepted", bad)
+		}
+	}
+}
+
+func TestClientScopeApplies(t *testing.T) {
+	only, _ := parseClients([]string{"192.168.1.40", "10.0.0.0/24"}, false)
+	except, _ := parseClients([]string{"192.168.1.40"}, true)
+	ip := netip.MustParseAddr
+	tests := []struct {
+		sc     *clientScope
+		client netip.Addr
+		want   bool
+	}{
+		{nil, ip("192.168.1.40"), true},
+		{nil, netip.Addr{}, true},
+		{only, ip("192.168.1.40"), true},
+		{only, ip("10.0.0.200"), true},
+		{only, ip("192.168.1.41"), false},
+		{only, netip.Addr{}, false},
+		{except, ip("192.168.1.40"), false},
+		{except, ip("192.168.1.41"), true},
+		{except, netip.Addr{}, true},
+	}
+	for _, tc := range tests {
+		if got := tc.sc.applies(tc.client); got != tc.want {
+			t.Errorf("%+v applies(%v) = %v, want %v", tc.sc, tc.client, got, tc.want)
+		}
+	}
+}
+
+func TestDNSClient(t *testing.T) {
+	tests := []struct {
+		addr net.Addr
+		want string
+	}{
+		{&net.UDPAddr{IP: net.ParseIP("192.168.1.40"), Port: 53}, "192.168.1.40"},
+		{&net.UDPAddr{IP: net.ParseIP("::ffff:192.168.1.40"), Port: 53}, "192.168.1.40"},
+		{&net.TCPAddr{IP: net.ParseIP("fe80::1"), Port: 53, Zone: "eth0"}, "fe80::1"},
+		{nil, "invalid IP"},
+	}
+	for _, tc := range tests {
+		if got := dnsClient(tc.addr).String(); got != tc.want {
+			t.Errorf("dnsClient(%v) = %s, want %s", tc.addr, got, tc.want)
+		}
+	}
+}
+
+// query asks na for name as client and reports whether it was blocked.
+func query(t *testing.T, na *NoAds, name, client string) bool {
+	t.Helper()
+	req := &dns.Msg{}
+	req.SetQuestion(name, dns.TypeA)
+	rec := dnstest.NewRecorder(&test.ResponseWriter{RemoteIP: client})
+	if _, err := na.ServeDNS(context.Background(), rec, req); err != nil {
+		t.Fatal(err)
+	}
+	return rec.Msg != nil && len(rec.Msg.Answer) == 1 && rec.Msg.Answer[0].(*dns.A).A.Equal(net.IPv4zero)
+}
+
+func TestClientsBlockAndPersist(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	kids, err := na.createList(dir, "Kids")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeList(t, dir, kids, "*.social.example\n")
+	writeList(t, dir, na.src.allow, "ok.social.example\n")
+	na.FromDir(dir)
+
+	only, _ := parseClients([]string{"192.168.1.40 # tablet"}, false)
+	if err := na.setClients(dir, kids, only); err != nil {
+		t.Fatal(err)
+	}
+	if !query(t, na, "www.social.example.", "192.168.1.40") {
+		t.Error("not blocked for a client in the scope")
+	}
+	if query(t, na, "www.social.example.", "192.168.1.41") {
+		t.Error("blocked for a client outside the scope")
+	}
+
+	// The allowlist only for another client: the tablet still gets the block.
+	adults, _ := parseClients([]string{"192.168.1.10"}, false)
+	if err := na.setClients(dir, na.src.allow, adults); err != nil {
+		t.Fatal(err)
+	}
+	if !query(t, na, "ok.social.example.", "192.168.1.40") {
+		t.Error("allowlist for another client exempted the tablet")
+	}
+
+	fresh := newTestNoAds(t, dir)
+	fresh.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	if sc := fresh.src.get(kids.id).scope.Load(); sc == nil || sc.Except || strings.Join(sc.Clients, "|") != "192.168.1.40 # tablet" {
+		t.Errorf("scope not restored: %+v", sc)
+	}
+	if !query(t, fresh, "www.social.example.", "192.168.1.40") || query(t, fresh, "www.social.example.", "192.168.1.41") {
+		t.Error("restored scope does not apply")
+	}
+
+	if err := na.setClients(dir, kids, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !query(t, na, "www.social.example.", "192.168.1.41") {
+		t.Error("clearing the scope did not apply the list to everyone")
+	}
+}
+
+func TestUIClients(t *testing.T) {
+	u, h := newTestUI(t)
+	w := do(h, http.MethodPut, "/api/sources/lists/clients", `{"except":true,"clients":["192.168.1.10 # work laptop",""]}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("set: %d %s", w.Code, w.Body)
+	}
+	if info := decode[sourceInfo](t, w); info.Clients == nil || !info.Clients.Except || info.Clients.Clients[0] != "192.168.1.10 # work laptop" {
+		t.Errorf("response: %+v", info.Clients)
+	}
+
+	check := func(client string) checkResponse {
+		w := do(h, http.MethodGet, "/api/check?domain=ads.example.com&client="+client, "")
+		if w.Code != http.StatusOK {
+			t.Fatalf("check %q: %d %s", client, w.Code, w.Body)
+		}
+		return decode[checkResponse](t, w)
+	}
+	if r := check("192.168.1.10"); r.Blocked || r.Applies["lists"] || r.Client != "192.168.1.10" {
+		t.Errorf("excepted client: %+v", r)
+	}
+	if r := check("192.168.1.11"); !r.Blocked || !r.Applies["lists"] {
+		t.Errorf("other client: %+v", r)
+	}
+	if r := check(""); !r.Blocked || r.Client != "" {
+		t.Errorf("no client: %+v", r)
+	}
+	if w := do(h, http.MethodGet, "/api/check?domain=ads.example.com&client=10.0.0.0/8", ""); w.Code != http.StatusBadRequest {
+		t.Errorf("subnet as client: got %d", w.Code)
+	}
+
+	if w := do(h, http.MethodPut, "/api/sources/lists/clients", `{"clients":["nope"]}`); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("bad client: got %d", w.Code)
+	}
+	if w := do(h, http.MethodPut, "/api/sources/nope/clients", `{"clients":[]}`); w.Code != http.StatusNotFound {
+		t.Errorf("unknown source: got %d", w.Code)
+	}
+	if w := do(h, http.MethodPut, "/api/sources/lists/clients", `{"except":true,"clients":[]}`); w.Code != http.StatusOK {
+		t.Fatalf("clear: %d %s", w.Code, w.Body)
+	}
+	if u.na.src.downloaded.scope.Load() != nil {
+		t.Error("clearing left a scope")
+	}
+}

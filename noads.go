@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +45,8 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	name := r.Question[0].Name
-	if isSignalName(name) && !na.allowed(name) {
+	client := dnsClient(w.RemoteAddr())
+	if isSignalName(name) && !na.allowed(name, client) {
 		if na.verbose {
 			log.Infof("Answering NXDOMAIN for %q from client at %v", name, w.RemoteAddr())
 		}
@@ -53,13 +55,13 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		w.WriteMsg(m)
 		return dns.RcodeNameError, nil
 	}
-	if by := na.blockedBy(name); by != nil {
+	if by := na.blockedBy(name, client); by != nil {
 		return na.block(w, r, by, "")
 	}
-	if na.allowed(name) {
+	if na.allowed(name, client) {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
-	return plugin.NextOrFailure(na.Name(), na.next, ctx, &cnameWriter{ResponseWriter: w, na: na, req: r}, r)
+	return plugin.NextOrFailure(na.Name(), na.next, ctx, &cnameWriter{ResponseWriter: w, na: na, req: r, client: client}, r)
 }
 
 // signalNames are names whose NXDOMAIN tells clients not to go around
@@ -113,8 +115,9 @@ func (na *NoAds) block(w dns.ResponseWriter, r *dns.Msg, by *source, via string)
 // so a tracker hidden behind a CNAME on the site's own domain is caught.
 type cnameWriter struct {
 	dns.ResponseWriter
-	na  *NoAds
-	req *dns.Msg
+	na     *NoAds
+	req    *dns.Msg
+	client netip.Addr
 }
 
 func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
@@ -123,7 +126,7 @@ func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
 		if !ok {
 			continue
 		}
-		if by := cw.na.blockedBy(c.Target); by != nil {
+		if by := cw.na.blockedBy(c.Target, cw.client); by != nil {
 			cw.na.block(cw.ResponseWriter, cw.req, by, c.Target)
 			return nil
 		}
@@ -155,7 +158,9 @@ func (na *NoAds) answer(name string, rtype uint16) dns.RR {
 	}
 }
 
-func (na *NoAds) isBlocked(name string) bool { return na.blockedBy(name) != nil }
+// isBlocked reports whether name is blocked for a client that no client
+// scope names.
+func (na *NoAds) isBlocked(name string) bool { return na.blockedBy(name, netip.Addr{}) != nil }
 
 func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 	na.next = next

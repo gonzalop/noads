@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,6 +62,8 @@ type source struct {
 
 	sched    atomic.Pointer[[]window] // when the source is active; nil or empty means always
 	schedOff atomic.Bool              // outside its schedule, set by updateSchedules
+
+	scope atomic.Pointer[clientScope] // the clients it applies to; nil means all
 }
 
 // schedule returns the source's windows; nil means always active.
@@ -147,12 +150,13 @@ func (r *sources) setNamed(named []*source) {
 	r.list.Store(&l)
 }
 
-// blockedBy returns the source that blocks name, or nil. The allowlist is
-// only consulted for blocked names, which keeps the common path short.
-func (na *NoAds) blockedBy(name string) *source {
+// blockedBy returns the source that blocks name for client, or nil. The
+// allowlist is only consulted for blocked names, which keeps the common
+// path short.
+func (na *NoAds) blockedBy(name string, client netip.Addr) *source {
 	var by *source
 	for _, s := range na.src.all() {
-		if s.kind == kindAllow || !s.active() {
+		if s.kind == kindAllow || !s.active() || !s.appliesTo(client) {
 			continue
 		}
 		if tr := s.tr.Load(); tr != nil && tr.Search(name) {
@@ -160,18 +164,18 @@ func (na *NoAds) blockedBy(name string) *source {
 			break
 		}
 	}
-	if by != nil && na.allowed(name) {
+	if by != nil && na.allowed(name, client) {
 		return nil
 	}
 	return by
 }
 
-// allowed reports whether the allowlist is on and has name. An allowed
-// name is never blocked, not even through its CNAME chain.
-func (na *NoAds) allowed(name string) bool {
+// allowed reports whether the allowlist is on, applies to client and has
+// name. An allowed name is never blocked, not even through its CNAME chain.
+func (na *NoAds) allowed(name string, client netip.Addr) bool {
 	a := na.src.allow
 	tr := a.tr.Load()
-	return tr != nil && a.active() && tr.Search(name)
+	return tr != nil && a.active() && a.appliesTo(client) && tr.Search(name)
 }
 
 // listRel returns the file of a named list or of the allowlist, relative
@@ -244,6 +248,9 @@ type settings struct {
 	Lists *[]listInfo `json:"lists,omitempty"`
 	// Schedules maps a source id to the windows when it is active.
 	Schedules map[string][]window `json:"schedules,omitempty"`
+	// Clients maps a source id to the clients it applies to. Sources
+	// without an entry apply to every client.
+	Clients map[string]*clientScope `json:"clients,omitempty"`
 }
 
 type listInfo struct {
@@ -310,6 +317,13 @@ func (na *NoAds) loadSettings(dir string) {
 				src.sched.Store(&ws)
 			}
 		}
+		var scope *clientScope
+		if c := s.Clients[src.id]; c != nil {
+			if scope, err = parseClients(c.Clients, c.Except); err != nil {
+				log.Warningf("Ignoring the clients of %q in %s: %v", src.Name(), settingsFile, err)
+			}
+		}
+		src.scope.Store(scope)
 	}
 	na.updateSchedules(now)
 
@@ -347,7 +361,7 @@ func migrateExtra(dir string) error {
 // saveSettings writes the named lists, on/off state and pauses to
 // sources.json. The caller serializes calls.
 func (na *NoAds) saveSettings(dir string) error {
-	cur := settings{Disabled: []string{}, Paused: map[string]time.Time{}, Lists: &[]listInfo{}, Schedules: map[string][]window{}}
+	cur := settings{Disabled: []string{}, Paused: map[string]time.Time{}, Lists: &[]listInfo{}, Schedules: map[string][]window{}, Clients: map[string]*clientScope{}}
 	for _, s := range na.src.all() {
 		if s.disabled.Load() {
 			cur.Disabled = append(cur.Disabled, s.id)
@@ -360,6 +374,9 @@ func (na *NoAds) saveSettings(dir string) error {
 		}
 		if ws := s.schedule(); len(ws) > 0 {
 			cur.Schedules[s.id] = ws
+		}
+		if sc := s.scope.Load(); sc != nil {
+			cur.Clients[s.id] = sc
 		}
 	}
 	data, err := json.MarshalIndent(cur, "", "  ")

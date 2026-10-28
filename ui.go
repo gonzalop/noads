@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -489,6 +490,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("POST /api/sources/{source}", u.requireAuth(u.handleSource))
 	mux.HandleFunc("DELETE /api/sources/{source}", u.requireAuth(u.handleDeleteSource))
 	mux.HandleFunc("PUT /api/sources/{source}/schedule", u.requireAuth(u.handleSchedule))
+	mux.HandleFunc("PUT /api/sources/{source}/clients", u.requireAuth(u.handleClients))
 	mux.HandleFunc("GET /api/check", u.requireAuth(u.handleCheck))
 	mux.HandleFunc("GET /api/recent", u.requireAuth(u.handleRecent))
 	mux.HandleFunc("POST /api/recent/clear", u.requireAuth(u.handleClearRecent))
@@ -557,6 +559,9 @@ type sourceInfo struct {
 	// NextChangeClock is NextChange on the server's clock, as schedules
 	// are: "21:00", or "Fri 21:00" when it is not today.
 	NextChangeClock string `json:"next_change_clock,omitempty"`
+	// Clients is the client scope, missing when the source applies to
+	// every client.
+	Clients *clientScope `json:"clients,omitempty"`
 }
 
 func infoOf(s *source) sourceInfo {
@@ -570,6 +575,7 @@ func infoOf(s *source) sourceInfo {
 		info.Schedule = []window{}
 	}
 	info.ScheduledOff = s.schedOff.Load()
+	info.Clients = s.scope.Load()
 	now := time.Now()
 	if t := nextChange(info.Schedule, now); !t.IsZero() {
 		info.NextChangeClock = t.Format("15:04")
@@ -1004,6 +1010,48 @@ func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, infoOf(s))
 }
 
+// handleClients sets the clients a source applies to. No clients means
+// every client.
+func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
+	s := u.na.src.get(r.PathValue("source"))
+	if s == nil {
+		writeError(w, http.StatusNotFound, "unknown source")
+		return
+	}
+	var req struct {
+		Except  bool     `json:"except"`
+		Clients []string `json:"clients"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	var sc *clientScope
+	if strings.TrimSpace(strings.Join(req.Clients, "")) != "" {
+		var err error
+		if sc, err = parseClients(req.Clients, req.Except); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !u.current(w, s) {
+		return
+	}
+	if err := u.na.setClients(u.dir, s, sc); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	n := 0
+	if sc != nil {
+		n = len(sc.Clients)
+	}
+	log.Infof("Clients of %q set from the web UI (%d clients)", s.Name(), n)
+	writeJSON(w, http.StatusOK, infoOf(s))
+}
+
 // current reports whether s, looked up before taking u.mu, is still the
 // source with its id. Another request may have deleted it, and a new list
 // may have taken its id. The caller holds u.mu.
@@ -1048,6 +1096,11 @@ type checkResponse struct {
 	// files, which CoreDNS loads on its next reload check.
 	Loaded map[string]bool `json:"loaded"`
 	Saved  map[string]bool `json:"saved"`
+	// Client is the client checked for, empty for one that no client
+	// scope names. Applies says, by source id, whether the source's
+	// client scope covers it.
+	Client  string          `json:"client,omitempty"`
+	Applies map[string]bool `json:"applies"`
 }
 
 func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
@@ -1057,12 +1110,25 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "not a valid domain name")
 		return
 	}
+	var client netip.Addr
+	if c := strings.TrimSpace(r.URL.Query().Get("client")); c != "" {
+		p, err := parseClient(c)
+		if err != nil || !p.IsSingleIP() {
+			writeError(w, http.StatusBadRequest, "the client is not an IP address")
+			return
+		}
+		client = p.Addr()
+	}
 	fqdn := dns.Fqdn(name)
-	resp := checkResponse{Domain: name, Loaded: map[string]bool{}, Saved: map[string]bool{}}
-	if by := u.na.blockedBy(fqdn); by != nil {
+	resp := checkResponse{Domain: name, Loaded: map[string]bool{}, Saved: map[string]bool{}, Applies: map[string]bool{}}
+	if client.IsValid() {
+		resp.Client = client.String()
+	}
+	if by := u.na.blockedBy(fqdn, client); by != nil {
 		resp.Blocked, resp.By = true, by.id
 	}
 	for _, s := range u.na.src.all() {
+		resp.Applies[s.id] = s.appliesTo(client)
 		if tr := s.tr.Load(); tr != nil {
 			resp.Loaded[s.id] = tr.Search(fqdn)
 		}

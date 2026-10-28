@@ -310,10 +310,10 @@ func TestBrowserNamedLists(t *testing.T) {
 	if out["pauseMenu"] != "5 minutes/30 minutes/1 hour/4 hours/Until I resume" {
 		t.Errorf("pause menu = %q", out["pauseMenu"])
 	}
-	if out["fixedMenu"] != "Schedule…" {
-		t.Errorf("downloaded lists' menu = %q, want only Schedule…", out["fixedMenu"])
+	if out["fixedMenu"] != "Schedule…/Clients…" {
+		t.Errorf("downloaded lists' menu = %q, want only Schedule… and Clients…", out["fixedMenu"])
 	}
-	if out["listMenu"] != "Schedule…/Rename…/Delete…" {
+	if out["listMenu"] != "Schedule…/Clients…/Rename…/Delete…" {
 		t.Errorf("named list's menu = %q", out["listMenu"])
 	}
 	want(t, out, "menuClosedAfterItem", "true")
@@ -511,6 +511,50 @@ func TestBrowserRecentVia(t *testing.T) {
 `, "", 4*time.Second)
 	want(t, out, "name", "metrics.shop.example via CNAME x.tracker.example")
 	want(t, out, "check", "x.tracker.example")
+}
+
+// A source limited to some clients says so, and checking a domain for a
+// client explains why a list that has it does not apply.
+func TestBrowserClients(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    await sleep(300);
+    const row = document.querySelector('.source[data-source="lists"]');
+    click('.source[data-source="lists"] [data-act="clients"]');
+    const ed = row.querySelector(".clients-editor");
+    out.openDisabled = ed.hidden + "|" + ed.querySelector("textarea").disabled;
+    ed.querySelector('input[value="only"]').click();
+    ed.querySelector("textarea").value = "192.0.2.7 # tablet\nnot-an-ip";
+    click('.source[data-source="lists"] [data-act="save-clients"]');
+    await sleep(300);
+    out.bad = text('.source[data-source="lists"] .clients-editor .msg');
+    ed.querySelector("textarea").value = "192.0.2.7 # tablet\n";
+    click('.source[data-source="lists"] [data-act="save-clients"]');
+    await sleep(400);
+    out.saved = ed.hidden + "|" + text('.source[data-source="lists"] .src-desc');
+
+    checkDomain("ads.example.com", "192.0.2.8");
+    await sleep(400);
+    out.other = text("#check-msg");
+    checkDomain("ads.example.com", "192.0.2.7");
+    await sleep(400);
+    out.tablet = text("#check-msg");
+    document.getElementById("check-dialog").close();
+
+    click('.source[data-source="lists"] [data-act="clients"]');
+    out.reopen = ed.querySelector('input[value="only"]').checked + "|" + ed.querySelector("textarea").value;
+    ed.querySelector('input[value="all"]').click();
+    click('.source[data-source="lists"] [data-act="save-clients"]');
+    await sleep(400);
+    out.cleared = "[" + text('.source[data-source="lists"] .src-desc') + "]";
+`, "", 6*time.Second)
+	want(t, out, "openDisabled", "false|true")
+	want(t, out, "bad", "Not saved", "not-an-ip")
+	want(t, out, "saved", "true|Only for 192.0.2.7 (tablet)")
+	want(t, out, "other", "is not blocked for 192.0.2.8", "have it, but only for 192.0.2.7 (tablet)")
+	want(t, out, "tablet", "is blocked for 192.0.2.7 by the downloaded lists")
+	want(t, out, "reopen", "true|192.0.2.7 # tablet")
+	want(t, out, "cleared", "[]")
 }
 
 // Updates that overlap (the timer, the tab coming back, Clear) must not add
