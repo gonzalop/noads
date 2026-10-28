@@ -214,3 +214,46 @@ func TestSearchLabelLengthLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestLabelDeduplication(t *testing.T) {
+	b := NewBuilder()
+	if err := b.Add("ads.foo.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Add("ads.bar.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Add("ads.baz.org"); err != nil {
+		t.Fatal(err)
+	}
+	tr := b.Build()
+
+	// "ads" should appear only once in tr.Labels
+	if count := bytes.Count(tr.Labels, []byte("ads")); count != 1 {
+		t.Errorf("got %d occurrences of 'ads' in Labels, want 1", count)
+	}
+
+	for _, domain := range []string{"ads.foo.com", "ads.bar.com", "ads.baz.org"} {
+		if !tr.Search(domain) {
+			t.Errorf("Search(%q) = false, want true", domain)
+		}
+	}
+	if tr.Search("other.foo.com") {
+		t.Errorf("Search(other.foo.com) = true, want false")
+	}
+
+	// Verify serialization round-trip
+	var buf bytes.Buffer
+	if _, err := tr.WriteTo(&buf); err != nil {
+		t.Fatalf("WriteTo: %v", err)
+	}
+	var tr2 Trie
+	if _, err := tr2.ReadFrom(&buf); err != nil {
+		t.Fatalf("ReadFrom: %v", err)
+	}
+	for _, domain := range []string{"ads.foo.com", "ads.bar.com", "ads.baz.org"} {
+		if !tr2.Search(domain) {
+			t.Errorf("tr2.Search(%q) = false, want true", domain)
+		}
+	}
+}

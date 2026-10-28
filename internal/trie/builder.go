@@ -157,7 +157,8 @@ func (b *Builder) Build() *Trie {
 		BuildTime: time.Now().Unix(),
 	}
 
-	b.pack(b.root, 0, t)
+	labelOffsets := make(map[string]uint32)
+	b.pack(b.root, 0, t, labelOffsets)
 	return t
 }
 
@@ -212,7 +213,7 @@ func (b *Builder) resolve(bn *builderNode, inBlocked bool) bool {
 // pack recursively transforms the temporary builder tree into a compact linear structure.
 // It pre-allocates contiguous space for children to ensure they can be accessed
 // using a starting index and a length, without an indirection table.
-func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie) {
+func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie, labelOffsets map[string]uint32) {
 	if len(bn.children) == 0 {
 		return
 	}
@@ -235,14 +236,20 @@ func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie) {
 		childIdx := uint32(len(t.Nodes))
 		childIndices[i] = childIdx
 
+		offset, ok := labelOffsets[label]
+		if !ok {
+			offset = uint32(len(t.Labels))
+			labelOffsets[label] = offset
+			t.Labels = append(t.Labels, label...)
+		}
+
 		// PackedInfo: [ChildrenLen:24 bits][LabelLen:6 bits][Flags:2 bits]
 		packedInfo := (uint32(len(label)) << 2) | uint32(childBN.flags)
 
 		t.Nodes = append(t.Nodes, Node{
-			LabelOffset: uint32(len(t.Labels)),
+			LabelOffset: offset,
 			PackedInfo:  packedInfo,
 		})
-		t.Labels = append(t.Labels, label...)
 	}
 
 	// Update current node with its children information
@@ -252,6 +259,6 @@ func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie) {
 
 	// Recursively pack each child
 	for i, label := range labels {
-		b.pack(bn.children[label], childIndices[i], t)
+		b.pack(bn.children[label], childIndices[i], t, labelOffsets)
 	}
 }
