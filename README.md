@@ -208,6 +208,15 @@ The password is read at startup from the first source that is present:
 
 If none of these are present (or if the file is empty), authentication is disabled (convenient when running behind an authenticating reverse proxy or restricted to `127.0.0.1`). When using a reverse proxy (e.g. Nginx, Caddy, Apache) for HTTPS/TLS termination, it can either proxy directly to the Web UI (relying on the built-in login prompt) or authenticate via credentials.
 
+To disable password authentication permanently, truncate the password file to 0 bytes and restart CoreDNS:
+
+```bash
+sudo truncate -s 0 /var/lib/coredns/noads/password
+sudo systemctl restart coredns  # or: sudo systemctl restart noads-container
+```
+
+*(Note: Truncating rather than deleting the file ensures that `install.sh` and the container startup script will not re-generate a new random password).*
+
 Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
 
 Example:

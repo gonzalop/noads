@@ -225,6 +225,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <li><strong>Unblock a domain:</strong> Add <code>example.com</code> or <code>*.example.com</code> to <em>Allowed domains</em> and save.</li>
         <li><strong>Diagnose blocks:</strong> Use <em>Check a domain</em> (or press <code>/</code>) to see which source matches and why.</li>
         <li><strong>Update feeds:</strong> Click <em>Rebuild lists</em> in Downloaded lists, or wait for the weekly scheduled update.</li>
+        <li><strong>Disable password:</strong> Truncate <code>/var/lib/coredns/noads/password</code> to 0 bytes and restart CoreDNS (leaving the empty file prevents re-generation).</li>
       </ul>
     </div>
   </dialog>
