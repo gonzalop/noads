@@ -703,13 +703,14 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 
 // handleRecent returns the blocked queries newer than ?after= (an id from a
 // previous response), newest first, so the page can add only new rows.
-// LastID is the newest id; if it is lower than an id the page has seen,
-// CoreDNS restarted and the page should start over. ClearID changes when
-// the list is cleared, which also means starting over.
+// LastID is the newest id. Instance changes when CoreDNS restarts or
+// reloads its Corefile (ids start over) and ClearID when the list is
+// cleared; either means the page should start over.
 func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 	entries, last, cleared := u.na.recent.since(after)
 	writeJSON(w, http.StatusOK, map[string]any{
+		"instance": strconv.FormatInt(u.startedAt.UnixNano(), 10),
 		"last_id":  last,
 		"clear_id": cleared,
 		"size":     len(u.na.recent.buf),

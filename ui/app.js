@@ -2,13 +2,20 @@
 
 const $ = (id) => document.getElementById(id);
 
+// api calls the server. It never throws: when CoreDNS cannot be reached it
+// returns ok false, status 0 and an error message, like a failed request.
 async function api(method, path, body) {
   const opts = { method, headers: {} };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
-  const res = await fetch(path, opts);
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch (e) {
+    return { ok: false, status: 0, data: { error: "Could not reach CoreDNS. Is it running?" } };
+  }
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty or non-JSON body */ }
   return { ok: res.ok, status: res.status, data };
@@ -293,7 +300,7 @@ function renderSources(s) {
 }
 
 async function refreshStatus() {
-  const { ok, data } = await api("GET", "/api/status").catch(() => ({ ok: false }));
+  const { ok, data } = await api("GET", "/api/status");
   if (!ok) {
     $("state").className = "pill bad";
     $("state").textContent = "Cannot reach CoreDNS";
@@ -499,6 +506,7 @@ function makeEditor(panel, id) {
     version: "",
     saved: "",
     dirty: document.querySelector('.tab[data-tab="' + id + '"] .dirty'),
+    saving: false,
     save: panel.querySelector('[data-act="save"]'),
     revert: panel.querySelector('[data-act="revert"]'),
   };
@@ -555,12 +563,13 @@ async function loadList(ed) {
 }
 
 // markDirty shows a dot on the tab of a list with unsaved changes, and
-// enables Save and Discard only then.
+// enables Save and Discard only then, and not while a save is running: a
+// second save would send the old version and be refused as a conflict.
 function markDirty(ed) {
   const clean = ed.area.value === ed.saved;
   ed.dirty.hidden = clean;
-  ed.save.disabled = clean;
-  ed.revert.disabled = clean;
+  ed.save.disabled = clean || ed.saving;
+  ed.revert.disabled = clean || ed.saving;
 }
 
 // --- tabs ---
@@ -594,10 +603,15 @@ for (const tab of document.querySelectorAll(".tab")) {
 showTab(firstListTab());
 
 async function saveList(ed) {
+  if (ed.saving) return;
   const sent = ed.area.value;
+  ed.saving = true;
+  markDirty(ed);
   const { ok, status, data } = await api("PUT", "/api/lists/" + ed.name, {
     content: sent, version: ed.version,
   });
+  ed.saving = false;
+  markDirty(ed);
   if (ok) {
     ed.version = data.version;
     ed.saved = data.content;
@@ -631,16 +645,15 @@ window.addEventListener("beforeunload", (ev) => {
 
 // --- downloaded lists (blocklists.json) ---
 
-const bl = { lists: [], saved: "[]", version: "", source: "" };
+const bl = { lists: [], saved: "[]", version: "", source: "", saving: false };
 
 function blDirty() { return JSON.stringify(bl.lists) !== bl.saved; }
 
 function blMarkDirty() {
   const dirty = blDirty();
   document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden = !dirty;
-  $("bl-save-rebuild").disabled = !dirty;
-  $("bl-save").disabled = !dirty;
-  $("bl-revert").disabled = !dirty;
+  // Not while a save is running; see markDirty.
+  for (const id of ["bl-save-rebuild", "bl-save", "bl-revert"]) $(id).disabled = !dirty || bl.saving;
 }
 
 async function loadBlocklists() {
@@ -765,7 +778,7 @@ $("bl-add").addEventListener("submit", async (ev) => {
   if (bl.lists.some((l) => l.url === url)) return setMsg(el, "warn", "That list is already in the table.");
   $("bl-check").disabled = true;
   setMsg(el, "", "Downloading and checking the list…");
-  const { ok, data } = await api("POST", "/api/blocklists/check", { url }).catch(() => ({ ok: false, data: null }));
+  const { ok, data } = await api("POST", "/api/blocklists/check", { url });
   $("bl-check").disabled = false;
   if (!ok) return setMsg(el, "bad", "Not added: " + ((data && data.error) || "the check failed"));
 
@@ -795,9 +808,13 @@ $("bl-add").addEventListener("submit", async (ev) => {
 });
 
 async function saveBlocklists(rebuild) {
-  if (!blDirty()) return;
+  if (!blDirty() || bl.saving) return;
   const el = $("bl-msg");
+  bl.saving = true;
+  blMarkDirty();
   const { ok, status, data } = await api("PUT", "/api/blocklists", { lists: bl.lists, version: bl.version, rebuild });
+  bl.saving = false;
+  blMarkDirty();
   if (!ok) return setMsg(el, "bad", (data && data.error) || "Save failed (HTTP " + status + ")");
   bl.lists = data.lists;
   bl.saved = JSON.stringify(data.lists);
@@ -919,6 +936,7 @@ suggestedDialog.addEventListener("click", (ev) => {
 // recentLast is the id of the newest row shown, or -1 before the first load.
 let recentLast = -1;
 let recentCleared = 0; // clear_id when the rows were loaded
+let recentInstance = ""; // instance when the rows were loaded
 
 // sourceLabel is a short name for the source column.
 function sourceLabel(id) {
@@ -1060,10 +1078,10 @@ function refreshRecent() {
 // loadRecent adds rows blocked since the last call at the top, so the
 // table keeps its scroll position and buttons while it updates.
 async function loadRecent() {
-  const { ok, data } = await api("GET", "/api/recent?after=" + Math.max(recentLast, 0)).catch(() => ({ ok: false }));
+  const { ok, data } = await api("GET", "/api/recent?after=" + Math.max(recentLast, 0));
   if (!ok) return;
   const body = $("recent");
-  if (recentLast >= 0 && (data.last_id < recentLast || data.clear_id !== recentCleared)) {
+  if (recentLast >= 0 && (data.instance !== recentInstance || data.clear_id !== recentCleared)) {
     // CoreDNS restarted (its ids started over) or the list was cleared.
     recentLast = -1;
     body.textContent = "";
@@ -1072,6 +1090,7 @@ async function loadRecent() {
   const first = recentLast < 0;
   recentLast = data.last_id;
   recentCleared = data.clear_id;
+  recentInstance = data.instance;
   if (!first && currentPage !== "recent" && data.entries.length) {
     unseen += data.entries.length;
     $("unseen").textContent = unseen > 99 ? "99+" : String(unseen);

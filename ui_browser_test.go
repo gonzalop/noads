@@ -515,6 +515,23 @@ func TestBrowserSaveKeepsTyping(t *testing.T) {
 	want(t, out, "msg", "Saved.")
 }
 
+// A double-clicked Save saves once instead of reporting a conflict.
+func TestBrowserDoubleSave(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    const p = '.panel[data-list="allow"] ';
+    const ta = document.querySelector(p + "textarea");
+    await sleep(300);
+    ta.value = "a.example\n";
+    ta.dispatchEvent(new Event("input"));
+    click(p + '[data-act="save"]');
+    click(p + '[data-act="save"]');
+    await sleep(400);
+    out.msg = text(p + ".msg");
+`, "", 4*time.Second)
+	want(t, out, "msg", "Saved.")
+}
+
 // Save and Discard are enabled only while a list has unsaved changes.
 func TestBrowserListButtonsFollowChanges(t *testing.T) {
 	e := newBrowserEnv(t, func(e *browserEnv) {
