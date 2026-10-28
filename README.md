@@ -203,24 +203,10 @@ The password is read at startup from the first source that is present:
 1. **Systemd credential**: `$CREDENTIALS_DIRECTORY/noads_password` (set via `LoadCredential=noads_password:/path/to/secret` or `SetCredential=noads_password:...` in your systemd service override).
 2. **Secret file**: Path specified in the `NOADS_PASSWORD_FILE` environment variable.
 3. **Container secret**: `/run/secrets/noads_password` (standard Docker/Podman secret mount).
-4. **Environment variable**: `NOADS_PASSWORD` (e.g. from an env file: `--env-file .env`).
+4. **Environment variable**: `NOADS_PASSWORD` (e.g. in `/etc/coredns/noads.env` or `--env-file .env`).
+5. **State directory password file**: `<dir>/password` (e.g. `/var/lib/coredns/noads/password`, mode `0600`). Both `install.sh` and the container generate a random 16-character legible password here if none exists.
 
-For systemd bare-metal installations, create the secret file with restrictive permissions (`0600`):
-
-```bash
-sudo install -d -m 0755 /etc/coredns
-sudo install -m 0600 /dev/null /etc/coredns/noads_password
-echo "your-secret-password" | sudo tee /etc/coredns/noads_password
-```
-
-And load it via `sudo systemctl edit coredns.service`:
-
-```ini
-[Service]
-LoadCredential=noads_password:/etc/coredns/noads_password
-```
-
-If none of these are present, authentication is disabled (convenient when running behind an authenticating reverse proxy or restricted to `127.0.0.1`).
+If none of these are present (or if the file is empty), authentication is disabled (convenient when running behind an authenticating reverse proxy or restricted to `127.0.0.1`). When using a reverse proxy (e.g. Nginx, Caddy, Apache) for HTTPS/TLS termination, it can either proxy directly to the Web UI (relying on the built-in login prompt) or authenticate via credentials.
 
 Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
 

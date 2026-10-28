@@ -6,8 +6,37 @@ BIN=/usr/local/bin/noads-builder
 UNITS=/etc/systemd/system
 STATE=/var/lib/coredns/noads
 ENV_FILE=/etc/coredns/noads.env
-PW_FILE=/etc/coredns/noads_password
+PW_FILE="$STATE/password"
+OLD_PW_FILE=/etc/coredns/noads_password
 OLD_EXTRA=/etc/coredns/noads/extra.domains
+
+generate_password_if_needed() {
+	if [ -f "$OLD_PW_FILE" ] && [ ! -f "$PW_FILE" ]; then
+		mv "$OLD_PW_FILE" "$PW_FILE"
+		echo "✓ Migrated $OLD_PW_FILE to $PW_FILE"
+	fi
+
+	if [ -f "$PW_FILE" ]; then
+		echo "✓ Web UI password file exists: $PW_FILE"
+		return 0
+	fi
+
+	pw=$(tr -dc '23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ' < /dev/urandom 2>/dev/null | head -c 16 || true)
+	if [ -n "$pw" ]; then
+		if id coredns >/dev/null 2>&1; then
+			install -m 0600 -o coredns -g coredns /dev/null "$PW_FILE"
+		else
+			install -m 0600 /dev/null "$PW_FILE"
+		fi
+		echo "$pw" > "$PW_FILE"
+		echo ""
+		echo "┌────────────────────────────────────────────────────────┐"
+		echo "│ Generated Web UI Password:  $pw"
+		echo "│ Saved to: $PW_FILE"
+		echo "└────────────────────────────────────────────────────────┘"
+		echo ""
+	fi
+}
 
 diff_file() {
 	target="$1"
@@ -195,6 +224,11 @@ if [ "$IS_DIFF" -eq 1 ]; then
 		else
 			echo "+ Configuration file $ENV_FILE will be created"
 		fi
+		if [ -f "$PW_FILE" ]; then
+			echo "✓ Web UI password file $PW_FILE exists"
+		else
+			echo "+ Web UI password file $PW_FILE will be generated"
+		fi
 		if [ "$CONTAINER_IMAGE_FOUND" -eq 0 ]; then
 			echo "⚠ Image 'noads:latest' not found; run 'make container' first"
 		fi
@@ -219,7 +253,7 @@ if [ "$IS_DIFF" -eq 1 ]; then
 		if [ -f "$PW_FILE" ]; then
 			echo "✓ Web UI password file $PW_FILE exists"
 		else
-			echo "• Web UI password is not configured ($PW_FILE does not exist)"
+			echo "+ Web UI password file $PW_FILE will be generated"
 		fi
 	fi
 	exit 0
@@ -249,9 +283,10 @@ if [ "$TARGET_MODE" = "container" ]; then
 		echo "✓ Stopped and disabled host CoreDNS and noads-builder units"
 	fi
 
-	# 1. State directory
+	# 1. State directory and Web UI password
 	install -d -m 0755 "$STATE"
 	echo "✓ Ensured state directory $STATE exists"
+	generate_password_if_needed
 
 	# 2. Configuration file /etc/coredns/noads.env
 	install -d -m 0755 /etc/coredns
@@ -269,15 +304,6 @@ UPSTREAM_PRIMARY=cloudflare
 UPSTREAM_SECONDARY=quad9
 REBUILD_INTERVAL=604800
 EOF
-		fi
-
-		# Migrate password from bare-metal secret file if present
-		if [ -f "$PW_FILE" ]; then
-			pw=$(head -n 1 "$PW_FILE" | tr -d '\r\n')
-			if [ -n "$pw" ]; then
-				sed -i "s|^NOADS_PASSWORD=.*|NOADS_PASSWORD=$pw|" "$ENV_FILE"
-				echo "✓ Migrated password from $PW_FILE into $ENV_FILE"
-			fi
 		fi
 		echo "✓ Created $ENV_FILE (mode 0600)"
 	else
@@ -309,11 +335,8 @@ EOF
 	echo "Container installation complete."
 	if grep -E -q '^NOADS_PASSWORD=..*' "$ENV_FILE" 2>/dev/null; then
 		echo "✓ Web UI password configured in $ENV_FILE"
-	else
-		echo "ℹ  Web UI password is not configured in $ENV_FILE (open access)."
-		echo "   To set a password, edit $ENV_FILE (mode 0600):"
-		echo "     NOADS_PASSWORD=your-secret"
-		echo "   and restart: systemctl restart noads-container.service"
+	elif [ -f "$PW_FILE" ]; then
+		echo "✓ Web UI password loaded from $PW_FILE"
 	fi
 	echo "To switch back to bare-metal anytime: ./install.sh --bare-metal"
 	exit 0
@@ -339,7 +362,7 @@ install -d -m 0755 /usr/local/bin
 install -m 0755 "$DIR/bin/noads-builder" "$BIN"
 echo "✓ Installed $BIN"
 
-# 2. State directory
+# 2. State directory and Web UI password
 if id coredns >/dev/null 2>&1; then
 	install -d -m 0755 -o coredns -g coredns "$STATE"
 else
@@ -347,6 +370,7 @@ else
 	echo "⚠  User coredns does not exist; create it and chown $STATE to it"
 fi
 echo "✓ Created $STATE"
+generate_password_if_needed
 
 if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then
 	cp -p "$OLD_EXTRA" "$STATE/extra.domains"
@@ -398,21 +422,6 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 # 5. Password configuration check & guidance
-pw_configured=0
-if command -v systemctl >/dev/null 2>&1; then
-	svc_cat=$(systemctl cat coredns.service 2>/dev/null || true)
-	if echo "$svc_cat" | grep -q "LoadCredential=noads_password"; then
-		echo "✓ Web UI password configured in coredns.service (LoadCredential)"
-		pw_configured=1
-	elif echo "$svc_cat" | grep -q "SetCredential=noads_password"; then
-		echo "✓ Web UI password configured in coredns.service (SetCredential)"
-		pw_configured=1
-	elif echo "$svc_cat" | grep -q "NOADS_PASSWORD"; then
-		echo "✓ Web UI password configured in coredns.service (Environment)"
-		pw_configured=1
-	fi
-fi
-
 if [ -f "$PW_FILE" ]; then
 	perms=$(stat -c "%a" "$PW_FILE" 2>/dev/null || true)
 	case "$perms" in
@@ -420,20 +429,7 @@ if [ -f "$PW_FILE" ]; then
 			echo "⚠  $PW_FILE is readable by other users (mode $perms). Recommend: chmod 0600 $PW_FILE"
 			;;
 	esac
-	if [ "$pw_configured" -eq 0 ]; then
-		echo "ℹ  $PW_FILE exists, but coredns.service is not configured to load it."
-		echo "   Enable it with: systemctl edit coredns.service"
-		echo "     [Service]"
-		echo "     LoadCredential=noads_password:$PW_FILE"
-	fi
-elif [ "$pw_configured" -eq 0 ]; then
-	echo "ℹ  Web UI password is not configured (open access)."
-	echo "   To protect the web UI with a password:"
-	echo "     1. install -d -m 0755 /etc/coredns"
-	echo "     2. install -m 0600 /dev/null $PW_FILE && echo \"your-secret\" > $PW_FILE"
-	echo "     3. systemctl edit coredns.service"
-	echo "        [Service]"
-	echo "        LoadCredential=noads_password:$PW_FILE"
+	echo "✓ Web UI password loaded from $PW_FILE"
 fi
 
 echo ""

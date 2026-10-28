@@ -77,7 +77,7 @@ func newWebUI(na *NoAds, dir string) *webUI {
 		startedAt: time.Now().Round(0),
 		hosts:     map[string]bool{"localhost": true},
 		checking:  make(chan struct{}, 1),
-		password:  loadPassword(),
+		password:  loadPassword(dir),
 		authKey:   getProcessAuthKey(),
 	}
 	if hn, err := os.Hostname(); err == nil {
@@ -102,7 +102,7 @@ func (u *webUI) start() error {
 	}
 	go u.srv.Serve(ln)
 	log.Infof("Web UI listening on http://%s/", ln.Addr())
-	if host, _, _ := net.SplitHostPort(u.na.uiAddr); !isLoopback(host) {
+	if host, _, _ := net.SplitHostPort(u.na.uiAddr); !isLoopback(host) && u.password == "" {
 		log.Warningf("Web UI on %s is reachable from other machines and has no authentication", u.na.uiAddr)
 	}
 	return nil
@@ -134,8 +134,9 @@ func isLoopback(host string) bool {
 // 2. $NOADS_PASSWORD_FILE (custom secret file path)
 // 3. /run/secrets/noads_password (Docker/Podman secret mount)
 // 4. $NOADS_PASSWORD (environment variable, e.g. from container --env-file)
+// 5. <dir>/password (default password file in the state directory)
 // Returns empty string if no password is configured.
-func loadPassword() string {
+func loadPassword(dir string) string {
 	if credDir := os.Getenv("CREDENTIALS_DIRECTORY"); credDir != "" {
 		if pw, err := readSecretFile(filepath.Join(credDir, "noads_password")); err == nil && pw != "" {
 			return pw
@@ -151,6 +152,11 @@ func loadPassword() string {
 	}
 	if pw := strings.TrimRight(os.Getenv("NOADS_PASSWORD"), "\r\n"); pw != "" {
 		return pw
+	}
+	if dir != "" {
+		if pw, err := readSecretFile(filepath.Join(dir, "password")); err == nil && pw != "" {
+			return pw
+		}
 	}
 	return ""
 }

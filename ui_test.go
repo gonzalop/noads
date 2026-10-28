@@ -567,29 +567,37 @@ func TestLoadPassword(t *testing.T) {
 	t.Setenv("NOADS_PASSWORD_FILE", "")
 	t.Setenv("NOADS_PASSWORD", "")
 
-	if pw := loadPassword(); pw != "" {
+	dir := t.TempDir()
+
+	if pw := loadPassword(dir); pw != "" {
 		t.Fatalf("expected empty password, got %q", pw)
 	}
 
-	// 1. Env variable with trailing newline
+	// 1. Password file in state dir (<dir>/password)
+	os.WriteFile(filepath.Join(dir, "password"), []byte("dir-secret\n"), 0600)
+	if pw := loadPassword(dir); pw != "dir-secret" {
+		t.Fatalf("expected dir-secret, got %q", pw)
+	}
+
+	// 2. Env variable overrides password file
 	t.Setenv("NOADS_PASSWORD", "env-secret\n")
-	if pw := loadPassword(); pw != "env-secret" {
+	if pw := loadPassword(dir); pw != "env-secret" {
 		t.Fatalf("expected env-secret, got %q", pw)
 	}
 
-	// 2. Secret file overrides env var
+	// 3. Secret file overrides env var
 	f := filepath.Join(t.TempDir(), "pwfile")
 	os.WriteFile(f, []byte("file-secret\r\n"), 0600)
 	t.Setenv("NOADS_PASSWORD_FILE", f)
-	if pw := loadPassword(); pw != "file-secret" {
+	if pw := loadPassword(dir); pw != "file-secret" {
 		t.Fatalf("expected file-secret, got %q", pw)
 	}
 
-	// 3. Systemd credential overrides secret file
+	// 4. Systemd credential overrides secret file
 	credDir := t.TempDir()
 	os.WriteFile(filepath.Join(credDir, "noads_password"), []byte("cred-secret\n"), 0600)
 	t.Setenv("CREDENTIALS_DIRECTORY", credDir)
-	if pw := loadPassword(); pw != "cred-secret" {
+	if pw := loadPassword(dir); pw != "cred-secret" {
 		t.Fatalf("expected cred-secret, got %q", pw)
 	}
 }

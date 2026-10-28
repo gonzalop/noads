@@ -156,6 +156,32 @@ configure_upstreams() {
     generate_upstream_conf "secondary" "$config_dir/upstream_secondary.conf" "$secondary" "$secondary_sni"
 }
 
+configure_password() {
+    # If NOADS_PASSWORD is set in environment, that takes precedence
+    if [ -n "$NOADS_PASSWORD" ]; then
+        return 0
+    fi
+
+    # If $NOADS_DIR/password exists, keep it
+    if [ -f "$NOADS_DIR/password" ]; then
+        return 0
+    fi
+
+    # Auto-generate a legible 16-character password into the persistent state volume
+    pw=$(tr -dc '23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ' < /dev/urandom 2>/dev/null | head -c 16 || true)
+    if [ -n "$pw" ]; then
+        echo "$pw" > "$NOADS_DIR/password"
+        chmod 0600 "$NOADS_DIR/password"
+        echo ""
+        echo "[noads] ────────────────────────────────────────────────────────"
+        echo "[noads] Generated Web UI Password:  $pw"
+        echo "[noads] Saved to persistent file:   $NOADS_DIR/password"
+        echo "[noads] ────────────────────────────────────────────────────────"
+        echo ""
+    fi
+}
+
+configure_password
 configure_upstreams
 
 run_builder() {

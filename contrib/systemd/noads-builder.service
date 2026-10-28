@@ -24,11 +24,11 @@ ExecStart=/usr/local/bin/noads-builder \
 #   -url https://example.com/list1.txt -url https://example.com/list2.txt
 #
 # Web UI Password:
-# To set an optional password for the noads web UI, add it to your CoreDNS service
-# (e.g. systemctl edit coredns.service):
+# By default, noads automatically loads /var/lib/coredns/noads/password (generated
+# by install.sh). To override it via your CoreDNS service (systemctl edit coredns.service):
 #   [Service]
-#   # Using systemd credentials (recommended):
-#   LoadCredential=noads_password:/etc/coredns/noads_password
+#   # Using systemd credentials:
+#   LoadCredential=noads_password:/path/to/secret
 #   # Or directly:
 #   # SetCredential=noads_password:your-secret-password
 #   # Or via environment variable:
