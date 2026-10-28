@@ -1,0 +1,30 @@
+[Unit]
+Description=noads CoreDNS ad-blocking DNS server (container)
+Wants=network-online.target
+After=network-online.target
+Conflicts=coredns.service noads-builder.service noads-builder.timer noads-builder.path
+
+[Service]
+Type=exec
+Restart=always
+RestartSec=5s
+EnvironmentFile=-/etc/coredns/noads.env
+Environment=CONTAINER_CMD=podman
+Environment=CONTAINER_IMAGE=noads:latest
+
+# Clean up any leftover stopped container with the same name
+ExecStartPre=-/usr/bin/env sh -c '${CONTAINER_CMD:-podman} rm -f noads 2>/dev/null || true'
+
+# Run container
+ExecStart=/usr/bin/env sh -c 'exec ${CONTAINER_CMD:-podman} run --name noads --rm \
+    --env-file /etc/coredns/noads.env \
+    -p 53:53/udp -p 53:53/tcp \
+    -p 8053:8053 \
+    -p 9153:9153 \
+    -v /var/lib/coredns/noads:/var/lib/coredns/noads \
+    ${CONTAINER_IMAGE:-noads:latest}'
+
+ExecStop=/usr/bin/env sh -c '${CONTAINER_CMD:-podman} stop -t 10 noads'
+
+[Install]
+WantedBy=multi-user.target

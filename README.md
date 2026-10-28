@@ -79,27 +79,63 @@ sudo systemctl start noads-builder.service   # optional: build once now
 
 ### Running with Podman or Docker
 
-A multi-stage `Containerfile` (also symlinked as `Dockerfile`) packages CoreDNS with the `noads` plugin, the `noads-builder` tool, a default `Corefile` listening on `:8053`, and an entrypoint script that handles initial bootstrap, periodic updates, and UI rebuild requests:
+A multi-stage `Containerfile` (also symlinked as `Dockerfile`) packages CoreDNS with the `noads` plugin, the `noads-builder` tool, a default `Corefile` listening on `:8053`, and an entrypoint script that handles initial bootstrap, periodic updates, and UI rebuild requests.
+
+Build the container:
 
 ```bash
-# Build the container
-podman build -t noads .
+make container
+# or: podman build -t noads .
+```
 
-# Run with persistent volume for blocklists and settings
+#### Running as a systemd service (recommended)
+
+`install.sh` can install or switch your system to run `noads` inside a Podman container managed by systemd:
+
+```bash
+sudo ./install.sh --container
+```
+
+This sets up `/etc/systemd/system/noads-container.service`, stops any host CoreDNS service to avoid port 53 conflicts, and creates the configuration file at `/etc/coredns/noads.env`.
+
+To switch back to bare-metal anytime:
+
+```bash
+sudo ./install.sh --bare-metal
+```
+
+To inspect your current system setup without changes:
+
+```bash
+./install.sh --status
+# or view differences:
+./install.sh --diff
+```
+
+#### Running standalone with Podman or Docker
+
+```bash
 podman run -d --name noads \
   -p 53:53/udp -p 53:53/tcp \
   -p 8053:8053 \
   -v noads-data:/var/lib/coredns/noads \
-  --env-file noads.env \
+  --env-file /etc/coredns/noads.env \
   noads:latest
 ```
 
-Example `noads.env`:
+Example `/etc/coredns/noads.env`:
 ```env
 NOADS_PASSWORD=your-secret-password
-UPSTREAM_DNS=cloudflare    # cloudflare (default), quad9, google, or custom forwarder
-# UPSTREAM_DNS="tls://9.9.9.9 tls://149.112.112.112"
-# UPSTREAM_TLS_SERVERNAME="dns.quad9.net"  # required when custom DoT uses IP endpoints
+
+# Primary and secondary upstreams (presets: cloudflare, quad9, google, none; or custom IP/DoT)
+UPSTREAM_PRIMARY=cloudflare
+# UPSTREAM_PRIMARY="tls://1.1.1.2 tls://1.0.0.2"
+# UPSTREAM_PRIMARY_TLS_SERVERNAME="cloudflare-dns.com"
+
+UPSTREAM_SECONDARY=quad9
+# UPSTREAM_SECONDARY="tls://9.9.9.9 tls://149.112.112.112"
+# UPSTREAM_SECONDARY_TLS_SERVERNAME="dns.quad9.net"
+
 REBUILD_INTERVAL=604800    # seconds between periodic rebuilds (default: 7 days; 0 to disable)
 ```
 

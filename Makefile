@@ -31,6 +31,16 @@ test-browser:
 builder:
 	@(cd cmd/builder && go build -ldflags "$(LDFLAGS)")
 
+CONTAINER_CMD ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null || echo podman)
+CONTAINER_IMAGE ?= noads
+CONTAINER_TAG ?= $(CONTAINER_IMAGE):$(VERSION)
+CONTAINER_OPTS ?=
+
+.PHONY: container
+container:
+	@echo "Building container $(CONTAINER_TAG) using $(CONTAINER_CMD)..."
+	$(CONTAINER_CMD) build $(CONTAINER_OPTS) -t $(CONTAINER_TAG) -t $(CONTAINER_IMAGE):latest .
+
 # Tarball with the builder binary, systemd units and install.sh.
 .PHONY: dist
 dist:
@@ -38,7 +48,8 @@ dist:
 	@rm -rf $(DIST)
 	@mkdir -p $(DIST_PKG)/bin $(DIST_PKG)/systemd
 	@go build -ldflags "$(LDFLAGS)" -o $(DIST_PKG)/bin/noads-builder ./cmd/builder
-	@cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer contrib/systemd/noads-builder.path $(DIST_PKG)/systemd/
+	@cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer contrib/systemd/noads-builder.path contrib/systemd/noads-container.service $(DIST_PKG)/systemd/
+	@cp contrib/noads.env.example $(DIST_PKG)/
 	@install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
 	@tar -C $(DIST) -czf $(DIST)/noads-builder-$(VERSION).tar.gz noads-builder-$(VERSION)
 	@rm -rf $(DIST_PKG)

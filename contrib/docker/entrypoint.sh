@@ -37,35 +37,21 @@ validate_custom_upstream() {
     return 0
 }
 
-# Configure secure upstream DNS if the config directory is writeable
-configure_upstreams() {
-    upstream="${UPSTREAM_DNS:-cloudflare}"
-    config_dir="$(dirname "$NOADS_CONFIG")"
-    if [ ! -w "$config_dir" ]; then
-        return 0
-    fi
+generate_upstream_conf() {
+    label="$1"
+    file="$2"
+    target="$3"
+    sni="$4"
 
-    if [ ! -f "$config_dir/hosts" ]; then
-        touch "$config_dir/hosts"
-    fi
-
-    case "$upstream" in
+    case "$target" in
+        none)
+            echo "# Upstream $label disabled" > "$file"
+            ;;
         cloudflare)
-            echo "[noads] Upstream DNS: Cloudflare Security DoT (primary) + Quad9 DoT (secondary)"
-            cat << 'EOF' > "$config_dir/upstream_primary.conf"
+            cat << 'EOF' > "$file"
 forward . tls://1.1.1.2 tls://1.0.0.2 {
     tls
     tls_servername cloudflare-dns.com
-    max_fails 1
-    expire 1h
-    health_check 5s
-    policy round_robin
-}
-EOF
-            cat << 'EOF' > "$config_dir/upstream_secondary.conf"
-forward . tls://9.9.9.9 tls://149.112.112.112 {
-    tls
-    tls_servername dns.quad9.net
     max_fails 1
     expire 1h
     health_check 5s
@@ -74,8 +60,7 @@ forward . tls://9.9.9.9 tls://149.112.112.112 {
 EOF
             ;;
         quad9)
-            echo "[noads] Upstream DNS: Quad9 DoT (primary) + Cloudflare Security DoT (secondary)"
-            cat << 'EOF' > "$config_dir/upstream_primary.conf"
+            cat << 'EOF' > "$file"
 forward . tls://9.9.9.9 tls://149.112.112.112 {
     tls
     tls_servername dns.quad9.net
@@ -85,20 +70,9 @@ forward . tls://9.9.9.9 tls://149.112.112.112 {
     policy round_robin
 }
 EOF
-            cat << 'EOF' > "$config_dir/upstream_secondary.conf"
-forward . tls://1.1.1.2 tls://1.0.0.2 {
-    tls
-    tls_servername cloudflare-dns.com
-    max_fails 1
-    expire 1h
-    health_check 5s
-    policy round_robin
-}
-EOF
             ;;
         google)
-            echo "[noads] Upstream DNS: Google DoT (primary) + Cloudflare DoT (secondary)"
-            cat << 'EOF' > "$config_dir/upstream_primary.conf"
+            cat << 'EOF' > "$file"
 forward . tls://8.8.8.8 tls://8.8.4.4 {
     tls
     tls_servername dns.google
@@ -108,58 +82,36 @@ forward . tls://8.8.8.8 tls://8.8.4.4 {
     policy round_robin
 }
 EOF
-            cat << 'EOF' > "$config_dir/upstream_secondary.conf"
-forward . tls://1.1.1.1 tls://1.0.0.1 {
-    tls
-    tls_servername cloudflare-dns.com
-    max_fails 1
-    expire 1h
-    health_check 5s
-    policy round_robin
-}
-EOF
             ;;
         *)
-            if ! validate_custom_upstream "$upstream"; then
-                echo "[noads] ERROR: Invalid UPSTREAM_DNS: \"$upstream\"" >&2
-                echo "[noads] Expected presets (cloudflare, quad9, google) or valid IP/protocol targets (e.g. 192.168.1.1, 1.1.1.1:53, tls://1.1.1.2:853)." >&2
+            if ! validate_custom_upstream "$target"; then
+                echo "[noads] ERROR: Invalid $label upstream: \"$target\"" >&2
+                echo "[noads] Expected presets (cloudflare, quad9, google, none) or valid IP/protocol targets." >&2
                 exit 1
             fi
-            if [ -n "$UPSTREAM_TLS_SERVERNAME" ]; then
-                case "$UPSTREAM_TLS_SERVERNAME" in
+            if [ -n "$sni" ]; then
+                case "$sni" in
                     *[!a-zA-Z0-9.-]*)
-                        echo "[noads] ERROR: Invalid UPSTREAM_TLS_SERVERNAME: \"$UPSTREAM_TLS_SERVERNAME\"" >&2
-                        echo "[noads] Expected a valid domain name (e.g. dns.quad9.net, cloudflare-dns.com)." >&2
+                        echo "[noads] ERROR: Invalid TLS servername for $label: \"$sni\"" >&2
                         exit 1
                         ;;
                 esac
             fi
-            echo "[noads] Upstream DNS: custom forwarder ($upstream)"
             tls_block=""
-            case "$upstream" in
+            case "$target" in
                 *tls://*)
-                    if [ -n "$UPSTREAM_TLS_SERVERNAME" ]; then
+                    if [ -n "$sni" ]; then
                         tls_block="tls
-    tls_servername $UPSTREAM_TLS_SERVERNAME"
+    tls_servername $sni"
                     else
                         tls_block="tls"
-                        echo "[noads] WARNING: Custom upstream uses tls:// without UPSTREAM_TLS_SERVERNAME." >&2
+                        echo "[noads] WARNING: Custom $label upstream uses tls:// without TLS servername." >&2
                         echo "[noads]          TLS verification against IP addresses may fail or be vulnerable to MITM." >&2
-                        echo "[noads]          Recommend setting UPSTREAM_TLS_SERVERNAME=<hostname>." >&2
                     fi
                     ;;
             esac
-            cat << EOF > "$config_dir/upstream_primary.conf"
-forward . $upstream {
-    $tls_block
-    max_fails 1
-    expire 1h
-    health_check 5s
-    policy round_robin
-}
-EOF
-            cat << EOF > "$config_dir/upstream_secondary.conf"
-forward . $upstream {
+            cat << EOF > "$file"
+forward . $target {
     $tls_block
     max_fails 1
     expire 1h
@@ -169,6 +121,39 @@ forward . $upstream {
 EOF
             ;;
     esac
+}
+
+# Configure secure upstream DNS if the config directory is writeable
+configure_upstreams() {
+    config_dir="$(dirname "$NOADS_CONFIG")"
+    if [ ! -w "$config_dir" ]; then
+        return 0
+    fi
+
+    if [ ! -f "$config_dir/hosts" ]; then
+        touch "$config_dir/hosts"
+    fi
+
+    primary="${UPSTREAM_PRIMARY:-${UPSTREAM_DNS:-cloudflare}}"
+    primary_sni="${UPSTREAM_PRIMARY_TLS_SERVERNAME:-$UPSTREAM_TLS_SERVERNAME}"
+
+    if [ -n "$UPSTREAM_SECONDARY" ]; then
+        secondary="$UPSTREAM_SECONDARY"
+    else
+        case "$primary" in
+            cloudflare) secondary="quad9" ;;
+            quad9) secondary="cloudflare" ;;
+            google) secondary="cloudflare" ;;
+            *) secondary="$primary" ;;
+        esac
+    fi
+    secondary_sni="${UPSTREAM_SECONDARY_TLS_SERVERNAME:-$UPSTREAM_TLS_SERVERNAME}"
+
+    echo "[noads] Primary upstream: $primary"
+    generate_upstream_conf "primary" "$config_dir/upstream_primary.conf" "$primary" "$primary_sni"
+
+    echo "[noads] Secondary upstream: $secondary"
+    generate_upstream_conf "secondary" "$config_dir/upstream_secondary.conf" "$secondary" "$secondary_sni"
 }
 
 configure_upstreams

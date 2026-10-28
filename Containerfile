@@ -1,24 +1,19 @@
 # Multi-stage build for noads + CoreDNS
 #
 # Build:
-#   podman build -t noads .
+#   make container
+#   # or: podman build -t noads .
 #   # or: docker build -t noads .
 #
 # Run with optional password authentication & upstream DNS:
-#   # 1. Env file (recommended for Docker/Podman):
-#   echo "NOADS_PASSWORD=secret" > noads.env
-#   echo "UPSTREAM_DNS=cloudflare" >> noads.env  # cloudflare, quad9, google, or custom
-#   # For custom DoT with IP endpoints:
-#   # echo "UPSTREAM_DNS=tls://9.9.9.9 tls://149.112.112.112" >> noads.env
-#   # echo "UPSTREAM_TLS_SERVERNAME=dns.quad9.net" >> noads.env
+#   # 1. Config file (recommended): /etc/coredns/noads.env
 #   podman run -d --name noads -p 53:53/udp -p 53:53/tcp -p 8053:8053 \
-#     -v noads-data:/var/lib/coredns/noads --env-file noads.env noads:latest
+#     -v noads-data:/var/lib/coredns/noads --env-file /etc/coredns/noads.env noads:latest
 #
-#   # 2. Container secret mount:
-#   podman run -d --name noads -p 53:53/udp -p 53:53/tcp -p 8053:8053 \
-#     -v noads-data:/var/lib/coredns/noads -v /path/to/password:/run/secrets/noads_password:ro noads:latest
+#   # 2. Systemd + Podman service:
+#   sudo ./contrib/install.sh --container
 #
-#   # 3. Direct environment variable:
+#   # 3. Direct environment variables:
 #   podman run -d --name noads -p 53:53/udp -p 53:53/tcp -p 8053:8053 \
 #     -v noads-data:/var/lib/coredns/noads -e NOADS_PASSWORD=secret noads:latest
 
