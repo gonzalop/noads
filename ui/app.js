@@ -499,11 +499,13 @@ function makeEditor(panel, id) {
     version: "",
     saved: "",
     dirty: document.querySelector('.tab[data-tab="' + id + '"] .dirty'),
+    save: panel.querySelector('[data-act="save"]'),
+    revert: panel.querySelector('[data-act="revert"]'),
   };
   editors[id] = ed;
   ed.area.addEventListener("input", () => markDirty(ed));
-  panel.querySelector('[data-act="save"]').addEventListener("click", () => saveList(ed));
-  panel.querySelector('[data-act="revert"]').addEventListener("click", () => { loadList(ed); setMsg(ed.msg, "", ""); });
+  ed.save.addEventListener("click", () => saveList(ed));
+  ed.revert.addEventListener("click", () => { loadList(ed); setMsg(ed.msg, "", ""); });
   return ed;
 }
 
@@ -552,9 +554,13 @@ async function loadList(ed) {
   markDirty(ed);
 }
 
-// markDirty shows a dot on the tab of a list with unsaved changes.
+// markDirty shows a dot on the tab of a list with unsaved changes, and
+// enables Save and Discard only then.
 function markDirty(ed) {
-  ed.dirty.hidden = ed.area.value === ed.saved;
+  const clean = ed.area.value === ed.saved;
+  ed.dirty.hidden = clean;
+  ed.save.disabled = clean;
+  ed.revert.disabled = clean;
 }
 
 // --- tabs ---

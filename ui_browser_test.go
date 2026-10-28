@@ -514,6 +514,35 @@ func TestBrowserSaveKeepsTyping(t *testing.T) {
 	want(t, out, "msg", "Saved.")
 }
 
+// Save and Discard are enabled only while a list has unsaved changes.
+func TestBrowserListButtonsFollowChanges(t *testing.T) {
+	e := newBrowserEnv(t, func(e *browserEnv) {
+		os.WriteFile(filepath.Join(e.dir, allowFile), []byte("a.example\n"), 0644)
+	})
+	out := e.run(`
+    const p = '.panel[data-list="allow"] ';
+    const ta = document.querySelector(p + "textarea");
+    const state = () => ["save", "revert"].map((a) => document.querySelector(p + '[data-act="' + a + '"]').disabled ? "off" : "on").join(",");
+    await sleep(300);
+    out.loaded = state();
+    ta.value += "b.example\n";
+    ta.dispatchEvent(new Event("input"));
+    out.edited = state();
+    ta.value = "a.example\n"; // typed back to what is saved
+    ta.dispatchEvent(new Event("input"));
+    out.undone = state();
+    ta.value += "b.example\n";
+    ta.dispatchEvent(new Event("input"));
+    click(p + '[data-act="save"]');
+    await sleep(400);
+    out.saved = state();
+`, "", 4*time.Second)
+	want(t, out, "loaded", "off,off")
+	want(t, out, "edited", "on,on")
+	want(t, out, "undone", "off,off")
+	want(t, out, "saved", "off,off")
+}
+
 // Rebuild sits next to Save and rebuild and asks for a rebuild.
 func TestBrowserRebuild(t *testing.T) {
 	e := newBrowserEnv(t, nil)
