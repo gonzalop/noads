@@ -121,9 +121,10 @@ func (b *Builder) node(domain string) (*builderNode, bool, error) {
 		label := labels[i]
 		next, ok := curr.children[label]
 		if !ok {
-			next = &builderNode{
-				label:    label,
-				children: make(map[string]*builderNode),
+			// Leaves, most nodes, never get a children map.
+			next = &builderNode{label: label}
+			if curr.children == nil {
+				curr.children = make(map[string]*builderNode)
 			}
 			curr.children[label] = next
 		}
