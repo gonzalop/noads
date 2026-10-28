@@ -9,6 +9,34 @@ REBUILD_INTERVAL="${REBUILD_INTERVAL:-604800}"
 
 mkdir -p "$NOADS_DIR" "$NOADS_CACHE"
 
+validate_upstream_target() {
+    target="$1"
+    [ -z "$target" ] && return 1
+    stripped="$target"
+    case "$target" in
+        tls://*|tcp://*|udp://*|grpc://*|dns://*)
+            stripped="${target#*://}"
+            ;;
+    esac
+    case "$stripped" in
+        ""|*[!a-zA-Z0-9._:\[\]-]*) return 1 ;;
+    esac
+    return 0
+}
+
+validate_custom_upstream() {
+    targets="$1"
+    count=0
+    for t in $targets; do
+        count=$((count + 1))
+        if ! validate_upstream_target "$t"; then
+            return 1
+        fi
+    done
+    [ "$count" -gt 0 ] || return 1
+    return 0
+}
+
 # Configure secure upstream DNS if the config directory is writeable
 configure_upstreams() {
     upstream="${UPSTREAM_DNS:-cloudflare}"
@@ -92,9 +120,19 @@ forward . tls://1.1.1.1 tls://1.0.0.1 {
 EOF
             ;;
         *)
+            if ! validate_custom_upstream "$upstream"; then
+                echo "[noads] ERROR: Invalid UPSTREAM_DNS: \"$upstream\"" >&2
+                echo "[noads] Expected presets (cloudflare, quad9, google) or valid IP/protocol targets (e.g. 192.168.1.1, 1.1.1.1:53, tls://1.1.1.2:853)." >&2
+                exit 1
+            fi
             echo "[noads] Upstream DNS: custom forwarder ($upstream)"
+            tls_block=""
+            case "$upstream" in
+                *tls://*) tls_block="tls" ;;
+            esac
             cat << EOF > "$config_dir/upstream_primary.conf"
 forward . $upstream {
+    $tls_block
     max_fails 1
     expire 1h
     health_check 5s
@@ -103,6 +141,7 @@ forward . $upstream {
 EOF
             cat << EOF > "$config_dir/upstream_secondary.conf"
 forward . $upstream {
+    $tls_block
     max_fails 1
     expire 1h
     health_check 5s
