@@ -49,3 +49,22 @@ func TestSetup(t *testing.T) {
 		}
 	}
 }
+
+// A Corefile reload that fails after the new instances started must stop
+// them, and only them.
+func TestFailedReloadStopsNewInstances(t *testing.T) {
+	var s startedSet
+	stopped := map[string]bool{}
+	stopper := func(name string) func() { return func() { stopped[name] = true } }
+
+	s.add(stopper("old")) // first start
+	s.reset()             // reload: old instances' OnRestart
+	s.add(stopper("new1"))
+	s.add(stopper("new2"))
+	s.stopAll() // reload failed: old instances' OnRestartFailed
+	s.stopAll() // each old noads block runs it; the second finds nothing
+
+	if stopped["old"] || !stopped["new1"] || !stopped["new2"] {
+		t.Errorf("stopped = %v, want new1 and new2 only", stopped)
+	}
+}
