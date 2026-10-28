@@ -3,6 +3,8 @@ set -e
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN=/usr/local/bin/noads-builder
+BUILDER_SRC="$DIR/bin/noads-builder"
+[ ! -f "$BUILDER_SRC" ] && [ -f "$DIR/../bin/noads-builder" ] && BUILDER_SRC="$DIR/../bin/noads-builder"
 UNITS=/etc/systemd/system
 STATE=/var/lib/coredns/noads
 ENV_FILE=/etc/coredns/noads.env
@@ -246,8 +248,8 @@ if [ "$IS_DIFF" -eq 1 ]; then
 		fi
 		if [ -x "$BIN" ]; then
 			cur=$("$BIN" -version 2>/dev/null || echo "unknown")
-			new=$("$DIR/bin/noads-builder" -version 2>/dev/null || echo "unknown")
-			if cmp -s "$BIN" "$DIR/bin/noads-builder"; then
+			new=$("$BUILDER_SRC" -version 2>/dev/null || echo "unknown")
+			if cmp -s "$BIN" "$BUILDER_SRC"; then
 				echo "✓ Binary $BIN is up to date ($cur)"
 			else
 				echo "• Binary $BIN: installed=$cur -> incoming=$new"
@@ -366,8 +368,13 @@ if [ "$CURRENT_MODE" = "container" ]; then
 fi
 
 # 1. Binary
+if [ ! -f "$BUILDER_SRC" ]; then
+	echo "Error: noads-builder binary not found at $BUILDER_SRC" >&2
+	echo "Build it first with 'make builder' before installing." >&2
+	exit 1
+fi
 install -d -m 0755 /usr/local/bin
-install -m 0755 "$DIR/bin/noads-builder" "$BIN"
+install -m 0755 "$BUILDER_SRC" "$BIN"
 echo "✓ Installed $BIN"
 
 # 2. State directory and Web UI password
