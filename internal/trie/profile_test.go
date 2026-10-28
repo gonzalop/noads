@@ -1,18 +1,34 @@
 package trie
 
 import (
-	"bufio"
 	"os"
 	"testing"
 )
 
+// realTriePath is the trie BenchmarkRealData loads: $NOADS_BENCH_TRIE, or
+// baddomains.bin at the repository root, which "go run ./cmd/builder" run
+// from the root writes.
+func realTriePath() string {
+	if p := os.Getenv("NOADS_BENCH_TRIE"); p != "" {
+		return p
+	}
+	return "../../baddomains.bin"
+}
+
 // BenchmarkRealData benchmarks search performance with real blocklist data
 func BenchmarkRealData(b *testing.B) {
-	// Load the real trie from baddomains.bin
 	tr := loadRealTrie(b)
 
-	// Load some real blocked domains for hit testing
-	blockedDomains := loadSampleDomains(b, "../baddomains.txt", 100)
+	// Blocked domains for hit testing, taken from the trie itself.
+	blockedDomains := sampleBlocked(tr, 100)
+	if len(blockedDomains) == 0 {
+		b.Fatal("the trie has no blocked domains")
+	}
+	for _, d := range blockedDomains {
+		if !tr.Search(d) {
+			b.Fatalf("sampled %q is not blocked", d)
+		}
+	}
 
 	// Create some legitimate domains for miss testing
 	legitimateDomains := []string{
@@ -58,86 +74,57 @@ func BenchmarkRealData(b *testing.B) {
 	})
 }
 
-// loadRealTrie loads the trie from baddomains.bin or builds from text files
+// loadRealTrie loads the trie at realTriePath, skipping the benchmark when
+// there is none.
 func loadRealTrie(b *testing.B) *Trie {
 	b.Helper()
-
-	// Try loading from binary first
-	if f, err := os.Open("../baddomains.bin"); err == nil {
-		defer f.Close()
-		tr := &Trie{}
-		if _, err := tr.ReadFrom(f); err == nil {
-			b.Logf("Loaded trie from baddomains.bin: %d nodes", len(tr.Nodes))
-			return tr
-		}
-		b.Logf("Failed to load baddomains.bin: %v, falling back to text", err)
+	path := realTriePath()
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		b.Skipf("no %s: run \"go run ./cmd/builder\" from the repository root, or set NOADS_BENCH_TRIE", path)
 	}
-
-	// Fallback to building from text files
-	builder := NewBuilder()
-
-	// Load baddomains.txt
-	if f, err := os.Open("../baddomains.txt"); err == nil {
-		defer f.Close()
-		scanner := bufio.NewScanner(f)
-		count := 0
-		for scanner.Scan() {
-			domain := scanner.Text()
-			if domain != "" {
-				_ = builder.Add(domain)
-				count++
-			}
-		}
-		b.Logf("Loaded %d domains from baddomains.txt", count)
+	if err != nil {
+		b.Fatal(err)
 	}
-
-	// Load extra.domains
-	if f, err := os.Open("../extra.domains"); err == nil {
-		defer f.Close()
-		scanner := bufio.NewScanner(f)
-		count := 0
-		for scanner.Scan() {
-			domain := scanner.Text()
-			if domain != "" {
-				_ = builder.Add(domain)
-				count++
-			}
-		}
-		b.Logf("Loaded %d domains from extra.domains", count)
+	defer f.Close()
+	tr := &Trie{}
+	if _, err := tr.ReadFrom(f); err != nil {
+		b.Fatalf("loading %s: %v", path, err)
 	}
-
-	tr := builder.Build()
-	b.Logf("Built trie: %d nodes", len(tr.Nodes))
+	b.Logf("Loaded %s: %d nodes, %d entries", path, len(tr.Nodes), tr.Entries())
 	return tr
 }
 
-// loadSampleDomains loads a sample of domains from a file for testing
-func loadSampleDomains(b *testing.B, path string, maxCount int) []string {
-	b.Helper()
-
-	f, err := os.Open(path)
-	if err != nil {
-		b.Fatalf("Failed to open %s: %v", path, err)
+// sampleBlocked returns up to n names the trie blocks, spread over its
+// top-level domains: each node's children are visited in turn, so the
+// sample does not come from one corner of the trie.
+func sampleBlocked(tr *Trie, n int) []string {
+	type item struct {
+		idx  uint32
+		name string // the node's name with a trailing dot, "" for the root
 	}
-	defer f.Close()
-
-	var domains []string
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() && len(domains) < maxCount {
-		domain := scanner.Text()
-		if domain != "" {
-			// Add trailing dot if not present (DNS format)
-			if domain[len(domain)-1] != '.' {
-				domain += "."
+	var out []string
+	queue := []item{{0, ""}}
+	for len(queue) > 0 && len(out) < n {
+		it := queue[0]
+		queue = queue[1:]
+		node := &tr.Nodes[it.idx]
+		if it.idx != 0 {
+			switch f := node.Flags(); {
+			case f&FlagBlocked != 0:
+				out = append(out, it.name)
+			case f&FlagBlockSubdomains != 0:
+				out = append(out, "x."+it.name) // only subdomains are blocked
 			}
-			domains = append(domains, domain)
+			if node.Flags()&FlagBlockSubdomains != 0 {
+				continue // below are allowlist exceptions, not entries
+			}
+		}
+		for c := node.FirstChildIdx; c < node.FirstChildIdx+node.ChildrenLen(); c++ {
+			child := &tr.Nodes[c]
+			label := string(tr.Labels[child.LabelOffset : child.LabelOffset+uint32(child.LabelLen())])
+			queue = append(queue, item{c, label + "." + it.name})
 		}
 	}
-
-	if err := scanner.Err(); err != nil {
-		b.Fatalf("Error reading %s: %v", path, err)
-	}
-
-	b.Logf("Loaded %d sample domains from %s", len(domains), path)
-	return domains
+	return out
 }

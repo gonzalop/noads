@@ -16,3 +16,7 @@
 /dist/
 /cmd/builder/builder
 /session
+
+# Data for BenchmarkRealData (go run ./cmd/builder from the root)
+/baddomains.bin
+/tmp/
