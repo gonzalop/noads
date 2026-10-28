@@ -292,8 +292,8 @@ if [ "$TARGET_MODE" = "container" ]; then
 	fi
 
 	# 1. State directory and Web UI password
-	install -d -m 0755 "$STATE"
-	echo "✓ Ensured state directory $STATE exists"
+	install -d -m 0755 "$STATE" "$STATE/lists"
+	echo "✓ Ensured state directory $STATE and $STATE/lists exist"
 	generate_password_if_needed
 
 	# 2. Configuration file /etc/coredns/noads.env
@@ -372,14 +372,14 @@ echo "✓ Installed $BIN"
 
 # 2. State directory and Web UI password
 if id coredns >/dev/null 2>&1; then
-	install -d -m 0755 -o coredns -g coredns "$STATE"
+	install -d -m 0755 -o coredns -g coredns "$STATE" "$STATE/lists"
 	# The container runs as its own user (uid 10053); hand its files back.
 	chown -R coredns:coredns "$STATE"
 else
-	install -d -m 0755 "$STATE"
+	install -d -m 0755 "$STATE" "$STATE/lists"
 	echo "⚠  User coredns does not exist; create it and chown $STATE to it"
 fi
-echo "✓ Created $STATE"
+echo "✓ Created $STATE and $STATE/lists"
 generate_password_if_needed
 
 if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then

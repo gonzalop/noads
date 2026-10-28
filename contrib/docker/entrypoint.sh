@@ -12,7 +12,7 @@ NOADS_RUN="${NOADS_RUN:-/run/noads}"
 # CoreDNS and the builder run as this user when the container starts as root.
 NOADS_USER="${NOADS_USER:-noads}"
 
-mkdir -p "$NOADS_DIR" "$NOADS_CACHE" "$NOADS_RUN"
+mkdir -p "$NOADS_DIR" "$NOADS_DIR/lists" "$NOADS_CACHE" "$NOADS_RUN"
 
 if [ "$(id -u)" -eq 0 ]; then
     # Runs a command as NOADS_USER, with no capabilities.
