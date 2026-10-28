@@ -16,6 +16,9 @@ type builderNode struct {
 // Builder helps create a packed Trie from a list of domains.
 type Builder struct {
 	root *builderNode
+	// labelBytes is the label data of all nodes created, before
+	// deduplication: an upper bound on the packed Labels size.
+	labelBytes int
 }
 
 func NewBuilder() *Builder {
@@ -108,10 +111,6 @@ func splitDomain(domain string) ([]string, bool, error) {
 	return labels, wildcard, nil
 }
 
-// maxChildren is the most children a node can have: the packed count has
-// 24 bits. A variable so tests can lower it.
-var maxChildren = 1<<24 - 1
-
 // node validates domain and returns its node, creating the path to it.
 func (b *Builder) node(domain string) (*builderNode, bool, error) {
 	labels, wildcard, err := splitDomain(domain)
@@ -125,9 +124,10 @@ func (b *Builder) node(domain string) (*builderNode, bool, error) {
 		label := labels[i]
 		next, ok := curr.children[label]
 		if !ok {
-			if len(curr.children) >= maxChildren {
-				return nil, false, fmt.Errorf("too many names under %q (limit %d)", strings.Join(labels[i+1:], "."), maxChildren)
+			if b.labelBytes+len(label) > maxLabelBytes {
+				return nil, false, fmt.Errorf("too many names (label data over %d bytes)", maxLabelBytes)
 			}
+			b.labelBytes += len(label)
 			// Leaves, most nodes, never get a children map.
 			next = &builderNode{label: label}
 			if curr.children == nil {
@@ -140,10 +140,9 @@ func (b *Builder) node(domain string) (*builderNode, bool, error) {
 	return curr, wildcard, nil
 }
 
-// Build compacts the tree into a Trie using a recursive packing strategy
-// that ensures all children of a node are stored contiguously in the final Nodes array.
-// It consumes the builder: call it only once.
-// This layout improves cache locality and simplifies binary search during lookups.
+// Build compacts the tree into a Trie, laying the nodes out level by level
+// so that each node's children are contiguous and directly follow the
+// previous node's (see Node). It consumes the builder: call it only once.
 func (b *Builder) Build() *Trie {
 	for label, child := range b.root.children {
 		if !b.resolve(child, false) {
@@ -156,9 +155,7 @@ func (b *Builder) Build() *Trie {
 		Labels:    []byte{},
 		BuildTime: time.Now().Unix(),
 	}
-
-	labelOffsets := make(map[string]uint32)
-	b.pack(b.root, 0, t, labelOffsets)
+	b.pack(t)
 	return t
 }
 
@@ -210,56 +207,37 @@ func (b *Builder) resolve(bn *builderNode, inBlocked bool) bool {
 	return out != 0 || len(bn.children) > 0
 }
 
-// pack recursively transforms the temporary builder tree into a compact linear structure.
-// It pre-allocates contiguous space for children to ensure they can be accessed
-// using a starting index and a length without an indirection table, and deduplicates
-// labels in the global Labels array.
-func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie, labelOffsets map[string]uint32) {
-	if len(bn.children) == 0 {
-		return
-	}
+// pack fills t breadth first: queue[i] is the builder node for t.Nodes[i],
+// so appending a node's children to both keeps them in step. Children are
+// sorted for binary search, and identical labels share their bytes in
+// t.Labels.
+func (b *Builder) pack(t *Trie) {
+	queue := []*builderNode{b.root}
+	labelOffsets := make(map[string]uint32)
+	var labels []string
+	for i := 0; i < len(queue); i++ {
+		bn := queue[i]
+		queue[i] = nil // done with it
+		t.Nodes[i].ChildInfo |= uint32(len(t.Nodes)) << 2
 
-	// Sort labels for deterministic output and binary search
-	labels := make([]string, 0, len(bn.children))
-	for l := range bn.children {
-		labels = append(labels, l)
-	}
-	slices.Sort(labels)
-
-	// Children of this node will start at the current end of the Nodes slice
-	firstChildIdx := uint32(len(t.Nodes))
-	childCount := uint32(len(labels))
-
-	// Pre-allocate space for children in t.Nodes to ensure they are contiguous
-	childIndices := make([]uint32, childCount)
-	for i, label := range labels {
-		childBN := bn.children[label]
-		childIdx := uint32(len(t.Nodes))
-		childIndices[i] = childIdx
-
-		offset, ok := labelOffsets[label]
-		if !ok {
-			offset = uint32(len(t.Labels))
-			labelOffsets[label] = offset
-			t.Labels = append(t.Labels, label...)
+		labels = labels[:0]
+		for l := range bn.children {
+			labels = append(labels, l)
 		}
-
-		// PackedInfo: [ChildrenLen:24 bits][LabelLen:6 bits][Flags:2 bits]
-		packedInfo := (uint32(len(label)) << 2) | uint32(childBN.flags)
-
-		t.Nodes = append(t.Nodes, Node{
-			LabelOffset: offset,
-			PackedInfo:  packedInfo,
-		})
-	}
-
-	// Update current node with its children information
-	// ChildrenLen is stored in the upper 24 bits of PackedInfo
-	t.Nodes[nodeIdx].FirstChildIdx = firstChildIdx
-	t.Nodes[nodeIdx].PackedInfo |= (childCount << 8)
-
-	// Recursively pack each child
-	for i, label := range labels {
-		b.pack(bn.children[label], childIndices[i], t, labelOffsets)
+		slices.Sort(labels)
+		for _, label := range labels {
+			child := bn.children[label]
+			offset, ok := labelOffsets[label]
+			if !ok {
+				offset = uint32(len(t.Labels))
+				labelOffsets[label] = offset
+				t.Labels = append(t.Labels, label...)
+			}
+			t.Nodes = append(t.Nodes, Node{
+				ChildInfo: uint32(child.flags),
+				LabelInfo: offset<<6 | uint32(len(label)),
+			})
+			queue = append(queue, child)
+		}
 	}
 }

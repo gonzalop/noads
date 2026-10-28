@@ -7,11 +7,11 @@ import (
 )
 
 // Layout of a serialized trie: a 12-byte header (version, node count,
-// label bytes), the 8-byte build time, the nodes (12 bytes each) and the
-// labels.
+// label bytes), the 8-byte build time, the nodes (8 bytes each: ChildInfo,
+// LabelInfo) and the labels.
 const (
 	nodesStart = 20
-	nodeSize   = 12
+	nodeSize   = 8
 )
 
 func serialized(t *testing.T) (data []byte, nodes, labels int) {
@@ -24,8 +24,8 @@ func serialized(t *testing.T) (data []byte, nodes, labels int) {
 	if _, err := tr.WriteTo(&buf); err != nil {
 		t.Fatal(err)
 	}
-	if tr.Nodes[0].ChildrenLen() < 2 {
-		t.Fatalf("root has %d children, want at least 2", tr.Nodes[0].ChildrenLen())
+	if first, end := tr.Children(0); end-first < 2 {
+		t.Fatalf("root has %d children, want at least 2", end-first)
 	}
 	return buf.Bytes(), len(tr.Nodes), len(tr.Labels)
 }
@@ -34,6 +34,16 @@ func TestReadFromCorrupt(t *testing.T) {
 	_, nodes, labels := serialized(t)
 	u32 := func(b []byte, off, v int) { binary.LittleEndian.PutUint32(b[off:], uint32(v)) }
 	node := func(i, field int) int { return nodesStart + i*nodeSize + field*4 }
+	// setFirst points node i's children at first, keeping its flags.
+	setFirst := func(b []byte, i, first int) {
+		p := node(i, 0)
+		u32(b, p, first<<2|int(binary.LittleEndian.Uint32(b[p:])&3))
+	}
+	// setLabelOffset moves node i's label to off, keeping its length.
+	setLabelOffset := func(b []byte, i, off int) {
+		p := node(i, 1)
+		u32(b, p, off<<6|int(binary.LittleEndian.Uint32(b[p:])&0x3F))
+	}
 
 	for _, tc := range []struct {
 		name    string
@@ -41,37 +51,18 @@ func TestReadFromCorrupt(t *testing.T) {
 	}{
 		{"version", func(b []byte) []byte { u32(b, 0, 99); return b }},
 		{"node count over cap", func(b []byte) []byte { u32(b, 4, 100_000_001); return b }},
-		{"label bytes over cap", func(b []byte) []byte { u32(b, 8, 500_000_001); return b }},
+		{"label bytes over cap", func(b []byte) []byte { u32(b, 8, 1<<26+1); return b }},
 		{"empty", func(b []byte) []byte { return nil }},
 		{"truncated header", func(b []byte) []byte { return b[:10] }},
 		{"truncated nodes", func(b []byte) []byte { return b[:nodesStart+nodeSize+3] }},
 		{"truncated labels", func(b []byte) []byte { return b[:len(b)-1] }},
-		{"label offset past end", func(b []byte) []byte { u32(b, node(1, 0), labels+1); return b }},
-		{"label runs past end", func(b []byte) []byte { u32(b, node(1, 0), labels); return b }},
-		{"first child past end", func(b []byte) []byte { u32(b, node(0, 1), nodes); return b }},
-		{"children run past end", func(b []byte) []byte { u32(b, node(0, 1), nodes-1); return b }},
-		{"children before parent", func(b []byte) []byte {
-			// Point the last node with children at the root's children.
-			for i := nodes - 1; i > 0; i-- {
-				if binary.LittleEndian.Uint32(b[node(i, 2):])>>8 != 0 {
-					u32(b, node(i, 1), 1)
-					return b
-				}
-			}
-			t.Fatal("no inner node")
-			return b
-		}},
-		{"node is nobody's child", func(b []byte) []byte {
-			// The root drops its last child, which stays in the array.
-			p := node(0, 2)
-			u32(b, p, int(binary.LittleEndian.Uint32(b[p:])-1<<8))
-			return b
-		}},
-		{"huge child count", func(b []byte) []byte {
-			p := node(0, 2)
-			u32(b, p, int(binary.LittleEndian.Uint32(b[p:])|0xFFFFFF<<8))
-			return b
-		}},
+		{"label offset past end", func(b []byte) []byte { setLabelOffset(b, 1, labels+1); return b }},
+		{"label runs past end", func(b []byte) []byte { setLabelOffset(b, 1, labels); return b }},
+		{"first child past end", func(b []byte) []byte { setFirst(b, nodes-1, nodes+1); return b }},
+		{"children out of order", func(b []byte) []byte { setFirst(b, 1, nodes); return b }},
+		{"children before parent", func(b []byte) []byte { setFirst(b, 1, 1); return b }},
+		{"node is nobody's child", func(b []byte) []byte { setFirst(b, 0, 2); return b }},
+		{"huge first child", func(b []byte) []byte { setFirst(b, 0, 1<<30-1); return b }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, _, _ := serialized(t)

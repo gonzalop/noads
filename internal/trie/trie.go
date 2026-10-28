@@ -9,22 +9,30 @@ import (
 const (
 	FlagBlocked         uint8  = 1 << 0
 	FlagBlockSubdomains uint8  = 1 << 1
-	TrieVersion         uint32 = 6 // [ChildrenLen:24 bits][LabelLen:6 bits][Flags:2 bits]
+	TrieVersion         uint32 = 7 // 8-byte nodes laid out level by level
 )
 
-// Node represents a node in the packed trie.
-// It is 12 bytes: 4 (LabelOffset) + 4 (FirstChildIdx) + 4 (PackedInfo)
-// PackedInfo stores [ChildrenLen:24 bits][LabelLen:6 bits][Flags:2 bits].
-// Children are packed contiguously in the Nodes array for better cache locality.
+// Node represents a node in the packed trie. It is 8 bytes:
+//
+//	ChildInfo: [FirstChildIdx:30 bits][Flags:2 bits]
+//	LabelInfo: [LabelOffset:26 bits][LabelLen:6 bits]
+//
+// Nodes are laid out level by level, so the children of node i run from
+// its FirstChildIdx up to the next node's FirstChildIdx (len(Nodes) for
+// the last node) and no child count is stored. See Trie.Children.
 type Node struct {
-	LabelOffset   uint32 // Offset into Labels array
-	FirstChildIdx uint32 // Index into Nodes array where this node's children start
-	PackedInfo    uint32 // [ChildrenLen:24 bits][LabelLen:6 bits][Flags:2 bits]
+	ChildInfo uint32
+	LabelInfo uint32
 }
 
-func (n *Node) ChildrenLen() uint32 { return n.PackedInfo >> 8 }
-func (n *Node) LabelLen() uint8     { return uint8((n.PackedInfo >> 2) & 0x3F) }
-func (n *Node) Flags() uint8        { return uint8(n.PackedInfo & 0x03) }
+func (n *Node) FirstChildIdx() uint32 { return n.ChildInfo >> 2 }
+func (n *Node) Flags() uint8          { return uint8(n.ChildInfo & 0x03) }
+func (n *Node) LabelOffset() uint32   { return n.LabelInfo >> 6 }
+func (n *Node) LabelLen() uint8       { return uint8(n.LabelInfo & 0x3F) }
+
+// maxLabelBytes is the most label data a trie can hold: LabelOffset has
+// 26 bits. A variable so tests can lower it.
+var maxLabelBytes = 1 << 26
 
 // Trie is the packed representation of the domain blocklist.
 // It uses a single flat array of Nodes to maximize memory locality
@@ -33,6 +41,17 @@ type Trie struct {
 	Nodes     []Node
 	Labels    []byte
 	BuildTime int64
+}
+
+// Children returns the range [first, end) of node i's children in Nodes.
+func (t *Trie) Children(i uint32) (first, end uint32) {
+	first = t.Nodes[i].FirstChildIdx()
+	if int(i)+1 < len(t.Nodes) {
+		end = t.Nodes[i+1].FirstChildIdx()
+	} else {
+		end = uint32(len(t.Nodes))
+	}
+	return first, end
 }
 
 // Search checks if a domain is blocked.
@@ -54,6 +73,10 @@ func (t *Trie) Search(domain string) bool {
 		return false
 	}
 
+	// Local copies let the compiler drop bounds checks it would otherwise
+	// repeat through t on every step.
+	nodes, labels := t.Nodes, t.Labels
+	numNodes := uint32(len(nodes))
 	currIdx := uint32(0) // Start at root (dummy node at index 0)
 	pos := nlen
 	// Set once an ancestor blocks its subdomains. Below that point the
@@ -75,22 +98,23 @@ func (t *Trie) Search(domain string) bool {
 		labelLen := uint8(labelLenInt)
 		label := domain[labelStart:labelEnd]
 
-		node := &t.Nodes[currIdx]
-		childCount := node.ChildrenLen()
-		if childCount == 0 {
+		// Inlined Children: the end is the next node's first child.
+		first, end := nodes[currIdx].FirstChildIdx(), numNodes
+		if next := currIdx + 1; next < numNodes {
+			end = nodes[next].FirstChildIdx()
+		}
+		if first >= end {
 			return inBlocked
 		}
 
-		first := node.FirstChildIdx
-
 		// Binary search through children
-		left, right := uint32(0), childCount-1
+		left, right := uint32(0), end-first-1
 		found := false
 
 		for left <= right {
 			mid := (left + right) >> 1
 			childIdx := first + mid
-			child := &t.Nodes[childIdx]
+			child := &nodes[childIdx]
 
 			childLabelLen := child.LabelLen()
 			minLen := childLabelLen
@@ -100,7 +124,8 @@ func (t *Trie) Search(domain string) bool {
 
 			cmp := 0
 			// Use sub-slice for potential bounds-check elimination
-			childLabel := t.Labels[child.LabelOffset : child.LabelOffset+uint32(childLabelLen)]
+			childOff := child.LabelOffset()
+			childLabel := labels[childOff : childOff+uint32(childLabelLen)]
 
 			for i := uint8(0); i < minLen; i++ {
 				ca := label[i]
@@ -228,13 +253,12 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 		return cr.n, err
 	}
 
-	const maxSanityNodes = 100_000_000  // 100M nodes cap (~1.2 GB)
-	const maxSanityLabels = 500_000_000 // 500MB labels cap
+	const maxSanityNodes = 100_000_000 // 100M nodes cap (~800 MB)
 
 	if header[1] > maxSanityNodes {
 		return cr.n, fmt.Errorf("trie node count %d exceeds maximum sanity limit", header[1])
 	}
-	if header[2] > maxSanityLabels {
+	if header[2] > uint32(maxLabelBytes) {
 		return cr.n, fmt.Errorf("trie label size %d exceeds maximum sanity limit", header[2])
 	}
 
@@ -248,31 +272,30 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 		return cr.n, err
 	}
 
-	// Validate node structures to ensure indices are strictly within bounds
-	// Children come after their parent, and every node but the root is
-	// somebody's child once, as pack lays them out. This keeps walks over
-	// the trie (see Entries) linear on any input that passes.
+	// Validate node structures to ensure indices are strictly within bounds.
+	// The root's children start at 1 and every node's children start after
+	// the node and where the previous node's end, as pack lays them out.
+	// So the child ranges cover each node but the root exactly once, and
+	// walks over the trie (see Entries) stay linear on any input that passes.
 	numNodes := uint32(len(t.Nodes))
 	numLabels := uint32(len(t.Labels))
-	var totalChildren uint64
+	prevFirst := uint32(1)
 	for i, node := range t.Nodes {
-		labelLen := uint32(node.LabelLen())
-		if node.LabelOffset > numLabels || node.LabelOffset+labelLen > numLabels {
-			return cr.n, fmt.Errorf("node %d label range [%d, %d) out of bounds [0, %d)", i, node.LabelOffset, node.LabelOffset+labelLen, numLabels)
+		off, labelLen := node.LabelOffset(), uint32(node.LabelLen())
+		if off > numLabels || off+labelLen > numLabels {
+			return cr.n, fmt.Errorf("node %d label range [%d, %d) out of bounds [0, %d)", i, off, off+labelLen, numLabels)
 		}
-		childrenLen := node.ChildrenLen()
-		if childrenLen > 0 {
-			if node.FirstChildIdx >= numNodes || node.FirstChildIdx+childrenLen > numNodes {
-				return cr.n, fmt.Errorf("node %d children range [%d, %d) out of bounds [0, %d)", i, node.FirstChildIdx, node.FirstChildIdx+childrenLen, numNodes)
-			}
-			if node.FirstChildIdx <= uint32(i) {
-				return cr.n, fmt.Errorf("node %d children start at %d, not after it", i, node.FirstChildIdx)
-			}
-			totalChildren += uint64(childrenLen)
+		first := node.FirstChildIdx()
+		if first > numNodes {
+			return cr.n, fmt.Errorf("node %d children start at %d, past the end %d", i, first, numNodes)
 		}
-	}
-	if totalChildren != uint64(numNodes)-1 {
-		return cr.n, fmt.Errorf("trie has %d nodes but %d child links", numNodes, totalChildren)
+		if first <= uint32(i) {
+			return cr.n, fmt.Errorf("node %d children start at %d, not after it", i, first)
+		}
+		if first < prevFirst || i == 0 && first != 1 {
+			return cr.n, fmt.Errorf("node %d children start at %d, before the previous node's at %d", i, first, prevFirst)
+		}
+		prevFirst = first
 	}
 
 	return cr.n, nil
@@ -297,8 +320,8 @@ func (t *Trie) Entries() int {
 			}
 			childIn = f&FlagBlockSubdomains != 0
 		}
-		first, end := node.FirstChildIdx, node.FirstChildIdx+node.ChildrenLen()
-		for c := first; c < end && int(c) < len(inBlocked); c++ {
+		first, end := t.Children(uint32(i))
+		for c := first; c < end; c++ {
 			inBlocked[c] = childIn
 		}
 	}

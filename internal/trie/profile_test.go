@@ -120,9 +120,10 @@ func sampleBlocked(tr *Trie, n int) []string {
 				continue // below are allowlist exceptions, not entries
 			}
 		}
-		for c := node.FirstChildIdx; c < node.FirstChildIdx+node.ChildrenLen(); c++ {
+		first, end := tr.Children(it.idx)
+		for c := first; c < end; c++ {
 			child := &tr.Nodes[c]
-			label := string(tr.Labels[child.LabelOffset : child.LabelOffset+uint32(child.LabelLen())])
+			label := string(tr.Labels[child.LabelOffset() : child.LabelOffset()+uint32(child.LabelLen())])
 			queue = append(queue, item{c, label + "." + it.name})
 		}
 	}

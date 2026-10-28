@@ -173,25 +173,25 @@ func TestEntriesWithExceptions(t *testing.T) {
 	}
 }
 
-func TestTooManyChildren(t *testing.T) {
-	old := maxChildren
-	maxChildren = 3
-	defer func() { maxChildren = old }()
+func TestTooMuchLabelData(t *testing.T) {
+	old := maxLabelBytes
+	maxLabelBytes = 5
+	defer func() { maxLabelBytes = old }()
 
 	b := NewBuilder()
-	for _, d := range []string{"a.com", "b.com", "c.com", "a.com"} {
+	for _, d := range []string{"a.com", "b.com", "a.com"} { // com, a, b: 5 bytes
 		if err := b.Add(d); err != nil {
 			t.Fatalf("Add(%q): %v", d, err)
 		}
 	}
-	if err := b.Add("d.com"); err == nil || !strings.Contains(err.Error(), `under "com"`) {
-		t.Errorf("Add(d.com) = %v, want a too-many-names error", err)
+	if err := b.Add("d.com"); err == nil || !strings.Contains(err.Error(), "label data") {
+		t.Errorf("Add(d.com) = %v, want a too-much-label-data error", err)
 	}
 	if err := b.Allow("e.com"); err == nil {
 		t.Error("Allow(e.com) succeeded past the limit")
 	}
 	tr := b.Build()
-	if !tr.Search("c.com.") || tr.Search("d.com.") {
+	if !tr.Search("b.com.") || tr.Search("d.com.") {
 		t.Error("entries within the limit should still work")
 	}
 }

@@ -311,23 +311,25 @@ make benchmark
 
 ### Memory Layout
 The entire trie is stored in two flat arrays:
-1.  **Nodes**: A slice of 12-byte fixed-size structs.
+1.  **Nodes**: A slice of 8-byte fixed-size structs, laid out level by level (breadth first).
 2.  **Labels**: A single byte slice containing all domain labels (e.g., "com", "google", "ads").
 
-### Node Structure (12 bytes)
-Each node is bit-packed to fit into exactly 12 bytes to maximize cache locality:
--   **LabelOffset (4 bytes)**: Starting position of the label string in the global Labels array.
--   **FirstChildIdx (4 bytes)**: Index in the Nodes array where this node's children start.
--   **PackedInfo (4 bytes)**: A bit-field containing:
-    -   `ChildrenLen` (24 bits): Support for up to 16.7 million children per node.
-    -   `LabelLen` (6 bits): Length of the label string (max 63 chars, per DNS spec).
+### Node Structure (8 bytes)
+Each node is bit-packed into two 32-bit words:
+-   **ChildInfo**:
+    -   `FirstChildIdx` (30 bits): Index in the Nodes array where this node's children start.
     -   `Flags` (2 bits): Status flags (`FlagBlocked` and `FlagBlockSubdomains`).
+-   **LabelInfo**:
+    -   `LabelOffset` (26 bits): Starting position of the label in the Labels array (up to 64 MB of labels).
+    -   `LabelLen` (6 bits): Length of the label string (max 63 chars, per DNS spec).
+
+No child count is stored: because nodes are laid out level by level, a node's children end where the next node's children start.
 
 ### Allowlist exceptions
 This applies to files built with the builder's `-allow` flag; the plugin keeps `allow.domains` in a separate trie instead. A node that blocks its subdomains normally has no children. When the allowlist exempts names below it, the builder keeps only the nodes leading to those exceptions, and the flags of nodes below a blocking ancestor change meaning: `01` means "allowed, subdomains still blocked", `11` means "allowed with all subdomains", and `00` is just a path. Outside a blocked subtree, `10` means "subdomains blocked, the name itself allowed". The file version did not change: older plugins read new files and simply ignore the allowlist.
 
 ### Optimizations
--   **Contiguous Children**: All children of a parent node are stored consecutively in the Nodes array. This allows the parent to point to them using a single `FirstChildIdx` and `ChildrenLen`, eliminating the need for a separate indirection table or pointers.
+-   **Contiguous Children**: All children of a parent node are stored consecutively in the Nodes array. This allows the parent to point to them using a single `FirstChildIdx` (the end comes from the next node), eliminating the need for a separate indirection table or pointers. The level-by-level order also keeps the most visited top levels close together.
 -   **Binary Search**: Since children are sorted alphabetically during the build phase, lookups within a node's children use an allocation-free binary search.
 -   **Label Deduplication**: Identical labels across different branches (e.g., "ads", "analytics", "cdn") share offsets in the global `Labels` byte slice, reducing string storage by ~15% and improving lookup cache locality without wire-format changes.
 -   **Pointer-Free**: The structure uses array indices instead of pointers, making it trivial to serialize/deserialize and significantly reducing pressure on the Go Garbage Collector.
