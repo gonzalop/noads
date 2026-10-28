@@ -46,7 +46,7 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 	if by == nil {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
-	blockedRequests.Inc()
+	blockedRequests.WithLabelValues(by.id).Inc()
 	if na.recent != nil {
 		na.recent.add(name, r.Question[0].Qtype, w.RemoteAddr(), by.id)
 	}
@@ -136,12 +136,19 @@ func (na *NoAds) FromDir(dir string) error {
 	// Take the stamp before reading, so a change made while loading is
 	// picked up on the next reload.
 	na.stamp = dirStamp(dir)
-	if !na.loadDownloaded(dir) || !na.loadUserLists(dir) {
+	// Load both even if the first fails, so a bad baddomains.bin does not
+	// also drop the user's lists and allowlist.
+	dl := na.loadDownloaded(dir)
+	ul := na.loadUserLists(dir)
+	ok := dl && ul
+	if !ok {
 		na.stamp = "" // retry on the next reload
 	}
 	t := time.Now()
 	na.loadedAt.Store(t.Unix())
-	reloadTimestamp.Set(float64(t.Unix()))
+	if ok {
+		reloadTimestamp.Set(float64(t.Unix()))
+	}
 	return nil
 }
 

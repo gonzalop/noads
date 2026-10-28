@@ -150,9 +150,19 @@ From 0.4.0: on first start, CoreDNS copies `extra.domains` into a named list cal
 
 `noads` exposes the following Prometheus metrics:
 
--   `coredns_noads_blocked_count_total`: The total number of blocked requests.
+-   `coredns_noads_blocked_count_total{source}`: The total number of blocked requests. `source` is `lists` for the downloaded lists, or the id of one of your named lists.
 -   `coredns_noads_refused_count_total{qclass,qtype}`: The total number of refused requests (blocked names queried with a type other than A/AAAA).
--   `coredns_noads_last_update_time_seconds`: Unix time of the last blocklist load.
+-   `coredns_noads_last_update_time_seconds`: Unix time of the last successful blocklist load.
+
+From the builder's `last-build.json`, read on each scrape (missing if the builder has not run with `-status`):
+
+-   `coredns_noads_build_finished_time_seconds`: Unix time the last build finished.
+-   `coredns_noads_build_success`: 1 if the last build succeeded, else 0.
+-   `coredns_noads_list_entries{url,name}`: Domains taken from each downloaded list.
+-   `coredns_noads_list_up{url,name}`: 1 if the list was downloaded or its cache was current, 0 if the download failed.
+-   `coredns_noads_list_changed_time_seconds{url,name}`: Unix time the list's content last changed.
+
+For example, alert on a list that has not changed in two weeks with `time() - coredns_noads_list_changed_time_seconds > 14 * 86400`.
 
 Queries let through while blocking is paused are not counted.
 

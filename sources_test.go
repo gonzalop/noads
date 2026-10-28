@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // newTestNoAds returns a plugin with its sources loaded from dir, as
@@ -221,5 +223,32 @@ func writeList(t *testing.T, dir string, s *source, content string) {
 	t.Helper()
 	if err := os.WriteFile(listPath(dir, s), []byte(content), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A bad baddomains.bin must not keep the user's lists and allowlist from
+// loading, and must not count as a successful load.
+func TestFromDirBadBinLoadsUserLists(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "baddomains.bin"), []byte("not a trie"), 0644)
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("*.wild.example\n"), 0644)
+	os.WriteFile(filepath.Join(dir, extraFile), []byte("mine.example\n"), 0644) // migrated into "blocked"
+	os.WriteFile(filepath.Join(dir, allowFile), []byte("cdn.wild.example\n"), 0644)
+	reloadTimestamp.Set(42)
+	t.Cleanup(func() { reloadTimestamp.Set(0) })
+
+	na := newTestNoAds(t, dir)
+
+	if got := idOf(na.blockedBy("mine.example.")); got != firstListID {
+		t.Errorf("mine.example. blocked by %q, want %q", got, firstListID)
+	}
+	if got := idOf(na.blockedBy("cdn.wild.example.")); got != "" {
+		t.Errorf("cdn.wild.example. blocked by %q, want allowed", got)
+	}
+	if got := idOf(na.blockedBy("x.wild.example.")); got != idDownloaded {
+		t.Errorf("x.wild.example. blocked by %q, want %q (text fallback)", got, idDownloaded)
+	}
+	if got := testutil.ToFloat64(reloadTimestamp); got != 42 {
+		t.Errorf("last_update_time_seconds = %v after a failed load, want it unchanged (42)", got)
 	}
 }
