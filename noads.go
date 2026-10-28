@@ -44,6 +44,15 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	name := r.Question[0].Name
+	if isSignalName(name) && !na.allowed(name) {
+		if na.verbose {
+			log.Infof("Answering NXDOMAIN for %q from client at %v", name, w.RemoteAddr())
+		}
+		m := &dns.Msg{}
+		m.SetRcode(r, dns.RcodeNameError)
+		w.WriteMsg(m)
+		return dns.RcodeNameError, nil
+	}
 	if by := na.blockedBy(name); by != nil {
 		return na.block(w, r, by, "")
 	}
@@ -51,6 +60,20 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	return plugin.NextOrFailure(na.Name(), na.next, ctx, &cnameWriter{ResponseWriter: w, na: na, req: r}, r)
+}
+
+// signalNames are names whose NXDOMAIN tells clients not to go around
+// this resolver: Firefox keeps its automatic DNS-over-HTTPS off, and
+// Apple devices turn iCloud Private Relay off for this network.
+var signalNames = []string{"use-application-dns.net.", "mask.icloud.com.", "mask-h2.icloud.com."}
+
+func isSignalName(name string) bool {
+	for _, n := range signalNames {
+		if strings.EqualFold(name, n) {
+			return true
+		}
+	}
+	return false
 }
 
 // block answers r as blocked by source by. via is the CNAME target that

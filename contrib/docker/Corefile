@@ -7,9 +7,6 @@
         ui 0.0.0.0:8053
     }
 
-    # Disable Firefox automatic DNS-over-HTTPS fallback so noads is not bypassed.
-    rewrite name use-application-dns.net localhost
-
     hosts /etc/coredns/hosts {
         fallthrough
     }

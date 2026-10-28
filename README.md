@@ -7,6 +7,7 @@
 -   **Fast Lookups**: Uses a packed Trie structure for O(L) lookup time where L is the number of labels.
 -   **Wildcard Support**: Ability to block a domain and all its subdomains using `*.domain.com`.
 -   **CNAME Inspection**: A name whose answer has a CNAME pointing to a blocked domain is blocked too, which catches trackers hidden behind a CNAME on the site's own domain (`metrics.shop.com` → `shop.tracker.net`).
+-   **No Bypass**: Answers NXDOMAIN for `use-application-dns.net`, so Firefox does not turn on DNS-over-HTTPS by itself, and for `mask.icloud.com` and `mask-h2.icloud.com`, so Apple devices turn iCloud Private Relay off on this network. Either would send queries around `noads`. Add a name to `allow.domains` to let it through.
 -   **Your Own Lists**: Named block lists ("Blocked domains", "Social Media", …) add blocks, and `allow.domains` exempts domains, even below a wildcard block. CoreDNS reads them directly, so edits apply without a rebuild.
 -   **Sources**: The downloaded lists, each named list and the allowlist can each be paused, disabled, or scheduled to be active only at certain times (for example, a "Social Media" list from 21:00 to 07:00).
 -   **Web Interface**: Optional local admin page to edit your lists, pause or turn off sources, rebuild and see recent blocks.
@@ -153,7 +154,6 @@ REBUILD_INTERVAL=604800    # seconds between periodic rebuilds (default: 7 days;
 
 The container's default Corefile configures:
 - Encrypted upstream resolution via DNS-over-TLS (DoT) with sequential failover.
-- Firefox DoH canary rewrite (`use-application-dns.net`) preventing browsers from bypassing local blocking.
 - Resilient stale-cache serving (`cache 3600 { serve_stale }`).
 - Optional custom records via `/etc/coredns/hosts`.
 - Prometheus metrics on `:9153`. `noads-container.service` publishes them on `127.0.0.1` only, since they have no authentication.

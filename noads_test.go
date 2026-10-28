@@ -353,3 +353,34 @@ func TestServeDNSCNAME(t *testing.T) {
 		t.Errorf("recent = %+v, want two entries via x.tracker.example.", got)
 	}
 }
+
+func TestServeDNSSignalNames(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("mask.icloud.com\n"), 0644)
+	os.WriteFile(filepath.Join(dir, allowFile), []byte("mask-h2.icloud.com\n"), 0644)
+	na := newTestNoAds(t, dir)
+	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+
+	tests := []struct {
+		name string
+		want int
+	}{
+		{"use-application-dns.net.", dns.RcodeNameError},
+		{"Use-Application-DNS.net.", dns.RcodeNameError},
+		{"mask.icloud.com.", dns.RcodeNameError},  // NXDOMAIN, not the blocked answer
+		{"mask-h2.icloud.com.", dns.RcodeSuccess}, // allowed: passed on
+		{"www.icloud.com.", dns.RcodeSuccess},
+	}
+	for _, tc := range tests {
+		req := &dns.Msg{}
+		req.SetQuestion(tc.name, dns.TypeA)
+		rec := dnstest.NewRecorder(&test.ResponseWriter{})
+		code, err := na.ServeDNS(context.Background(), rec, req)
+		if err != nil || code != tc.want {
+			t.Errorf("%s: code %d, err %v; want %d", tc.name, code, err, tc.want)
+		}
+		if tc.want == dns.RcodeNameError && (rec.Msg == nil || rec.Msg.Rcode != dns.RcodeNameError || len(rec.Msg.Answer) != 0) {
+			t.Errorf("%s: got %v, want NXDOMAIN", tc.name, rec.Msg)
+		}
+	}
+}
