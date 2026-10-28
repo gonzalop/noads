@@ -427,6 +427,7 @@ func TestBrowserRecent(t *testing.T) {
 }
 
 func TestBrowserDownloadedLists(t *testing.T) {
+	allowLocalChecks(t)
 	e := newBrowserEnv(t, nil)
 	out := e.run(`
     click('.tab[data-tab="blocklists"]');

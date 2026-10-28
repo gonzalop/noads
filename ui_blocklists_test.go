@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +82,7 @@ func TestUICheckBlocklist(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	allowLocalChecks(t)
 	u, h := newTestUI(t)
 
 	check := func(url string) *httptest.ResponseRecorder {
@@ -124,6 +126,7 @@ func TestUICheckBlocklistOutlivesWriteTimeout(t *testing.T) {
 		io.WriteString(w, "a.example\n")
 	}))
 	defer upstream.Close()
+	allowLocalChecks(t)
 	_, h := newTestUI(t)
 	srv := httptest.NewUnstartedServer(h)
 	srv.Config.WriteTimeout = 100 * time.Millisecond
@@ -143,5 +146,42 @@ func TestUICheckBlocklistOutlivesWriteTimeout(t *testing.T) {
 	var r checkResult
 	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil || resp.StatusCode != http.StatusOK || r.Domains != 1 {
 		t.Errorf("check: %d %+v %v", resp.StatusCode, r, err)
+	}
+}
+
+// allowLocalChecks lets checks reach the test's local servers.
+func allowLocalChecks(t *testing.T) {
+	orig := checkAddrAllowed
+	checkAddrAllowed = func(netip.Addr) bool { return true }
+	t.Cleanup(func() { checkAddrAllowed = orig })
+}
+
+// A check must not read this machine's services or cloud metadata, but
+// may read lists on the LAN. The rule runs on every connection, so it also
+// covers redirects and names that resolve to these addresses.
+func TestUICheckBlocklistRefusesLocalAddresses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "secret line\n")
+	}))
+	defer srv.Close()
+	_, h := newTestUI(t)
+
+	for _, url := range []string{srv.URL, "http://localhost:1/", "http://[::1]:1/", "http://169.254.169.254/latest/meta-data/"} {
+		body, _ := json.Marshal(map[string]string{"url": url})
+		w := do(h, http.MethodPost, "/api/blocklists/check", string(body))
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "cannot be checked") {
+			t.Errorf("%s: got %d %s, want 422 cannot be checked", url, w.Code, w.Body.String())
+		}
+	}
+
+	for _, a := range []string{"192.168.1.10", "10.0.0.1", "93.184.216.34", "2001:db8::1"} {
+		if !checkAddrAllowed(netip.MustParseAddr(a)) {
+			t.Errorf("%s refused, want allowed", a)
+		}
+	}
+	for _, a := range []string{"127.0.0.1", "::1", "169.254.169.254", "fe80::1", "0.0.0.0", "::"} {
+		if checkAddrAllowed(netip.MustParseAddr(a)) {
+			t.Errorf("%s allowed, want refused", a)
+		}
 	}
 }

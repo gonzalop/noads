@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gonzalop/noads/blocklists"
@@ -26,7 +29,8 @@ const (
 	maxCheckSamples = 5
 )
 
-// checkClient downloads lists for a check. Redirects stay on http(s).
+// checkClient downloads lists for a check. Redirects stay on http(s), and
+// connections only go to addresses checkAddrAllowed accepts.
 var checkClient = &http.Client{
 	Timeout: checkTimeout,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -35,6 +39,33 @@ var checkClient = &http.Client{
 		}
 		return blocklists.ValidateURL(req.URL.String())
 	},
+	Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout: 10 * time.Second,
+			// Runs on the resolved address of every connection, so it
+			// also covers redirects and names that resolve to these.
+			Control: func(network, address string, _ syscall.RawConn) error {
+				ap, err := netip.ParseAddrPort(address)
+				if err != nil {
+					return err
+				}
+				if !checkAddrAllowed(ap.Addr().Unmap()) {
+					return fmt.Errorf("lists on %s cannot be checked", ap.Addr())
+				}
+				return nil
+			},
+		}).DialContext,
+		TLSHandshakeTimeout: 10 * time.Second,
+	},
+}
+
+// checkAddrAllowed keeps a check, whose answer shows parts of what it
+// downloaded, from reading this machine's own services or cloud metadata
+// (169.254.169.254). LAN addresses are allowed: lists may be hosted there.
+// Tests replace it to reach their local servers.
+var checkAddrAllowed = func(a netip.Addr) bool {
+	return !a.IsLoopback() && !a.IsLinkLocalUnicast() && !a.IsUnspecified() && !a.IsMulticast()
 }
 
 type blocklistsResponse struct {
