@@ -207,6 +207,36 @@ func TestReloadRetriesUnreadableBin(t *testing.T) {
 	}
 }
 
+// A reload that cannot read baddomains.bin keeps the lists already loaded
+// instead of replacing them with the (usually missing) text files.
+func TestReloadBadBinKeepsLoadedLists(t *testing.T) {
+	b := trie.NewBuilder()
+	b.Add("ads.example.com")
+	var buf bytes.Buffer
+	if _, err := b.Build().WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "baddomains.bin")
+	os.WriteFile(p, buf.Bytes(), 0644)
+	na := &NoAds{}
+	na.FromDir(dir)
+
+	for _, bad := range []string{"garbage", ""} {
+		os.WriteFile(p, []byte(bad), 0644)
+		na.ReloadIfChanged(dir)
+		if !na.isBlocked("ads.example.com.") {
+			t.Errorf("bin %q: lost the loaded lists", bad)
+		}
+	}
+
+	os.WriteFile(p, buf.Bytes(), 0644) // a good file again loads as usual
+	na.ReloadIfChanged(dir)
+	if !na.isBlocked("ads.example.com.") {
+		t.Error("good bin did not load")
+	}
+}
+
 // setDownloaded and downloaded set and read the downloaded lists' trie.
 func setDownloaded(na *NoAds, tr *trie.Trie) {
 	na.src.init()

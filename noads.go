@@ -152,8 +152,10 @@ func (na *NoAds) FromDir(dir string) error {
 	return nil
 }
 
-// loadDownloaded loads baddomains.bin, or the .txt files if it is missing
-// or unreadable. It returns false if the load should be retried.
+// loadDownloaded loads baddomains.bin, or the .txt files if it is missing.
+// If baddomains.bin is there but unreadable, it keeps the lists already
+// loaded, or falls back to the .txt files when nothing is loaded yet. It
+// returns false if the load should be retried.
 func (na *NoAds) loadDownloaded(dir string) bool {
 	binPath := filepath.Join(dir, "baddomains.bin")
 	ok := true
@@ -172,6 +174,11 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 	} else if !os.IsNotExist(err) {
 		log.Warningf("Failed to open %s, falling back to text files: %v", binPath, err)
 		ok = false
+	}
+
+	if !ok && na.src.downloaded != nil && na.src.downloaded.tr.Load() != nil {
+		log.Warningf("Keeping the downloaded lists already loaded")
+		return false
 	}
 
 	// Fallback to text files (for backward compatibility or debugging)
