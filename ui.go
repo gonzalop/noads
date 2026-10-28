@@ -49,6 +49,7 @@ type webUI struct {
 
 	password string // if non-empty, requires authentication
 	authKey  []byte // secret key for signing session tokens
+	logins   loginLimiter
 
 	mu       sync.Mutex    // serializes changes to the files the UI writes
 	checking chan struct{} // holds a token while a blocklist is checked
@@ -251,7 +252,17 @@ func (u *webUI) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(u.password)) != 1 {
+	client := clientAddr(r)
+	ok, retry := u.logins.try(time.Now(), client, func() bool {
+		return subtle.ConstantTimeCompare([]byte(req.Password), []byte(u.password)) == 1
+	})
+	if retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many failed logins, try again later"})
+		return
+	}
+	if !ok {
+		log.Warningf("Web UI: failed login from %s", client)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid password"})
 		return
 	}
@@ -266,6 +277,118 @@ func (u *webUI) handleLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(sessionDuration.Seconds()),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+const (
+	loginFreeFailures  = 5           // failed logins a client may make before a lockout
+	globalFreeFailures = 50          // failed logins from all clients before a lockout
+	maxLoginLockout    = time.Minute // longest wait between attempts
+	maxLoginClients    = 10000       // clients whose failures are remembered
+)
+
+// failCount counts failed logins in a row. After free failures, logins are
+// refused for 1s, doubling with each further failure up to maxLoginLockout.
+type failCount struct {
+	failures int
+	until    time.Time
+}
+
+func (f *failCount) wait(now time.Time) time.Duration {
+	if now.Before(f.until) {
+		return f.until.Sub(now)
+	}
+	return 0
+}
+
+func (f *failCount) fail(now time.Time, free int) {
+	f.failures++
+	if n := f.failures - free; n >= 0 {
+		f.until = now.Add(min(time.Second<<min(n, 6), maxLoginLockout))
+	}
+}
+
+// loginLimiter slows down password guessing. Each client has its own count,
+// so one guessing client does not lock out the others; a looser count over
+// all clients stops guesses spread across many addresses.
+type loginLimiter struct {
+	mu      sync.Mutex
+	global  failCount
+	clients map[string]*failCount
+}
+
+// try runs check unless client or everyone is locked out, and records the
+// result. The lock is held across check, so parallel requests cannot all
+// slip in before a failure is recorded. retry is non-zero when check did not
+// run.
+func (l *loginLimiter) try(now time.Time, client string, check func() bool) (ok bool, retry time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	c := l.clients[client]
+	if c != nil {
+		retry = c.wait(now)
+	}
+	if retry = max(retry, l.global.wait(now)); retry > 0 {
+		return false, retry
+	}
+	if check() {
+		delete(l.clients, client)
+		l.global = failCount{}
+		return true, 0
+	}
+	if c == nil {
+		c = l.newClient(now, client)
+	}
+	c.fail(now, loginFreeFailures)
+	l.global.fail(now, globalFreeFailures)
+	return false, 0
+}
+
+// newClient starts a count for client. When the table is full it first
+// forgets clients that are not locked out; if all are, it forgets them all,
+// leaving the global count to hold off guesses meanwhile.
+func (l *loginLimiter) newClient(now time.Time, client string) *failCount {
+	if l.clients == nil {
+		l.clients = make(map[string]*failCount)
+	}
+	if len(l.clients) >= maxLoginClients {
+		for k, c := range l.clients {
+			if c.wait(now) == 0 {
+				delete(l.clients, k)
+			}
+		}
+		if len(l.clients) >= maxLoginClients {
+			clear(l.clients)
+		}
+	}
+	c := &failCount{}
+	l.clients[client] = c
+	return c
+}
+
+// clientAddr is the address a login is counted against. X-Forwarded-For is
+// trusted only from loopback, where a reverse proxy on this machine connects
+// from; anyone else could fake it. Its last entry is the one that proxy
+// added, as earlier ones come from the client.
+func clientAddr(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if !isLoopback(host) {
+		return host
+	}
+	xff := r.Header.Values("X-Forwarded-For")
+	if len(xff) == 0 {
+		return host
+	}
+	last := xff[len(xff)-1]
+	if i := strings.LastIndexByte(last, ','); i >= 0 {
+		last = last[i+1:]
+	}
+	if ip := net.ParseIP(strings.TrimSpace(last)); ip != nil {
+		return ip.String()
+	}
+	return host
 }
 
 func (u *webUI) handleLogout(w http.ResponseWriter, r *http.Request) {

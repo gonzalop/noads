@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -714,5 +715,105 @@ func TestUIAuth(t *testing.T) {
 	clearedCookie := w.Result().Header.Get("Set-Cookie")
 	if !strings.Contains(clearedCookie, "Max-Age=0") && !strings.Contains(clearedCookie, "Max-Age=-1") {
 		t.Errorf("expected cleared cookie, got %q", clearedCookie)
+	}
+}
+
+func TestLoginLimiter(t *testing.T) {
+	var l loginLimiter
+	now := time.Unix(1000, 0)
+	bad := func() bool { return false }
+	good := func() bool { return true }
+
+	for i := range loginFreeFailures - 1 {
+		if ok, retry := l.try(now, "a", bad); ok || retry != 0 {
+			t.Fatalf("failure %d: ok=%v retry=%v", i, ok, retry)
+		}
+	}
+	// The last free failure starts a 1s lockout, for that client only.
+	l.try(now, "a", bad)
+	if _, retry := l.try(now, "a", good); retry != time.Second {
+		t.Fatalf("locked out: retry = %v, want 1s", retry)
+	}
+	if ok, _ := l.try(now, "b", good); !ok {
+		t.Fatal("another client was locked out too")
+	}
+	// Each further failure doubles the lockout, up to the maximum.
+	want := time.Second
+	for range 10 {
+		now = now.Add(want)
+		l.try(now, "a", bad)
+		want = min(want*2, maxLoginLockout)
+		if _, retry := l.try(now, "a", good); retry != want {
+			t.Fatalf("retry = %v, want %v", retry, want)
+		}
+	}
+	// A correct password after the lockout resets the count.
+	now = now.Add(want)
+	if ok, _ := l.try(now, "a", good); !ok {
+		t.Fatal("correct password rejected after lockout")
+	}
+	if ok, retry := l.try(now, "a", bad); ok || retry != 0 {
+		t.Fatalf("after reset: ok=%v retry=%v", ok, retry)
+	}
+}
+
+func TestLoginLimiterGlobal(t *testing.T) {
+	var l loginLimiter
+	now := time.Unix(1000, 0)
+	// Failures spread over many clients, none of them locked out alone.
+	for i := range globalFreeFailures {
+		l.try(now, strconv.Itoa(i), func() bool { return false })
+	}
+	if _, retry := l.try(now, "new", func() bool { return true }); retry != time.Second {
+		t.Fatalf("retry = %v, want 1s for everyone", retry)
+	}
+}
+
+func TestLoginLimiterTableFull(t *testing.T) {
+	var l loginLimiter
+	now := time.Unix(1000, 0)
+	for i := range maxLoginClients + 10 {
+		now = now.Add(maxLoginLockout) // keeps the global count unlocked
+		l.try(now, strconv.Itoa(i), func() bool { return false })
+	}
+	if len(l.clients) > maxLoginClients {
+		t.Errorf("%d clients remembered, want at most %d", len(l.clients), maxLoginClients)
+	}
+}
+
+func TestClientAddr(t *testing.T) {
+	for _, tc := range []struct {
+		remote string
+		xff    []string
+		want   string
+	}{
+		{"192.0.2.1:5000", nil, "192.0.2.1"},
+		{"192.0.2.1:5000", []string{"198.51.100.9"}, "192.0.2.1"}, // not from a local proxy
+		{"127.0.0.1:5000", nil, "127.0.0.1"},
+		{"127.0.0.1:5000", []string{"198.51.100.9"}, "198.51.100.9"},
+		{"[::1]:5000", []string{"10.0.0.1, 198.51.100.9"}, "198.51.100.9"}, // last entry wins
+		{"127.0.0.1:5000", []string{"10.0.0.1", "198.51.100.9"}, "198.51.100.9"},
+		{"127.0.0.1:5000", []string{"junk"}, "127.0.0.1"},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/api/login", nil)
+		r.RemoteAddr = tc.remote
+		for _, v := range tc.xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		if got := clientAddr(r); got != tc.want {
+			t.Errorf("clientAddr(%s, %q) = %q, want %q", tc.remote, tc.xff, got, tc.want)
+		}
+	}
+}
+
+func TestLoginTooManyFailures(t *testing.T) {
+	u, h := newTestUI(t)
+	u.password = "my-secret"
+	for range loginFreeFailures {
+		do(h, http.MethodPost, "/api/login", `{"password":"wrong"}`)
+	}
+	w := do(h, http.MethodPost, "/api/login", `{"password":"my-secret"}`)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+		t.Errorf("got %d, Retry-After %q; want 429, 1", w.Code, w.Header().Get("Retry-After"))
 	}
 }
