@@ -430,6 +430,19 @@ function ask({ title, text, input = null, ok, danger = false, action }) {
 $("ask-cancel").addEventListener("click", () => $("ask-dialog").close());
 $("ask-dialog").addEventListener("click", (ev) => { if (ev.target === $("ask-dialog")) $("ask-dialog").close(); });
 
+// --- help (dialog) ---
+
+const helpDialog = $("help-dialog");
+
+function openHelp() {
+  if (helpDialog && !helpDialog.open) helpDialog.showModal();
+}
+
+$("help-open")?.addEventListener("click", openHelp);
+$("login-help-open")?.addEventListener("click", openHelp);
+$("help-close")?.addEventListener("click", () => helpDialog?.close());
+helpDialog?.addEventListener("click", (ev) => { if (ev.target === helpDialog) helpDialog.close(); });
+
 // --- check (dialog) ---
 
 const checkDialog = $("check-dialog");
@@ -450,12 +463,16 @@ $("check-open").addEventListener("click", openCheck);
 $("check-close").addEventListener("click", () => checkDialog.close());
 // Clicking the backdrop (outside the box) closes it too.
 checkDialog.addEventListener("click", (ev) => { if (ev.target === checkDialog) checkDialog.close(); });
-// "/" opens it, unless the user is typing somewhere.
+// "/" opens check, "?" opens help, unless the user is typing somewhere.
 document.addEventListener("keydown", (ev) => {
   const t = ev.target.tagName;
-  if (ev.key === "/" && t !== "INPUT" && t !== "TEXTAREA" && t !== "SELECT" && !ev.ctrlKey && !ev.metaKey) {
+  if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT" || ev.ctrlKey || ev.metaKey) return;
+  if (ev.key === "/") {
     ev.preventDefault();
     openCheck();
+  } else if (ev.key === "?") {
+    ev.preventDefault();
+    openHelp();
   }
 });
 

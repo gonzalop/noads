@@ -58,8 +58,14 @@ a.list-link:hover { color: var(--accent); text-decoration: underline; }
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg);
   padding: 16px; width: min(560px, calc(100vw - 32px)); box-shadow: 0 12px 40px rgb(0 0 0 / .25); }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
-#check-close, #suggested-close { border: none; background: none; padding: 4px 8px; color: var(--muted); cursor: pointer; }
-#suggested-dialog { width: min(640px, calc(100vw - 32px)); }
+#check-close, #suggested-close, #help-close { border: none; background: none; padding: 4px 8px; color: var(--muted); cursor: pointer; }
+#suggested-dialog, #help-dialog { width: min(640px, calc(100vw - 32px)); }
+#help-dialog h3 { margin: 16px 0 6px; font-size: 14px; color: var(--accent); }
+#help-dialog h3:first-of-type { margin-top: 0; }
+#help-dialog p, #help-dialog ul { margin: 0 0 10px; font-size: 13px; line-height: 1.5; }
+#help-dialog ul { padding-left: 20px; }
+#help-dialog li { margin-bottom: 4px; }
+#help-dialog .code-box { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; font-size: 12px; }
 .suggested-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
 .suggested-item:first-of-type { border-top: none; }
 .suggested-category { margin-top: 16px; }
@@ -159,13 +165,15 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
       </div>
       <button id="header-resume" hidden>Resume all</button>
       <button id="check-open" title="Check a domain (/)">Check a domain</button>
+      <button id="help-open" title="How noads works (?)">Help</button>
       <button id="logout-btn" title="Log out" hidden>Log out</button>
     </div>
   </header>
 
   <dialog id="login-dialog" aria-labelledby="login-title">
-    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:12px">
       <h2 id="login-title" style="margin:0">Log in to noads</h2>
+      <button type="button" id="login-help-open" style="padding:3px 8px;font-size:12px">How it works</button>
     </div>
     <form id="login-form">
       <div style="margin-bottom:12px">
@@ -174,8 +182,51 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
       <div class="row" style="justify-content:flex-end">
         <button class="primary" type="submit">Log in</button>
       </div>
+      <div class="small muted" style="margin-top:8px">Default password: <code>/var/lib/coredns/noads/password</code></div>
       <div id="login-msg" class="msg bad"></div>
     </form>
+  </dialog>
+
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 id="help-title" style="margin:0">How noads works</h2>
+      <button id="help-close" aria-label="Close">✕</button>
+    </div>
+    <div class="scroll" style="max-height:65vh">
+      <h3>What is noads?</h3>
+      <p>A fast ad-blocking plugin for CoreDNS. It intercepts DNS queries and resolves blocked domains to <code>0.0.0.0</code> (A), <code>::</code> (AAAA), or <code>REFUSED</code> (non-address queries), preventing devices on your network from contacting ad, tracking, and malware servers.</p>
+
+      <h3>Lookup &amp; Resolution Order</h3>
+      <p>Queries are checked against three tiers using high-speed, zero-lock prefix/suffix bit tries:</p>
+      <ul>
+        <li><strong>Allowed domains (allow.domains):</strong> Whitelist. If matched, the query is passed upstream immediately (never blocked).</li>
+        <li><strong>Custom named lists:</strong> User-created block lists (e.g., social, telemetry, streaming).</li>
+        <li><strong>Downloaded lists:</strong> Compiled binary trie (<code>baddomains.bin</code>) built from subscribed feed URLs.</li>
+      </ul>
+
+      <h3>Schedules &amp; Pauses</h3>
+      <p>Any source can be paused temporarily or given time-of-day schedules (weekday + hours in server local time). A background ticker updates atomic flags once a minute, meaning DNS lookups never wait on clocks or mutexes.</p>
+
+      <h3>Configuration &amp; Files</h3>
+      <div class="code-box">
+        <ul style="margin:0;padding-left:16px">
+          <li><code>/var/lib/coredns/noads/password</code> – Web UI password (mode 0600).</li>
+          <li><code>/var/lib/coredns/noads/sources.json</code> – Source registry, schedules, and pause states.</li>
+          <li><code>/var/lib/coredns/noads/lists/*.domains</code> – Custom domain lists.</li>
+          <li><code>/var/lib/coredns/noads/allow.domains</code> – Whitelisted domains and wildcards.</li>
+          <li><code>/var/lib/coredns/noads/blocklists.json</code> – Subscribed feed URLs.</li>
+          <li><code>/var/lib/coredns/noads/rebuild.request</code> – Touched to trigger feed rebuilds.</li>
+          <li><code>/etc/coredns/noads.env</code> – Container environment settings.</li>
+        </ul>
+      </div>
+
+      <h3>Common Tasks</h3>
+      <ul>
+        <li><strong>Unblock a domain:</strong> Add <code>example.com</code> or <code>*.example.com</code> to <em>Allowed domains</em> and save.</li>
+        <li><strong>Diagnose blocks:</strong> Use <em>Check a domain</em> (or press <code>/</code>) to see which source matches and why.</li>
+        <li><strong>Update feeds:</strong> Click <em>Rebuild lists</em> in Downloaded lists, or wait for the weekly scheduled update.</li>
+      </ul>
+    </div>
   </dialog>
 
   <dialog id="check-dialog" aria-labelledby="check-title">

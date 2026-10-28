@@ -701,3 +701,45 @@ func TestBrowserAuth(t *testing.T) {
 	want(t, out, "afterLogoutOpen", "true")
 	want(t, out, "afterLogoutHidden", "true")
 }
+
+func TestBrowserHelpDialog(t *testing.T) {
+	e := newBrowserEnv(t, func(e *browserEnv) {
+		t.Setenv("NOADS_PASSWORD", "testpass")
+	})
+	out := e.run(`
+    // On load, login dialog is open
+    out.loginOpen = document.getElementById("login-dialog").open.toString();
+
+    // Click "How it works" on login dialog opens help dialog
+    click("#login-help-open");
+    await sleep(200);
+    out.helpOpenFromLogin = document.getElementById("help-dialog").open.toString();
+
+    // Close help dialog
+    click("#help-close");
+    await sleep(200);
+    out.helpClosed = document.getElementById("help-dialog").open.toString();
+    out.loginStillOpen = document.getElementById("login-dialog").open.toString();
+
+    // Log in
+    document.getElementById("login-password").value = "testpass";
+    document.getElementById("login-form").dispatchEvent(new Event("submit", { cancelable: true }));
+    await sleep(400);
+
+    // Open help dialog from header
+    click("#help-open");
+    await sleep(200);
+    out.helpOpenFromHeader = document.getElementById("help-dialog").open.toString();
+
+    // Close help dialog again
+    click("#help-close");
+    await sleep(200);
+    out.helpClosedAgain = document.getElementById("help-dialog").open.toString();
+`, "", 5*time.Second)
+	want(t, out, "loginOpen", "true")
+	want(t, out, "helpOpenFromLogin", "true")
+	want(t, out, "helpClosed", "false")
+	want(t, out, "loginStillOpen", "true")
+	want(t, out, "helpOpenFromHeader", "true")
+	want(t, out, "helpClosedAgain", "false")
+}
