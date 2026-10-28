@@ -669,6 +669,10 @@ func TestUIAuth(t *testing.T) {
 	}
 	var a authResponse
 	json.Unmarshal(w.Body.Bytes(), &a)
+	hn, _ := os.Hostname()
+	if a.Hostname != strings.ToLower(hn) {
+		t.Errorf("expected hostname %q, got %q", strings.ToLower(hn), a.Hostname)
+	}
 	if a.AuthRequired || !a.Authenticated {
 		t.Errorf("expected no auth required, got %+v", a)
 	}

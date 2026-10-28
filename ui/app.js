@@ -2,11 +2,15 @@
 
 const $ = (id) => document.getElementById(id);
 
-const host = window.location.hostname;
-if (host) {
+let hostSet = false;
+function setHost(h) {
+  if (!h || hostSet) return;
+  hostSet = true;
   const el = $("hostname");
-  if (el) el.textContent = "@" + host;
-  document.title = "noads@" + host;
+  if (el) el.textContent = "@" + h;
+  if (!document.title.startsWith("RESULT:")) {
+    document.title = "noads@" + h;
+  }
 }
 
 // api calls the server. It never throws: when CoreDNS cannot be reached it
@@ -331,6 +335,7 @@ async function refreshStatus() {
     return null;
   }
   lastStatus = data;
+  if (data.hostname) setHost(data.hostname);
   renderSources(data);
   updateBlResults(data);
 
@@ -1269,6 +1274,7 @@ function showLogin() {
 async function checkAuth() {
   const { ok, data } = await api("GET", "/api/auth");
   if (ok && data) {
+    if (data.hostname) setHost(data.hostname);
     authRequired = data.auth_required;
     authenticated = data.authenticated;
     if (authRequired) {

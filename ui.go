@@ -46,6 +46,7 @@ type webUI struct {
 	dir       string
 	startedAt time.Time
 	hosts     map[string]bool // host names accepted besides IPs and localhost
+	hostname  string
 
 	password string // if non-empty, requires authentication
 	// passwordErr is set when the password could not be loaded; the UI
@@ -86,6 +87,7 @@ func newWebUI(na *NoAds, dir string) *webUI {
 	u.password, u.passwordErr = loadPassword(dir)
 	if hn, err := os.Hostname(); err == nil {
 		hn = strings.ToLower(hn)
+		u.hostname = hn
 		u.hosts[hn] = true
 		u.hosts[strings.SplitN(hn, ".", 2)[0]] = true
 	}
@@ -244,14 +246,16 @@ func (u *webUI) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 type authResponse struct {
-	AuthRequired  bool `json:"auth_required"`
-	Authenticated bool `json:"authenticated"`
+	AuthRequired  bool   `json:"auth_required"`
+	Authenticated bool   `json:"authenticated"`
+	Hostname      string `json:"hostname,omitempty"`
 }
 
 func (u *webUI) handleAuth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, authResponse{
 		AuthRequired:  u.password != "",
 		Authenticated: u.isAuthenticated(r),
+		Hostname:      u.hostname,
 	})
 }
 
@@ -581,8 +585,9 @@ type statusResponse struct {
 	Now time.Time `json:"now"`
 	// Clock and Zone are the server's local time and zone, which
 	// schedules use.
-	Clock string `json:"clock"`
-	Zone  string `json:"zone"`
+	Clock    string `json:"clock"`
+	Zone     string `json:"zone"`
+	Hostname string `json:"hostname,omitempty"`
 	// Sources lists the downloaded lists, the named lists and the
 	// allowlist, in that order.
 	Sources            []sourceInfo    `json:"sources"`
@@ -596,7 +601,7 @@ type statusResponse struct {
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	zone, _ := now.Zone()
-	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, TotalBlocked: u.na.totalBlocked.Load()}
+	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.totalBlocked.Load()}
 	for _, s := range u.na.src.all() {
 		resp.Sources = append(resp.Sources, infoOf(s))
 	}

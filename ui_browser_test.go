@@ -224,8 +224,10 @@ func TestBrowserLoads(t *testing.T) {
     // Downloaded lists' build status lives in their tab.
     out.buildInTab = document.getElementById("built").closest(".panel").dataset.list;
 `, "", 4*time.Second)
-	want(t, out, "title", "noads@127.0.0.1")
-	want(t, out, "hostname", "@127.0.0.1")
+	hn, _ := os.Hostname()
+	hn = strings.ToLower(hn)
+	want(t, out, "title", "noads@"+hn)
+	want(t, out, "hostname", "@"+hn)
 	want(t, out, "pill", "Blocking")
 	want(t, out, "rows", "Downloaded lists,Allowed domains,Blocked domains")
 	want(t, out, "groups", "source,source,group,source")
