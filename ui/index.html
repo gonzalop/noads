@@ -157,7 +157,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 <main>
   <header>
     <h1>noads</h1>
-    <div class="row">
+    <div class="row" id="header-controls">
       <span id="state" class="pill">…</span>
       <div class="menu" id="pause-all-menu">
         <button class="menu-btn" id="header-pause" aria-haspopup="true">Pause all ▾</button>
@@ -266,6 +266,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     </form>
   </dialog>
 
+  <div id="app-view" hidden>
   <nav class="tabs pages" role="tablist" aria-label="Page">
     <button class="ptab" role="tab" data-page="config">Config</button>
     <button class="ptab" role="tab" data-page="recent">Recently blocked<span id="unseen" class="unseen" hidden></span></button>
@@ -348,6 +349,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
       </div>
       <p id="recent-empty" class="small muted">Nothing blocked since CoreDNS started.</p>
     </section>
+  </div>
   </div>
 </main>
 <template id="source-tpl">

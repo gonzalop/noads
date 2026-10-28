@@ -690,6 +690,7 @@ func TestBrowserAuth(t *testing.T) {
     await sleep(300);
     out.afterLogoutOpen = document.getElementById("login-dialog").open.toString();
     out.afterLogoutHidden = document.getElementById("logout-btn").hidden.toString();
+    out.afterLogoutAppViewHidden = document.getElementById("app-view").hidden.toString();
 `, "", 5*time.Second)
 	want(t, out, "dialogOpen", "true")
 	want(t, out, "logoutHidden", "true")
@@ -700,6 +701,7 @@ func TestBrowserAuth(t *testing.T) {
 	want(t, out, "statePill", "Blocking")
 	want(t, out, "afterLogoutOpen", "true")
 	want(t, out, "afterLogoutHidden", "true")
+	want(t, out, "afterLogoutAppViewHidden", "true")
 }
 
 func TestBrowserHelpDialog(t *testing.T) {

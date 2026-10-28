@@ -1225,6 +1225,8 @@ if (loginDialog) {
 function showLogin() {
   authenticated = false;
   $("logout-btn").hidden = true;
+  $("app-view").hidden = true;
+  $("header-controls").hidden = true;
   $("login-password").value = "";
   $("login-msg").textContent = "";
   if (loginDialog && !loginDialog.open) {
@@ -1283,6 +1285,9 @@ document.addEventListener("visibilitychange", tick);
 
 let appStarted = false;
 function startApp() {
+  $("app-view").hidden = false;
+  $("header-controls").hidden = false;
+  $("logout-btn").hidden = !authRequired;
   if (appStarted) {
     refreshStatus().finally(refreshRecent);
     return;
