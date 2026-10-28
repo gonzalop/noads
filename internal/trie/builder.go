@@ -108,6 +108,10 @@ func splitDomain(domain string) ([]string, bool, error) {
 	return labels, wildcard, nil
 }
 
+// maxChildren is the most children a node can have: the packed count has
+// 24 bits. A variable so tests can lower it.
+var maxChildren = 1<<24 - 1
+
 // node validates domain and returns its node, creating the path to it.
 func (b *Builder) node(domain string) (*builderNode, bool, error) {
 	labels, wildcard, err := splitDomain(domain)
@@ -121,6 +125,9 @@ func (b *Builder) node(domain string) (*builderNode, bool, error) {
 		label := labels[i]
 		next, ok := curr.children[label]
 		if !ok {
+			if len(curr.children) >= maxChildren {
+				return nil, false, fmt.Errorf("too many names under %q (limit %d)", strings.Join(labels[i+1:], "."), maxChildren)
+			}
 			// Leaves, most nodes, never get a children map.
 			next = &builderNode{label: label}
 			if curr.children == nil {

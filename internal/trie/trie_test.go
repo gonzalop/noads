@@ -142,3 +142,67 @@ func TestEntries(t *testing.T) {
 		t.Errorf("empty trie: Entries() = %d, want 0", got)
 	}
 }
+
+func TestEntriesWithExceptions(t *testing.T) {
+	b := NewBuilder()
+	b.Add("*.wild.com")
+	b.Add("plain.org")
+	b.Allow("cdn.wild.com")     // allowed itself, subdomains still blocked
+	b.Allow("*.media.wild.com") // allowed with all subdomains
+	b.Allow("plain.org")        // removes the entry
+	tr := b.Build()
+	if got := tr.Entries(); got != 1 {
+		t.Errorf("Entries() = %d, want 1 (only *.wild.com)", got)
+	}
+	// The exceptions still work.
+	for d, want := range map[string]bool{
+		"x.wild.com.": true, "cdn.wild.com.": false, "a.cdn.wild.com.": true,
+		"a.media.wild.com.": false, "plain.org.": false,
+	} {
+		if got := tr.Search(d); got != want {
+			t.Errorf("Search(%q) = %v, want %v", d, got, want)
+		}
+	}
+}
+
+func TestTooManyChildren(t *testing.T) {
+	old := maxChildren
+	maxChildren = 3
+	defer func() { maxChildren = old }()
+
+	b := NewBuilder()
+	for _, d := range []string{"a.com", "b.com", "c.com", "a.com"} {
+		if err := b.Add(d); err != nil {
+			t.Fatalf("Add(%q): %v", d, err)
+		}
+	}
+	if err := b.Add("d.com"); err == nil || !strings.Contains(err.Error(), `under "com"`) {
+		t.Errorf("Add(d.com) = %v, want a too-many-names error", err)
+	}
+	if err := b.Allow("e.com"); err == nil {
+		t.Error("Allow(e.com) succeeded past the limit")
+	}
+	tr := b.Build()
+	if !tr.Search("c.com.") || tr.Search("d.com.") {
+		t.Error("entries within the limit should still work")
+	}
+}
+
+func TestSearchLabelLengthLimit(t *testing.T) {
+	l63, l64 := strings.Repeat("a", 63), strings.Repeat("a", 64)
+	b := NewBuilder()
+	b.Add("*.wild.com")
+	b.Add(l63 + ".exact.org")
+	tr := b.Build()
+	for d, want := range map[string]bool{
+		l63 + ".wild.com.":  true, // looked up, covered by the wildcard
+		l64 + ".wild.com.":  true, // too long for the trie, still under it
+		l63 + ".exact.org.": true, // a 63-byte label is a normal entry
+		l64 + ".exact.org.": false,
+		l64 + ".com.":       false,
+	} {
+		if got := tr.Search(d); got != want {
+			t.Errorf("Search(%d-byte label + %q) = %v, want %v", strings.IndexByte(d, '.'), d[strings.IndexByte(d, '.'):], got, want)
+		}
+	}
+}

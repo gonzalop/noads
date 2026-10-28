@@ -50,6 +50,23 @@ func TestReadFromCorrupt(t *testing.T) {
 		{"label runs past end", func(b []byte) []byte { u32(b, node(1, 0), labels); return b }},
 		{"first child past end", func(b []byte) []byte { u32(b, node(0, 1), nodes); return b }},
 		{"children run past end", func(b []byte) []byte { u32(b, node(0, 1), nodes-1); return b }},
+		{"children before parent", func(b []byte) []byte {
+			// Point the last node with children at the root's children.
+			for i := nodes - 1; i > 0; i-- {
+				if binary.LittleEndian.Uint32(b[node(i, 2):])>>8 != 0 {
+					u32(b, node(i, 1), 1)
+					return b
+				}
+			}
+			t.Fatal("no inner node")
+			return b
+		}},
+		{"node is nobody's child", func(b []byte) []byte {
+			// The root drops its last child, which stays in the array.
+			p := node(0, 2)
+			u32(b, p, int(binary.LittleEndian.Uint32(b[p:])-1<<8))
+			return b
+		}},
 		{"huge child count", func(b []byte) []byte {
 			p := node(0, 2)
 			u32(b, p, int(binary.LittleEndian.Uint32(b[p:])|0xFFFFFF<<8))

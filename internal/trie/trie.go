@@ -249,8 +249,12 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 	}
 
 	// Validate node structures to ensure indices are strictly within bounds
+	// Children come after their parent, and every node but the root is
+	// somebody's child once, as pack lays them out. This keeps walks over
+	// the trie (see Entries) linear on any input that passes.
 	numNodes := uint32(len(t.Nodes))
 	numLabels := uint32(len(t.Labels))
+	var totalChildren uint64
 	for i, node := range t.Nodes {
 		labelLen := uint32(node.LabelLen())
 		if node.LabelOffset > numLabels || node.LabelOffset+labelLen > numLabels {
@@ -261,7 +265,14 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 			if node.FirstChildIdx >= numNodes || node.FirstChildIdx+childrenLen > numNodes {
 				return cr.n, fmt.Errorf("node %d children range [%d, %d) out of bounds [0, %d)", i, node.FirstChildIdx, node.FirstChildIdx+childrenLen, numNodes)
 			}
+			if node.FirstChildIdx <= uint32(i) {
+				return cr.n, fmt.Errorf("node %d children start at %d, not after it", i, node.FirstChildIdx)
+			}
+			totalChildren += uint64(childrenLen)
 		}
+	}
+	if totalChildren != uint64(numNodes)-1 {
+		return cr.n, fmt.Errorf("trie has %d nodes but %d child links", numNodes, totalChildren)
 	}
 
 	return cr.n, nil
@@ -269,12 +280,26 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 
 // Entries returns the number of distinct entries in the trie: names and
 // "*." wildcards, without duplicates or names already covered by a
-// wildcard.
+// wildcard. Allowlist exceptions below a wildcard are not counted.
 func (t *Trie) Entries() int {
+	// inBlocked[i] reports whether an ancestor of node i blocks its
+	// subdomains, which changes what its flags mean (see Builder.resolve).
+	// Children always come after their parent, so one pass fills it.
+	inBlocked := make([]bool, len(t.Nodes))
 	n := 0
 	for i := range t.Nodes {
-		if t.Nodes[i].Flags()&FlagBlocked != 0 {
-			n++
+		node := &t.Nodes[i]
+		f := node.Flags()
+		childIn := inBlocked[i]
+		if !childIn {
+			if f&FlagBlocked != 0 {
+				n++
+			}
+			childIn = f&FlagBlockSubdomains != 0
+		}
+		first, end := node.FirstChildIdx, node.FirstChildIdx+node.ChildrenLen()
+		for c := first; c < end && int(c) < len(inBlocked); c++ {
+			inBlocked[c] = childIn
 		}
 	}
 	return n
