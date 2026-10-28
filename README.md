@@ -144,7 +144,7 @@ The container's default Corefile configures:
 - Firefox DoH canary rewrite (`use-application-dns.net`) preventing browsers from bypassing local blocking.
 - Resilient stale-cache serving (`cache 3600 { serve_stale }`).
 - Optional custom records via `/etc/coredns/hosts`.
-- Prometheus metrics on `:9153`.
+- Prometheus metrics on `:9153`. `noads-container.service` publishes them on `127.0.0.1` only, since they have no authentication.
 
 ## Configuration
 

@@ -15,12 +15,14 @@ Environment=CONTAINER_IMAGE=noads:latest
 # Clean up any leftover stopped container with the same name
 ExecStartPre=-/usr/bin/env sh -c '${CONTAINER_CMD:-podman} rm -f noads 2>/dev/null || true'
 
-# Run container
+# Run container. Metrics have no authentication, so they are published on
+# loopback only; to scrape them from another host, drop "127.0.0.1:" in a
+# drop-in (systemctl edit noads-container.service).
 ExecStart=/usr/bin/env sh -c 'exec ${CONTAINER_CMD:-podman} run --name noads --rm \
     --env-file /etc/coredns/noads.env \
     -p 53:53/udp -p 53:53/tcp \
     -p 8053:8053 \
-    -p 9153:9153 \
+    -p 127.0.0.1:9153:9153 \
     -v /var/lib/coredns/noads:/var/lib/coredns/noads \
     ${CONTAINER_IMAGE:-noads:latest}'
 
