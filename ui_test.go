@@ -244,7 +244,7 @@ func TestRecentLog(t *testing.T) {
 	}
 	addr := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 5353}
 	for _, n := range []string{"a.", "b.", "c.", "d."} {
-		l.add(n, dns.TypeA, addr, "blocked")
+		l.add(n, "", dns.TypeA, addr, "blocked")
 	}
 	got, last, _ := l.since(0)
 	if len(got) != 3 || got[0].Name != "d." || got[2].Name != "b." || last != 4 || got[0].ID != 4 {
@@ -432,8 +432,8 @@ func TestUIStatusIgnoresOldRebuildRequest(t *testing.T) {
 func TestUIRecentAfter(t *testing.T) {
 	u, h := newTestUI(t)
 	addr := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 53}
-	u.na.recent.add("a.", dns.TypeA, addr, "lists")
-	u.na.recent.add("b.", dns.TypeA, addr, "lists")
+	u.na.recent.add("a.", "", dns.TypeA, addr, "lists")
+	u.na.recent.add("b.", "", dns.TypeA, addr, "lists")
 
 	type resp struct {
 		LastID  uint64        `json:"last_id"`
@@ -444,7 +444,7 @@ func TestUIRecentAfter(t *testing.T) {
 	if r.LastID != 2 || len(r.Entries) != 2 || r.Size != 3 {
 		t.Fatalf("first fetch = %+v", r)
 	}
-	u.na.recent.add("c.", dns.TypeA, addr, "blocked")
+	u.na.recent.add("c.", "", dns.TypeA, addr, "blocked")
 	r = decode[resp](t, do(h, http.MethodGet, "/api/recent?after=2", ""))
 	if r.LastID != 3 || len(r.Entries) != 1 || r.Entries[0].Name != "c." {
 		t.Errorf("after=2 = %+v", r)
@@ -454,8 +454,8 @@ func TestUIRecentAfter(t *testing.T) {
 func TestUIClearRecent(t *testing.T) {
 	u, h := newTestUI(t)
 	addr := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 53}
-	u.na.recent.add("a.", dns.TypeA, addr, "lists")
-	u.na.recent.add("b.", dns.TypeA, addr, "lists")
+	u.na.recent.add("a.", "", dns.TypeA, addr, "lists")
+	u.na.recent.add("b.", "", dns.TypeA, addr, "lists")
 
 	type resp struct {
 		LastID  uint64        `json:"last_id"`
@@ -469,7 +469,7 @@ func TestUIClearRecent(t *testing.T) {
 	if len(r.Entries) != 0 || r.LastID != 2 || r.ClearID != 2 {
 		t.Errorf("after clear: %+v", r)
 	}
-	u.na.recent.add("c.", dns.TypeA, addr, "lists")
+	u.na.recent.add("c.", "", dns.TypeA, addr, "lists")
 	r = decode[resp](t, do(h, http.MethodGet, "/api/recent", ""))
 	if len(r.Entries) != 1 || r.Entries[0].ID != 3 || r.ClearID != 2 {
 		t.Errorf("after a new block: %+v", r)

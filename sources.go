@@ -160,13 +160,18 @@ func (na *NoAds) blockedBy(name string) *source {
 			break
 		}
 	}
-	if by != nil {
-		a := na.src.allow
-		if tr := a.tr.Load(); tr != nil && a.active() && tr.Search(name) {
-			return nil
-		}
+	if by != nil && na.allowed(name) {
+		return nil
 	}
 	return by
+}
+
+// allowed reports whether the allowlist is on and has name. An allowed
+// name is never blocked, not even through its CNAME chain.
+func (na *NoAds) allowed(name string) bool {
+	a := na.src.allow
+	tr := a.tr.Load()
+	return tr != nil && a.active() && tr.Search(name)
 }
 
 // listRel returns the file of a named list or of the allowlist, relative

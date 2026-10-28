@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/coredns/caddy"
+	"github.com/coredns/coredns/plugin"
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
 	"github.com/coredns/coredns/plugin/test"
 	"github.com/gonzalop/noads/internal/trie"
@@ -29,6 +30,7 @@ func TestServeDNS(t *testing.T) {
 		qtype    uint16
 		wantCode int
 		blocked  bool
+		nodata   bool // blocked with an empty answer
 	}{
 		{name: "www.coredns.io.", qtype: dns.TypeA},
 		{name: "www.coredns.io.", qtype: dns.TypeAAAA},
@@ -36,8 +38,9 @@ func TestServeDNS(t *testing.T) {
 		{name: "www.coredns.io.", qtype: dns.TypeCNAME},
 		{name: "coredns.io.", qtype: dns.TypeA, blocked: true},
 		{name: "coredns.io.", qtype: dns.TypeAAAA, blocked: true},
-		{name: "coredns.io.", qtype: dns.TypeMX, wantCode: dns.RcodeRefused},
-		{name: "coredns.io.", qtype: dns.TypeCNAME, wantCode: dns.RcodeRefused},
+		{name: "coredns.io.", qtype: dns.TypeMX, nodata: true},
+		{name: "coredns.io.", qtype: dns.TypeCNAME, nodata: true},
+		{name: "coredns.io.", qtype: dns.TypeHTTPS, nodata: true},
 	}
 
 	ctx := context.TODO()
@@ -56,6 +59,9 @@ func TestServeDNS(t *testing.T) {
 			t.Errorf("Test %q %v: expected status code %v, but got %v", tc.name, tc.qtype,
 				dns.RcodeToString[tc.wantCode], dns.RcodeToString[code])
 
+		}
+		if tc.nodata && (rec.Msg == nil || rec.Msg.Rcode != dns.RcodeSuccess || len(rec.Msg.Answer) != 0) {
+			t.Errorf("blocked %v %v: got %v, want NOERROR with no answer", tc.name, tc.qtype, rec.Msg)
 		}
 		if !tc.blocked {
 			continue
@@ -246,4 +252,74 @@ func setDownloaded(na *NoAds, tr *trie.Trie) {
 func downloaded(na *NoAds) *trie.Trie {
 	na.src.init()
 	return na.src.downloaded.tr.Load()
+}
+
+// cnameUpstream answers every query with a CNAME chain to target and an
+// address record for it.
+func cnameUpstream(target string) plugin.Handler {
+	return plugin.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+		q := r.Question[0]
+		m := &dns.Msg{}
+		m.SetReply(r)
+		m.Answer = []dns.RR{
+			test.CNAME(q.Name + " 300 IN CNAME mid.example."),
+			test.CNAME("mid.example. 300 IN CNAME " + target),
+			test.A(target + " 300 IN A 192.0.2.10"),
+		}
+		w.WriteMsg(m)
+		return dns.RcodeSuccess, nil
+	})
+}
+
+func TestServeDNSCNAME(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("*.tracker.example\n"), 0644)
+	os.WriteFile(filepath.Join(dir, allowFile), []byte("ok.shop.example\nfine.tracker.example\n"), 0644)
+	na := newTestNoAds(t, dir)
+	na.recent = newRecentLog(10)
+
+	tests := []struct {
+		name, target string
+		qtype        uint16
+		blocked      bool
+		nodata       bool // blocked with an empty answer
+	}{
+		{name: "metrics.shop.example.", target: "x.tracker.example.", qtype: dns.TypeA, blocked: true},
+		{name: "metrics.shop.example.", target: "x.tracker.example.", qtype: dns.TypeHTTPS, nodata: true},
+		{name: "www.shop.example.", target: "cdn.example.", qtype: dns.TypeA},
+		{name: "ok.shop.example.", target: "x.tracker.example.", qtype: dns.TypeA},     // query name allowed
+		{name: "img.shop.example.", target: "fine.tracker.example.", qtype: dns.TypeA}, // target allowed
+	}
+	for _, tc := range tests {
+		na.AddPlugin(cnameUpstream(tc.target))
+		req := &dns.Msg{}
+		req.SetQuestion(tc.name, tc.qtype)
+		rec := dnstest.NewRecorder(&test.ResponseWriter{})
+		code, err := na.ServeDNS(context.Background(), rec, req)
+		if err != nil || code != dns.RcodeSuccess || rec.Msg.Rcode != dns.RcodeSuccess {
+			t.Errorf("%s -> %s: code %d, msg rcode %d, err %v; want NOERROR", tc.name, tc.target, code, rec.Msg.Rcode, err)
+			continue
+		}
+		if tc.nodata {
+			if len(rec.Msg.Answer) != 0 {
+				t.Errorf("%s -> %s: answer %v, want none", tc.name, tc.target, rec.Msg.Answer)
+			}
+			continue
+		}
+		a, ok := rec.Msg.Answer[len(rec.Msg.Answer)-1].(*dns.A)
+		if !ok {
+			t.Errorf("%s: last answer is %v, want A", tc.name, rec.Msg.Answer)
+			continue
+		}
+		if got := a.A.Equal(net.IPv4zero); got != tc.blocked {
+			t.Errorf("%s -> %s: blocked %v, want %v (%v)", tc.name, tc.target, got, tc.blocked, rec.Msg.Answer)
+		}
+		if tc.blocked && (len(rec.Msg.Answer) != 1 || a.Hdr.Name != tc.name) {
+			t.Errorf("%s: blocked answer %v, want one A for the queried name", tc.name, rec.Msg.Answer)
+		}
+	}
+	got, _, _ := na.recent.since(0)
+	if len(got) != 2 || got[0].Via != "x.tracker.example." || got[0].Name != "metrics.shop.example." {
+		t.Errorf("recent = %+v, want two entries via x.tracker.example.", got)
+	}
 }

@@ -6,11 +6,12 @@
 
 -   **Fast Lookups**: Uses a packed Trie structure for O(L) lookup time where L is the number of labels.
 -   **Wildcard Support**: Ability to block a domain and all its subdomains using `*.domain.com`.
+-   **CNAME Inspection**: A name whose answer has a CNAME pointing to a blocked domain is blocked too, which catches trackers hidden behind a CNAME on the site's own domain (`metrics.shop.com` → `shop.tracker.net`).
 -   **Your Own Lists**: Named block lists ("Blocked domains", "Social Media", …) add blocks, and `allow.domains` exempts domains, even below a wildcard block. CoreDNS reads them directly, so edits apply without a rebuild.
 -   **Sources**: The downloaded lists, each named list and the allowlist can each be paused, disabled, or scheduled to be active only at certain times (for example, a "Social Media" list from 21:00 to 07:00).
 -   **Web Interface**: Optional local admin page to edit your lists, pause or turn off sources, rebuild and see recent blocks.
 -   **Binary Format**: Supports loading a pre-compiled binary blocklist for near-instant startup.
--   **Metrics**: Prometheus metrics for blocked and refused requests.
+-   **Metrics**: Prometheus metrics for blocked requests.
 -   **Weekly Rebuilds**: systemd units to rebuild the blocklist on a timer or on request.
 
 ## How it works
@@ -20,6 +21,10 @@
 2.  Text files (`.txt`) in the same directory (fallback).
 
 If `baddomains.bin` is there but cannot be read on a reload, the lists already loaded are kept and the load is retried at the next `reload` check.
+
+### CNAME inspection
+
+A query that is not blocked is passed on, and its answer is checked before it goes back to the client: if any CNAME in it points to a name that is blocked, the client gets the blocked answer for the name it asked for instead. The allowlist applies to both ends: an allowed CNAME target is not blocked, and a query for an allowed name is never inspected, so allowing `metrics.shop.com` lets it through wherever it points. The Recently blocked tab shows these queries as `metrics.shop.com via CNAME shop.tracker.net`, and they count towards the source that lists the target.
 
 ## Builder Tool
 
@@ -157,7 +162,7 @@ The container's default Corefile configures:
 
 To use `noads`, you need to add it to the `plugin.cfg` file in the CoreDNS source code, and then recompile CoreDNS.
 
-1.  Add `noads:github.com/gonzalop/noads` to `plugin.cfg`.
+1.  Add `noads:github.com/gonzalop/noads` to `plugin.cfg`, just before `cache:cache` (plugins run in the order of that file). After `cache`, blocked answers stay cached, so pauses and unblocks take a while to apply; after `forward`, `noads` never runs.
 2.  Run `go generate` to regenerate the plugin list.
 3.  Run `make` to build the `coredns` binary.
 
@@ -255,7 +260,7 @@ From 0.4.0: on first start, CoreDNS copies `extra.domains` into a named list cal
 `noads` exposes the following Prometheus metrics:
 
 -   `coredns_noads_blocked_count_total{source}`: The total number of blocked requests. `source` is `lists` for the downloaded lists, or the id of one of your named lists.
--   `coredns_noads_refused_count_total{qclass,qtype}`: The total number of refused requests (blocked names queried with a type other than A/AAAA).
+-   `coredns_noads_refused_count_total{qclass,qtype}`: The total number of blocked names queried with a type other than A/AAAA (for example HTTPS, MX or TXT). They get an empty answer (NOERROR with no records); versions up to 0.10.0 refused them, hence the name.
 -   `coredns_noads_last_update_time_seconds`: Unix time of the last successful blocklist load.
 
 From the builder's `last-build.json`, read on each scrape (missing if the builder has not run with `-status`):

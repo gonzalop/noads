@@ -43,18 +43,31 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	name := r.Question[0].Name
-	by := na.blockedBy(name)
-	if by == nil {
+	if by := na.blockedBy(name); by != nil {
+		return na.block(w, r, by, "")
+	}
+	if na.allowed(name) {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
+	return plugin.NextOrFailure(na.Name(), na.next, ctx, &cnameWriter{ResponseWriter: w, na: na, req: r}, r)
+}
+
+// block answers r as blocked by source by. via is the CNAME target that
+// matched, or empty if the queried name itself is listed.
+func (na *NoAds) block(w dns.ResponseWriter, r *dns.Msg, by *source, via string) (int, error) {
+	name := r.Question[0].Name
 	blockedRequests.WithLabelValues(by.id).Inc()
 	by.blocked.Add(1)
 	na.totalBlocked.Add(1)
 	if na.recent != nil {
-		na.recent.add(name, r.Question[0].Qtype, w.RemoteAddr(), by.id)
+		na.recent.add(name, via, r.Question[0].Qtype, w.RemoteAddr(), by.id)
 	}
 	if na.verbose {
-		log.Infof("Blocking %q from client at %v", name, w.RemoteAddr())
+		if via != "" {
+			log.Infof("Blocking %q (CNAME %q) from client at %v", name, via, w.RemoteAddr())
+		} else {
+			log.Infof("Blocking %q from client at %v", name, w.RemoteAddr())
+		}
 	}
 
 	m := &dns.Msg{}
@@ -64,11 +77,34 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 	if qc == dns.ClassINET && (qt == dns.TypeAAAA || qt == dns.TypeA) {
 		m.Answer = []dns.RR{answer(name, qt)}
 	} else {
+		// No records (NODATA). Clients take it as a normal answer, while
+		// REFUSED can make them retry another resolver.
 		refusedRequests.WithLabelValues(dns.ClassToString[qc], dns.TypeToString[qt]).Inc()
-		m.Rcode = dns.RcodeRefused
 	}
 	w.WriteMsg(m)
 	return m.Rcode, nil
+}
+
+// cnameWriter blocks an answer whose CNAME chain leads to a blocked name,
+// so a tracker hidden behind a CNAME on the site's own domain is caught.
+type cnameWriter struct {
+	dns.ResponseWriter
+	na  *NoAds
+	req *dns.Msg
+}
+
+func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
+	for _, rr := range res.Answer {
+		c, ok := rr.(*dns.CNAME)
+		if !ok {
+			continue
+		}
+		if by := cw.na.blockedBy(c.Target); by != nil {
+			cw.na.block(cw.ResponseWriter, cw.req, by, c.Target)
+			return nil
+		}
+	}
+	return cw.ResponseWriter.WriteMsg(res)
 }
 
 func answer(name string, rtype uint16) dns.RR {

@@ -85,7 +85,11 @@ func newBrowserEnv(t *testing.T, setup func(e *browserEnv)) *browserEnv {
 			s.blocked.Add(1)
 		}
 		e.na.totalBlocked.Add(1)
-		e.na.recent.add(dns.Fqdn(q.Get("name")), dns.TypeA, &net.UDPAddr{IP: net.ParseIP("192.0.2.7")}, q.Get("source"))
+		via := q.Get("via")
+		if via != "" {
+			via = dns.Fqdn(via)
+		}
+		e.na.recent.add(dns.Fqdn(q.Get("name")), via, dns.TypeA, &net.UDPAddr{IP: net.ParseIP("192.0.2.7")}, q.Get("source"))
 	})
 	mux.HandleFunc("/fixture/list.txt", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "# a list\n0.0.0.0 a.example b.example\n||c.example^\njunk line\n")
@@ -490,6 +494,23 @@ func TestBrowserAllowlist(t *testing.T) {
 	want(t, out, "exempt", "is not blocked: your allowed list exempts it")
 	want(t, out, "blocked", "is blocked by the downloaded lists")
 	want(t, out, "paused", "is blocked by the downloaded lists", "Your allowed list has it, but it is paused")
+}
+
+// A query blocked through its CNAME shows the CNAME target, and clicking
+// it checks the target, which is the name on a list.
+func TestBrowserRecentVia(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    await sleep(300);
+    await fetch("/test/block?name=metrics.shop.example&via=x.tracker.example&source=lists");
+    await refreshRecent();
+    out.name = text("#recent td.name");
+    click("#recent .link");
+    await sleep(400);
+    out.check = text("#check-msg");
+`, "", 4*time.Second)
+	want(t, out, "name", "metrics.shop.example via CNAME x.tracker.example")
+	want(t, out, "check", "x.tracker.example")
 }
 
 // Updates that overlap (the timer, the tab coming back, Clear) must not add

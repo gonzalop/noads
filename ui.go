@@ -1105,6 +1105,7 @@ type recentEntry struct {
 	ID     uint64    `json:"id"` // increases by one per entry, from 1
 	Time   time.Time `json:"time"`
 	Name   string    `json:"name"`
+	Via    string    `json:"via,omitempty"` // CNAME target that was blocked, if any
 	Type   string    `json:"type"`
 	Client string    `json:"client"`
 	Source string    `json:"source"` // id of the source that blocked it
@@ -1124,8 +1125,8 @@ type recentLog struct {
 
 func newRecentLog(n int) *recentLog { return &recentLog{buf: make([]recentEntry, n)} }
 
-func (l *recentLog) add(name string, qtype uint16, client net.Addr, by string) {
-	e := recentEntry{Time: time.Now().UTC(), Name: name, Type: dns.TypeToString[qtype], Source: by}
+func (l *recentLog) add(name, via string, qtype uint16, client net.Addr, by string) {
+	e := recentEntry{Time: time.Now().UTC(), Name: name, Via: via, Type: dns.TypeToString[qtype], Source: by}
 	if client != nil {
 		e.Client = client.String()
 		if host, _, err := net.SplitHostPort(e.Client); err == nil {

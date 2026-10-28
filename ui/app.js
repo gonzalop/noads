@@ -1023,14 +1023,24 @@ function recentRow(e) {
   hits.className = "hits";
   time.append(hits);
 
-  // A link rather than a button, so its text can be selected.
+  // A link rather than a button, so its text can be selected. A name
+  // blocked through its CNAME is not on a list itself, so check the target.
+  const via = e.via ? e.via.replace(/\.$/, "") : "";
+  const listed = via || name;
   const link = document.createElement("a");
   link.href = "#check";
   link.className = "link";
-  link.title = "Check " + name;
+  link.title = "Check " + listed;
   link.textContent = name;
-  link.addEventListener("click", (ev) => { ev.preventDefault(); checkDomain(name); });
-  cell("name").append(link);
+  link.addEventListener("click", (ev) => { ev.preventDefault(); checkDomain(listed); });
+  const nameCell = cell("name");
+  nameCell.append(link);
+  if (via) {
+    const note = document.createElement("span");
+    note.className = "muted small";
+    note.textContent = " via CNAME " + via;
+    nameCell.append(note);
+  }
 
   cell("type hide-sm", e.type);
   cell("client hide-sm", e.client);
@@ -1068,7 +1078,7 @@ function recentRow(e) {
 const recentMergeMs = 5 * 60 * 1000;
 
 function recentKey(e) {
-  return [e.name.replace(/\.$/, ""), e.client, e.source].join("|");
+  return [e.name.replace(/\.$/, ""), e.via || "", e.client, e.source].join("|");
 }
 
 // showRecentTime fills tr's time cell from its first and last hits.

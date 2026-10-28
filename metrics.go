@@ -28,7 +28,7 @@ var (
 		Namespace: plugin.Namespace,
 		Subsystem: "noads",
 		Name:      "refused_count_total",
-		Help:      "Counter of requests served a RcodeRefused by noads.",
+		Help:      "Counter of blocked requests for a type other than A/AAAA, answered with no records (NODATA). Named refused for compatibility.",
 	}, []string{"qclass", "qtype"})
 
 	reloadTimestamp = prometheus.NewGauge(prometheus.GaugeOpts{
