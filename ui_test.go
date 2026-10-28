@@ -546,7 +546,7 @@ func TestUIStaleSourceAfterIDReuse(t *testing.T) {
 	}
 	again := decode[sourceInfo](t, do(h, http.MethodPost, "/api/sources", `{"name":"Temp"}`))
 	if again.ID != created.ID {
-		t.Skipf("the new list got id %q, not %q", again.ID, created.ID)
+		t.Fatalf("the new list got id %q, not %q, so this no longer tests id reuse", again.ID, created.ID)
 	}
 	w := httptest.NewRecorder()
 	u.mu.Lock()
