@@ -928,8 +928,9 @@ function recentRow(e) {
   const tr = document.createElement("tr");
   const name = e.name.replace(/\.$/, "");
   const when = new Date(e.time);
-  tr.dataset.key = [name, e.client, e.source].join("|");
-  tr.dataset.time = String(when.getTime());
+  tr.dataset.key = recentKey(e);
+  tr.dataset.first = tr.dataset.last = String(when.getTime());
+  tr.dataset.hits = "1";
   tr.dataset.types = e.type;
   const cell = (cls, text) => {
     const td = document.createElement("td");
@@ -939,7 +940,11 @@ function recentRow(e) {
     return td;
   };
 
-  cell("time", when.toLocaleTimeString()).title = when.toLocaleString();
+  const time = cell("time");
+  time.append(document.createElement("span"));
+  const hits = document.createElement("span");
+  hits.className = "hits";
+  time.append(hits);
 
   // A link rather than a button, so its text can be selected.
   const link = document.createElement("a");
@@ -981,20 +986,50 @@ function recentRow(e) {
   return tr;
 }
 
-// mergeInto adds e's record type to row tr when e is the same lookup in
-// another type (e.g. A then AAAA) made at about the same time, and reports
-// whether it did. Clients usually ask for both at once.
+// Repeats of the row just above within this long join it instead of
+// adding a row, so a client retrying one name does not fill the list.
+const recentMergeMs = 5 * 60 * 1000;
+
+function recentKey(e) {
+  return [e.name.replace(/\.$/, ""), e.client, e.source].join("|");
+}
+
+// showRecentTime fills tr's time cell from its first and last hits.
+function showRecentTime(tr) {
+  const first = new Date(Number(tr.dataset.first));
+  const last = new Date(Number(tr.dataset.last));
+  const hits = Number(tr.dataset.hits);
+  const td = tr.querySelector("td.time");
+  td.firstChild.textContent = last.toLocaleTimeString();
+  td.lastChild.textContent = hits > 1 ? "×" + hits : "";
+  td.title = hits > 1 ? `${hits} times, ${first.toLocaleString()} to ${last.toLocaleString()}` : last.toLocaleString();
+}
+
+// mergeInto counts e as one more hit of row tr when it is the same name,
+// client and source (any record type) seen not long after the row's last
+// hit, and reports whether it did.
 function mergeInto(tr, e) {
-  if (!tr) return false;
-  const key = [e.name.replace(/\.$/, ""), e.client, e.source].join("|");
+  if (!tr || tr.dataset.key !== recentKey(e)) return false;
+  const t = new Date(e.time).getTime();
+  if (t - Number(tr.dataset.last) > recentMergeMs) return false;
+  tr.dataset.last = String(Math.max(t, Number(tr.dataset.last)));
+  tr.dataset.hits = String(Number(tr.dataset.hits) + 1);
   const types = tr.dataset.types.split(", ");
-  if (tr.dataset.key !== key || types.includes(e.type)) return false;
-  if (Math.abs(new Date(e.time).getTime() - Number(tr.dataset.time)) > 2000) return false;
-  types.push(e.type);
-  types.sort();
-  tr.dataset.types = types.join(", ");
-  tr.querySelector("td.type").textContent = tr.dataset.types;
+  if (!types.includes(e.type)) {
+    types.push(e.type);
+    types.sort();
+    tr.dataset.types = types.join(", ");
+    tr.querySelector("td.type").textContent = tr.dataset.types;
+  }
+  showRecentTime(tr);
   return true;
+}
+
+// flash replays the highlight a new row gets.
+function flash(tr) {
+  tr.classList.remove("new");
+  void tr.offsetWidth; // restart the animation
+  tr.classList.add("new");
 }
 
 // refreshRecent runs loadRecent, one call at a time: two at once would ask
@@ -1042,8 +1077,12 @@ async function loadRecent() {
     const added = [];
     let top = body.firstElementChild;
     for (const e of [...data.entries].reverse()) {
-      if (mergeInto(top, e)) continue;
+      if (mergeInto(top, e)) {
+        if (!first && !added.includes(top)) flash(top);
+        continue;
+      }
       top = recentRow(e);
+      showRecentTime(top);
       if (!first) top.className = "new";
       added.push(top);
     }
