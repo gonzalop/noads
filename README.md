@@ -19,6 +19,8 @@
 1.  A pre-compiled binary file named `baddomains.bin` in the specified directory.
 2.  Text files (`.txt`) in the same directory (fallback).
 
+If `baddomains.bin` is there but cannot be read on a reload, the lists already loaded are kept and the load is retried at the next `reload` check.
+
 ## Builder Tool
 
 A Go-based builder tool is provided in `cmd/builder` to fetch blocklists and compile them into the binary Trie format.
@@ -117,14 +119,14 @@ With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a 
 -   create, rename and delete named lists, and edit them and `allow.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
 -   pause all blocking from the header, or each source on its own with its Pause menu: for 5 minutes to 4 hours, or until you resume it (this disables the source and survives restarts until resumed). Resume all brings back every paused source;
 -   schedule a source: give it time windows (days of the week, from and to, possibly across midnight) when it is active; outside them it is "scheduled off". Times use the clock and time zone of the machine running CoreDNS, which the page shows. Pausing a source wins over its schedule;
--   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. A curated list of popular suggested blocklists (ads, security/threat feeds, content filters) can be browsed and added with one click. Custom URLs can also be checked and added; before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
+-   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. A curated list of popular suggested blocklists (ads, security/threat feeds, content filters) can be browsed and added with one click. Custom URLs can also be checked and added; before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout, not from the CoreDNS machine itself or link-local addresses such as 169.254.169.254) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
 -   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
 -   check whether a domain is blocked, by which source, and why a list that has it does not apply (paused, off, or not reloaded yet);
--   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds; click a domain to check it, or copy it to paste into a list. Clear empties the list for everyone viewing it.
+-   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds. Repeats of the same domain from the same client, one after another and less than 5 minutes apart, fold into one row with a ×N count and every record type seen. Click a domain to check it, or copy it to paste into a list. Clear empties the list for everyone viewing it.
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
 
-There is no login. Anyone who can reach the address can change your blocklist, pause blocking, and make CoreDNS download any http(s) URL (including addresses on your network) through the list check, so keep the default loopback address (use an SSH tunnel to reach it remotely) unless you trust your network; CoreDNS logs a warning when it listens elsewhere. Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
+There is no login. Anyone who can reach the address can change your blocklist, pause blocking, and make CoreDNS download any http(s) URL on your network or the internet through the list check, so keep the default loopback address (use an SSH tunnel to reach it remotely) unless you trust your network; CoreDNS logs a warning when it listens elsewhere. Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
 
 Example:
 
