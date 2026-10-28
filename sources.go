@@ -57,6 +57,7 @@ type source struct {
 	disabled    atomic.Bool
 	pausedUntil atomic.Int64 // unix nanoseconds; 0 when not paused
 	entries     atomic.Int64 // distinct entries in the loaded list
+	blocked     atomic.Int64 // requests blocked by this source
 
 	sched    atomic.Pointer[[]window] // when the source is active; nil or empty means always
 	schedOff atomic.Bool              // outside its schedule, set by updateSchedules

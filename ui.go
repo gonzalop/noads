@@ -358,6 +358,8 @@ type sourceInfo struct {
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
 	// Entries is the number of distinct entries CoreDNS has loaded.
 	Entries int64 `json:"entries"`
+	// Blocked is the number of requests blocked by this source since startup.
+	Blocked int64 `json:"blocked"`
 	// Schedule lists the windows when the source is active; empty means
 	// always. ScheduledOff is true outside them, and NextChange is when
 	// that flips.
@@ -370,7 +372,7 @@ type sourceInfo struct {
 }
 
 func infoOf(s *source) sourceInfo {
-	info := sourceInfo{ID: s.id, Name: s.Name(), Kind: s.kind.String(), Enabled: !s.disabled.Load(), Entries: s.entries.Load()}
+	info := sourceInfo{ID: s.id, Name: s.Name(), Kind: s.kind.String(), Enabled: !s.disabled.Load(), Entries: s.entries.Load(), Blocked: s.blocked.Load()}
 	if t := s.pauseEnd(); !t.IsZero() {
 		t = t.UTC()
 		info.PausedUntil = &t
@@ -405,12 +407,13 @@ type statusResponse struct {
 	Reload             *reloadInfo     `json:"reload,omitempty"`
 	LastBuild          json.RawMessage `json:"last_build,omitempty"`
 	RebuildRequestedAt *time.Time      `json:"rebuild_requested_at,omitempty"`
+	TotalBlocked       int64           `json:"total_blocked"`
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	zone, _ := now.Zone()
-	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone}
+	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, TotalBlocked: u.na.totalBlocked.Load()}
 	for _, s := range u.na.src.all() {
 		resp.Sources = append(resp.Sources, infoOf(s))
 	}
@@ -894,11 +897,12 @@ func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 	entries, last, cleared := u.na.recent.since(after)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"instance": strconv.FormatInt(u.startedAt.UnixNano(), 10),
-		"last_id":  last,
-		"clear_id": cleared,
-		"size":     len(u.na.recent.buf),
-		"entries":  entries,
+		"instance":      strconv.FormatInt(u.startedAt.UnixNano(), 10),
+		"last_id":       last,
+		"clear_id":      cleared,
+		"size":          len(u.na.recent.buf),
+		"entries":       entries,
+		"total_blocked": u.na.totalBlocked.Load(),
 	})
 }
 

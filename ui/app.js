@@ -272,7 +272,12 @@ function renderSources(s) {
     row.querySelector(".pause-menu").hidden = paused;
     row.querySelector('[data-act="resume"]').hidden = !paused;
     const n = src.entries;
-    row.querySelector(".count").textContent = "· " + n.toLocaleString() + (src.kind === "allow" ? " allowed" : n === 1 ? " entry" : " entries");
+    let count = "· " + n.toLocaleString() + (src.kind === "allow" ? " allowed" : n === 1 ? " entry" : " entries");
+    if (src.kind !== "allow") {
+      const b = src.blocked || 0;
+      count += " · " + b.toLocaleString() + " blocked";
+    }
+    row.querySelector(".count").textContent = count;
   }
 
   // Header: what is not running, if anything.
@@ -317,6 +322,9 @@ async function refreshStatus() {
   $("built").textContent = when(bl.built_at);
   $("loaded").textContent = when(bl.loaded_at);
   $("nodes").textContent = bl.nodes ? bl.nodes.toLocaleString() + " trie nodes" : "–";
+  if (data.total_blocked != null && $("recent-total")) {
+    $("recent-total").textContent = data.total_blocked.toLocaleString() + " blocked ·";
+  }
 
   const lb = data.last_build;
   const lbEl = $("lastbuild");
@@ -1111,6 +1119,9 @@ async function loadRecent() {
   recentLast = data.last_id;
   recentCleared = data.clear_id;
   recentInstance = data.instance;
+  if (data.total_blocked != null && $("recent-total")) {
+    $("recent-total").textContent = data.total_blocked.toLocaleString() + " blocked ·";
+  }
   if (!first && currentPage !== "recent" && data.entries.length) {
     unseen += data.entries.length;
     $("unseen").textContent = unseen > 99 ? "99+" : String(unseen);

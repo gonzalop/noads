@@ -26,11 +26,12 @@ type NoAds struct {
 	verbose bool
 	stamp   string // dirStamp of the last load, used by ReloadIfChanged
 
-	loadedAt    atomic.Int64 // unix time of the last successful load
-	uiAddr      string       // listen address of the web UI; empty disables it
-	reloadEvery time.Duration
-	lastCheck   atomic.Int64 // unix nanoseconds of the last reload check
-	recent      *recentLog   // recently blocked queries; nil without the UI
+	loadedAt     atomic.Int64 // unix time of the last successful load
+	totalBlocked atomic.Int64 // total requests blocked across all sources
+	uiAddr       string       // listen address of the web UI; empty disables it
+	reloadEvery  time.Duration
+	lastCheck    atomic.Int64 // unix nanoseconds of the last reload check
+	recent       *recentLog   // recently blocked queries; nil without the UI
 }
 
 // Name implements the plugin.Handler interface.
@@ -47,6 +48,8 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	blockedRequests.WithLabelValues(by.id).Inc()
+	by.blocked.Add(1)
+	na.totalBlocked.Add(1)
 	if na.recent != nil {
 		na.recent.add(name, r.Question[0].Qtype, w.RemoteAddr(), by.id)
 	}

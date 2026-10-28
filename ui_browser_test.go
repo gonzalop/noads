@@ -81,6 +81,10 @@ func newBrowserEnv(t *testing.T, setup func(e *browserEnv)) *browserEnv {
 	mux.HandleFunc("/test/reload", func(w http.ResponseWriter, r *http.Request) { e.na.FromDir(e.dir) })
 	mux.HandleFunc("/test/block", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if s := e.na.src.get(q.Get("source")); s != nil {
+			s.blocked.Add(1)
+		}
+		e.na.totalBlocked.Add(1)
 		e.na.recent.add(dns.Fqdn(q.Get("name")), dns.TypeA, &net.UDPAddr{IP: net.ParseIP("192.0.2.7")}, q.Get("source"))
 	})
 	mux.HandleFunc("/fixture/list.txt", func(w http.ResponseWriter, r *http.Request) {
@@ -396,6 +400,7 @@ func TestBrowserRecent(t *testing.T) {
     await sleep(200);
     out.hash = location.hash;
     out.badgeHidden = document.getElementById("unseen").hidden;
+    out.total = text("#recent-total");
     out.rows = $$("#recent .link").map((x) => x.textContent).join(",");
     out.sources = $$("#recent td:nth-child(5)").map((x) => x.textContent).join(",");
     click("#recent .link");
@@ -418,6 +423,7 @@ func TestBrowserRecent(t *testing.T) {
 	want(t, out, "badge", "2")
 	want(t, out, "hash", "#recent")
 	want(t, out, "badgeHidden", "true")
+	want(t, out, "total", "2 blocked ·")
 	want(t, out, "rows", "mine.example,ads.example.com")
 	want(t, out, "sources", "Blocked domains,Lists")
 	want(t, out, "check", "mine.example")

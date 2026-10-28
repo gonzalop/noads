@@ -475,6 +475,33 @@ func TestUIClearRecent(t *testing.T) {
 	}
 }
 
+func TestUIBlockedMetrics(t *testing.T) {
+	u, h := newTestUI(t)
+	req := &dns.Msg{}
+	req.SetQuestion("ads.example.com.", dns.TypeA)
+	rec := dnstest.NewRecorder(&test.ResponseWriter{})
+	if _, err := u.na.ServeDNS(context.Background(), rec, req); err != nil {
+		t.Fatal(err)
+	}
+
+	st := decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
+	if st.TotalBlocked != 1 {
+		t.Errorf("TotalBlocked = %d, want 1", st.TotalBlocked)
+	}
+	src := srcInfo(st, "lists")
+	if src.Blocked != 1 {
+		t.Errorf("lists.Blocked = %v, want 1", src.Blocked)
+	}
+
+	type recentResp struct {
+		TotalBlocked int64 `json:"total_blocked"`
+	}
+	rr := decode[recentResp](t, do(h, http.MethodGet, "/api/recent", ""))
+	if rr.TotalBlocked != 1 {
+		t.Errorf("recent total_blocked = %d, want 1", rr.TotalBlocked)
+	}
+}
+
 func TestUINamedLists(t *testing.T) {
 	u, h := newTestUI(t)
 
