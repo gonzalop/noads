@@ -18,12 +18,23 @@ ExecStartPre=-/usr/bin/env sh -c '${CONTAINER_CMD:-podman} rm -f noads 2>/dev/nu
 # Run container. Metrics have no authentication, so they are published on
 # loopback only; to scrape them from another host, drop "127.0.0.1:" in a
 # drop-in (systemctl edit noads-container.service).
+#
+# Hardening: the root filesystem is read-only and no new privileges can be
+# gained. The entrypoint runs as root only to fix volume ownership and drop
+# to the noads user (CHOWN, SETUID, SETGID) and to stop CoreDNS (KILL);
+# CoreDNS keeps NET_BIND_SERVICE for port 53 and nothing else.
+ExecStartPre=-/bin/mkdir -p /var/lib/coredns/noads /var/cache/noads
 ExecStart=/usr/bin/env sh -c 'exec ${CONTAINER_CMD:-podman} run --name noads --rm \
     --env-file /etc/coredns/noads.env \
+    --read-only --tmpfs /run --tmpfs /tmp \
+    --security-opt no-new-privileges \
+    --cap-drop ALL --cap-add CHOWN,SETUID,SETGID,KILL,NET_BIND_SERVICE \
+    --pids-limit 256 \
     -p 53:53/udp -p 53:53/tcp \
     -p 8053:8053 \
     -p 127.0.0.1:9153:9153 \
     -v /var/lib/coredns/noads:/var/lib/coredns/noads \
+    -v /var/cache/noads:/var/cache/noads \
     ${CONTAINER_IMAGE:-noads:latest}'
 
 ExecStop=/usr/bin/env sh -c '${CONTAINER_CMD:-podman} stop -t 10 noads'

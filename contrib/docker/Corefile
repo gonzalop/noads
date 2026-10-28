@@ -25,10 +25,10 @@
 
 .:5301 {
     bind 127.0.0.1
-    import /etc/coredns/upstream_primary.conf
+    import /run/noads/upstream_primary.conf
 }
 
 .:5302 {
     bind 127.0.0.1
-    import /etc/coredns/upstream_secondary.conf
+    import /run/noads/upstream_secondary.conf
 }

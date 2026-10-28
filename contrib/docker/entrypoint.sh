@@ -6,20 +6,53 @@ NOADS_CACHE="${NOADS_CACHE:-/var/cache/noads}"
 NOADS_CONFIG="${NOADS_CONFIG:-/etc/coredns/Corefile}"
 # Periodic rebuild interval in seconds. Defaults to 7 days (604800s). Set to 0 to disable.
 REBUILD_INTERVAL="${REBUILD_INTERVAL:-604800}"
+# Generated upstream configuration, imported by the Corefile. It is under
+# /run so the container's root filesystem can be read-only.
+NOADS_RUN="${NOADS_RUN:-/run/noads}"
+# CoreDNS and the builder run as this user when the container starts as root.
+NOADS_USER="${NOADS_USER:-noads}"
 
-mkdir -p "$NOADS_DIR" "$NOADS_CACHE"
+mkdir -p "$NOADS_DIR" "$NOADS_CACHE" "$NOADS_RUN"
+
+if [ "$(id -u)" -eq 0 ]; then
+    # Runs a command as NOADS_USER, with no capabilities.
+    as_user() {
+        setpriv --reuid="$NOADS_USER" --regid="$NOADS_USER" --clear-groups --inh-caps=-all -- "$@"
+    }
+    # The same, keeping only the capability to bind ports below 1024.
+    as_user_bind() {
+        setpriv --reuid="$NOADS_USER" --regid="$NOADS_USER" --clear-groups \
+            --inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service -- "$@"
+    }
+else
+    # Started as a non-root user (--user): run everything as that user.
+    as_user() { "$@"; }
+    as_user_bind() { "$@"; }
+fi
+
+# Volumes from older images belong to root. Give them to NOADS_USER, which
+# CoreDNS and the builder run as. Files below are then created as that user
+# too, so root needs no access to them (the unit drops CAP_DAC_OVERRIDE).
+if [ "$(id -u)" -eq 0 ]; then
+    # -depth: a directory is handed over after its contents, while root can
+    # still enter it.
+    find "$NOADS_DIR" "$NOADS_CACHE" -depth ! -user "$NOADS_USER" -exec chown "$NOADS_USER:$NOADS_USER" {} +
+fi
 
 validate_upstream_target() {
     target="$1"
     [ -z "$target" ] && return 1
     stripped="$target"
     case "$target" in
-        tls://*|tcp://*|udp://*|grpc://*|dns://*)
+        # The schemes CoreDNS's forward plugin accepts (https:// needs a path).
+        tls://*|quic://*|dns://*)
             stripped="${target#*://}"
             ;;
     esac
     case "$stripped" in
-        ""|*[!a-zA-Z0-9._:\[\]%-]*) return 1 ;;
+        # "]" first in the bracket, unescaped: busybox 1.37 ends the bracket
+        # at "\]", which made this accept anything.
+        ""|*[!]a-zA-Z0-9._:[%-]*) return 1 ;;
     esac
     return 0
 }
@@ -99,13 +132,13 @@ EOF
             fi
             tls_block=""
             case "$target" in
-                *tls://*)
+                *tls://*|*quic://*)
                     if [ -n "$sni" ]; then
                         tls_block="tls
     tls_servername $sni"
                     else
                         tls_block="tls"
-                        echo "[noads] WARNING: Custom $label upstream uses tls:// without TLS servername." >&2
+                        echo "[noads] WARNING: Custom $label upstream uses tls:// or quic:// without TLS servername." >&2
                         echo "[noads]          TLS verification against IP addresses may fail or be vulnerable to MITM." >&2
                     fi
                     ;;
@@ -123,14 +156,10 @@ EOF
     esac
 }
 
-# Configure secure upstream DNS if the config directory is writeable
+# Configure secure upstream DNS
 configure_upstreams() {
     config_dir="$(dirname "$NOADS_CONFIG")"
-    if [ ! -w "$config_dir" ]; then
-        return 0
-    fi
-
-    if [ ! -f "$config_dir/hosts" ]; then
+    if [ -w "$config_dir" ] && [ ! -f "$config_dir/hosts" ]; then
         touch "$config_dir/hosts"
     fi
 
@@ -150,10 +179,10 @@ configure_upstreams() {
     secondary_sni="${UPSTREAM_SECONDARY_TLS_SERVERNAME:-$UPSTREAM_TLS_SERVERNAME}"
 
     echo "[noads] Primary upstream: $primary"
-    generate_upstream_conf "primary" "$config_dir/upstream_primary.conf" "$primary" "$primary_sni"
+    generate_upstream_conf "primary" "$NOADS_RUN/upstream_primary.conf" "$primary" "$primary_sni"
 
     echo "[noads] Secondary upstream: $secondary"
-    generate_upstream_conf "secondary" "$config_dir/upstream_secondary.conf" "$secondary" "$secondary_sni"
+    generate_upstream_conf "secondary" "$NOADS_RUN/upstream_secondary.conf" "$secondary" "$secondary_sni"
 }
 
 configure_password() {
@@ -170,8 +199,7 @@ configure_password() {
     # Auto-generate a legible 16-character password into the persistent state volume
     pw=$(tr -dc '23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ' < /dev/urandom 2>/dev/null | head -c 16 || true)
     if [ -n "$pw" ]; then
-        echo "$pw" > "$NOADS_DIR/password"
-        chmod 0600 "$NOADS_DIR/password"
+        as_user sh -c 'umask 077 && echo "$1" > "$2"' sh "$pw" "$NOADS_DIR/password"
         echo ""
         echo "[noads] ────────────────────────────────────────────────────────"
         echo "[noads] Generated Web UI Password:  $pw"
@@ -184,9 +212,14 @@ configure_password() {
 configure_password
 configure_upstreams
 
+# Ensure rebuild.request exists so UI status checks don't fail
+if [ ! -e "$NOADS_DIR/rebuild.request" ]; then
+    as_user touch "$NOADS_DIR/rebuild.request"
+fi
+
 run_builder() {
     echo "[noads] Running blocklist builder..."
-    /usr/local/bin/noads-builder \
+    as_user /usr/local/bin/noads-builder \
         -o "$NOADS_DIR/baddomains.bin" \
         -cache "$NOADS_CACHE" \
         -status "$NOADS_DIR/last-build.json" \
@@ -197,11 +230,6 @@ run_builder() {
 if [ ! -f "$NOADS_DIR/baddomains.bin" ]; then
     echo "[noads] baddomains.bin not found. Performing initial build..."
     run_builder
-fi
-
-# Ensure rebuild.request exists so UI status checks don't fail
-if [ ! -e "$NOADS_DIR/rebuild.request" ]; then
-    touch "$NOADS_DIR/rebuild.request"
 fi
 
 # The request's modification time, to the nanosecond. "test -nt" compares
@@ -250,7 +278,7 @@ term_handler() {
 
 trap 'term_handler' TERM INT
 
-/usr/local/bin/coredns -conf "$NOADS_CONFIG" "$@" &
+as_user_bind /usr/local/bin/coredns -conf "$NOADS_CONFIG" "$@" &
 COREDNS_PID=$!
 
 wait "$COREDNS_PID"

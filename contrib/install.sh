@@ -373,6 +373,8 @@ echo "✓ Installed $BIN"
 # 2. State directory and Web UI password
 if id coredns >/dev/null 2>&1; then
 	install -d -m 0755 -o coredns -g coredns "$STATE"
+	# The container runs as its own user (uid 10053); hand its files back.
+	chown -R coredns:coredns "$STATE"
 else
 	install -d -m 0755 "$STATE"
 	echo "⚠  User coredns does not exist; create it and chown $STATE to it"

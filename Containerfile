@@ -17,7 +17,8 @@
 #   podman run -d --name noads -p 53:53/udp -p 53:53/tcp -p 8053:8053 \
 #     -v noads-data:/var/lib/coredns/noads -e NOADS_PASSWORD=secret noads:latest
 
-FROM golang:alpine AS builder
+# Base images are pinned; bump them together with COREDNS_VERSION.
+FROM golang:1.27.3-alpine3.24 AS builder
 
 RUN apk add --no-cache git make
 
@@ -41,26 +42,32 @@ RUN go mod edit -replace github.com/gonzalop/noads=/src/noads && \
     sed -i '/^cache:cache/i noads:github.com/gonzalop/noads' plugin.cfg && \
     go generate coredns.go && \
     go get github.com/gonzalop/noads && \
-    CGO_ENABLED=0 go build -v -ldflags="-s -w" -o /build/coredns
+    CGO_ENABLED=0 go build -v -ldflags="-s -w" -o /build/coredns-bin
 
 # Runtime stage
-FROM alpine:latest
+FROM alpine:3.24.3
 
-RUN apk add --no-cache ca-certificates tzdata
+# setpriv lets the entrypoint drop from root to the noads user, keeping only
+# the capability to bind port 53.
+RUN apk add --no-cache ca-certificates tzdata setpriv && \
+    addgroup -S -g 10053 noads && \
+    adduser -S -D -H -u 10053 -G noads -h /var/lib/coredns/noads -s /sbin/nologin noads
 
-COPY --from=builder /build/coredns /usr/local/bin/coredns
+COPY --from=builder /build/coredns-bin /usr/local/bin/coredns
 COPY --from=builder /build/noads-builder /usr/local/bin/noads-builder
 COPY contrib/docker/Corefile /etc/coredns/Corefile
-COPY contrib/docker/upstream_primary.conf /etc/coredns/upstream_primary.conf
-COPY contrib/docker/upstream_secondary.conf /etc/coredns/upstream_secondary.conf
 COPY contrib/docker/hosts /etc/coredns/hosts
 COPY contrib/docker/entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh /usr/local/bin/coredns /usr/local/bin/noads-builder && \
-    mkdir -p /var/lib/coredns/noads /var/cache/noads
+    mkdir -p /var/lib/coredns/noads /var/cache/noads /run/noads && \
+    chown noads:noads /var/lib/coredns/noads /var/cache/noads && \
+    chmod 1777 /run/noads
 
-VOLUME ["/var/lib/coredns/noads"]
+VOLUME ["/var/lib/coredns/noads", "/var/cache/noads"]
 
 EXPOSE 53/udp 53/tcp 8053/tcp 9153/tcp
 
+# The entrypoint starts as root to fix volume ownership and write the
+# upstream configuration, then runs CoreDNS and the builder as noads.
 ENTRYPOINT ["/entrypoint.sh"]

@@ -116,18 +116,25 @@ To inspect your current system setup without changes:
 
 ```bash
 podman run -d --name noads \
+  --read-only --tmpfs /run --tmpfs /tmp \
+  --security-opt no-new-privileges \
+  --cap-drop ALL --cap-add CHOWN,SETUID,SETGID,KILL,NET_BIND_SERVICE \
   -p 53:53/udp -p 53:53/tcp \
   -p 8053:8053 \
   -v noads-data:/var/lib/coredns/noads \
+  -v noads-cache:/var/cache/noads \
   --env-file /etc/coredns/noads.env \
   noads:latest
 ```
+
+The hardening options (`--read-only` through `--cap-add`) are optional; the image also runs with the engine's defaults. The entrypoint starts as root only to give the volumes to the `noads` user (uid 10053), which existing volumes from older images need, and then runs CoreDNS and the builder as that user. CoreDNS keeps only the capability to bind port 53. The generated upstream configuration lives in `/run/noads`, so the root filesystem can be read-only. The cache volume is optional too; without it, every container start downloads the lists again.
 
 Example `/etc/coredns/noads.env`:
 ```env
 NOADS_PASSWORD=your-secret-password
 
-# Primary and secondary upstreams (presets: cloudflare, quad9, google, none; or custom IP/DoT)
+# Primary and secondary upstreams (presets: cloudflare, quad9, google, none; or custom
+# targets: an IP, or dns://, tls:// or quic:// followed by an IP or host name)
 UPSTREAM_PRIMARY=cloudflare
 # UPSTREAM_PRIMARY="tls://1.1.1.2 tls://1.0.0.2"
 # UPSTREAM_PRIMARY_TLS_SERVERNAME="cloudflare-dns.com"
