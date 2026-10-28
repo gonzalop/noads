@@ -751,3 +751,60 @@ func TestBrowserHelpDialog(t *testing.T) {
 	want(t, out, "helpOpenFromHeader", "true")
 	want(t, out, "helpClosedAgain", "false")
 }
+
+// TestBrowserStaleStatus checks that a status response that comes back after
+// a newer one does not undo it: a list created in between stays on screen.
+func TestBrowserStaleStatus(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    await sleep(300);
+    const realFetch = window.fetch;
+    let slow = true;
+    window.fetch = async (...args) => {
+      const res = await realFetch(...args);
+      if (slow && String(args[0]) === "/api/status") { slow = false; await sleep(400); }
+      return res;
+    };
+    const old = refreshStatus(); // gets the status before the list exists
+    await sleep(100);
+    const { data } = await api("POST", "/api/sources", { name: "Later" });
+    await refreshStatus();
+    out.before = String(!!document.querySelector(row(data.id)));
+    await old;
+    out.after = String(!!document.querySelector(row(data.id)));
+`, "", 5*time.Second)
+	want(t, out, "before", "true")
+	want(t, out, "after", "true")
+}
+
+// TestBrowserBlocklistEditDuringSave checks that an edit made while the
+// blocklists are saving is kept and still marked unsaved.
+func TestBrowserBlocklistEditDuringSave(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    click('.tab[data-tab="blocklists"]');
+    await sleep(200);
+    const realFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await realFetch(...args);
+      if (String(args[0]) === "/api/blocklists" && args[1] && args[1].method === "PUT") await sleep(300);
+      return res;
+    };
+    const boxes = () => $$("#bl-rows input[type=checkbox]");
+    boxes()[0].click();
+    click("#bl-save");
+    await sleep(100);
+    boxes()[1].click();
+    await sleep(500);
+    out.box = String(boxes()[1].checked);
+    out.dirty = String(!document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden);
+    out.msg = text("#bl-msg");
+`, "", 5*time.Second)
+	want(t, out, "box", "false")
+	want(t, out, "dirty", "true")
+	want(t, out, "msg", "not saved yet")
+	data, err := os.ReadFile(filepath.Join(e.dir, "blocklists.json"))
+	if err != nil || strings.Count(string(data), `"disabled": true`) != 1 {
+		t.Errorf("blocklists.json should have only the first list off: %s %v", data, err)
+	}
+}

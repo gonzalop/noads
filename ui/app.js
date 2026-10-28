@@ -307,8 +307,17 @@ function renderSources(s) {
   for (const el of document.querySelectorAll(".reload-note")) el.textContent = reloadText(s);
 }
 
+// Status requests can finish out of order (a tick started before a delete
+// may return after the refresh that follows it). Each response is applied
+// only if no newer request's response has been applied yet.
+let statusSeq = 0;
+let statusApplied = 0;
+
 async function refreshStatus() {
+  const seq = ++statusSeq;
   const { ok, data } = await api("GET", "/api/status");
+  if (seq < statusApplied) return lastStatus;
+  statusApplied = seq;
   if (!ok) {
     $("state").className = "pill bad";
     $("state").textContent = "Cannot reach CoreDNS";
@@ -840,16 +849,20 @@ async function saveBlocklists(rebuild) {
   const el = $("bl-msg");
   bl.saving = true;
   blMarkDirty();
+  const sent = JSON.stringify(bl.lists);
   const { ok, status, data } = await api("PUT", "/api/blocklists", { lists: bl.lists, version: bl.version, rebuild });
   bl.saving = false;
   blMarkDirty();
   if (!ok) return setMsg(el, "bad", (data && data.error) || "Save failed (HTTP " + status + ")");
-  bl.lists = data.lists;
+  // Keep edits made while the save was running; they stay unsaved.
+  const editedMeanwhile = JSON.stringify(bl.lists) !== sent;
+  if (!editedMeanwhile) bl.lists = data.lists;
   bl.saved = JSON.stringify(data.lists);
   bl.version = data.version;
   bl.source = data.source;
   renderBlocklists();
-  const text = rebuild ? "Saved. Rebuild requested." : "Saved. Changes apply after a rebuild.";
+  const text = editedMeanwhile ? "Saved, but changes made during the save are not saved yet."
+    : rebuild ? "Saved. Rebuild requested." : "Saved. Changes apply after a rebuild.";
   setMsg(el, "ok", text);
   setTimeout(() => { if (el.textContent === text) setMsg(el, "", ""); }, 4000);
   refreshStatus();
