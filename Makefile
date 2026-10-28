@@ -44,12 +44,9 @@ dist:
 	@rm -rf $(DIST_PKG)
 	@echo "Created $(DIST)/noads-builder-$(VERSION).tar.gz"
 
-count:
-	@(cd cmd/count && go build)
-
 .PHONY: clean
 clean:
-	@rm -vf cmd/builder/builder cmd/count/count cover.out
+	@rm -vf cmd/builder/builder cover.out
 	@rm -rf $(DIST)
 
 .PHONY: benchmark
