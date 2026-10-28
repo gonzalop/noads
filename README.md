@@ -1,6 +1,6 @@
 # noads - A CoreDNS ad-blocking plugin
 
-`noads` is a CoreDNS plugin that blocks DNS queries for ad-serving domains by resolving them to a non-routable address. It uses an efficient packed Trie data structure for fast lookups and low memory overhead.
+`noads` is a CoreDNS plugin that blocks DNS queries for ad-serving domains by resolving them to a non-routable address. Blocked answers have a TTL of 10 seconds, so pausing or unblocking a domain reaches clients that cached the answer within seconds. It uses an efficient packed Trie data structure for fast lookups and low memory overhead.
 
 ## Features
 

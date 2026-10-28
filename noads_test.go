@@ -71,6 +71,9 @@ func TestServeDNS(t *testing.T) {
 			continue
 		}
 		ans := rec.Msg.Answer[0]
+		if ans.Header().Ttl != blockedTTL {
+			t.Errorf("blocked %v %v: TTL %d, want %d", tc.name, tc.qtype, ans.Header().Ttl, blockedTTL)
+		}
 		if tc.name != ans.Header().Name {
 			t.Errorf("wrong name in answer; want %q, got %q", tc.name, ans.Header().Name)
 		}

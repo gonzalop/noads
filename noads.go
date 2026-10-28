@@ -107,12 +107,16 @@ func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
 	return cw.ResponseWriter.WriteMsg(res)
 }
 
+// blockedTTL is the TTL of blocked answers, in seconds. It is short so
+// that pausing or unblocking reaches clients that cached the answer.
+const blockedTTL = 10
+
 func answer(name string, rtype uint16) dns.RR {
 	header := dns.RR_Header{
 		Name:   name,
 		Rrtype: rtype,
 		Class:  dns.ClassINET,
-		Ttl:    600,
+		Ttl:    blockedTTL,
 	}
 
 	if rtype == dns.TypeAAAA {
