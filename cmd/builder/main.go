@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/gonzalop/noads/internal/blocklists"
@@ -277,9 +277,11 @@ func (r readerTo) WriteTo(w io.Writer) (int64, error) { return io.Copy(w, r.Read
 // httpClient bounds each download (connect, headers and body) to 30s.
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
-// cachePath is where the last good download of url is kept.
+// cachePath is where the last good download of url is kept. The name is a
+// hash of the URL, so different URLs never share a file.
 func cachePath(url, cacheDir string) string {
-	return filepath.Join(cacheDir, strings.NewReplacer("/", "_", ":", "_").Replace(url))
+	sum := sha256.Sum256([]byte(url))
+	return filepath.Join(cacheDir, hex.EncodeToString(sum[:]))
 }
 
 // dropCache removes the cached copy of url and its validators.

@@ -477,3 +477,42 @@ func TestBuildReportsWhenListChanged(t *testing.T) {
 		t.Errorf("not modified: %+v", r)
 	}
 }
+
+func TestCachePathDistinct(t *testing.T) {
+	for _, tc := range [][2]string{
+		{"https://h/a/b.txt", "https://h/a_b.txt"},
+		{"https://h:1/x", "https://h_1/x"},
+	} {
+		if cachePath(tc[0], "d") == cachePath(tc[1], "d") {
+			t.Errorf("%q and %q share a cache file", tc[0], tc[1])
+		}
+	}
+}
+
+func TestBuildDropsUnparseableStaleCache(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	cache := filepath.Join(dir, "cache")
+	os.MkdirAll(cache, 0755)
+	// A line longer than the scanner's buffer makes the copy unparseable.
+	p := cachePath(srv.URL, cache)
+	os.WriteFile(p, []byte(strings.Repeat("a", 70*1024)+"\n"), 0644)
+	os.WriteFile(p+".etag", []byte(`"x"`), 0644)
+
+	var st buildStatus
+	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err == nil {
+		t.Fatal("expected an error for an unparseable cached copy")
+	}
+	if len(st.Lists) != 1 || st.Lists[0].Status != "error" {
+		t.Errorf("status = %+v", st.Lists)
+	}
+	for _, f := range []string{p, p + ".etag"} {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("%s still exists", f)
+		}
+	}
+}
