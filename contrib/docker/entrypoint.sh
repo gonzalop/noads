@@ -19,7 +19,7 @@ validate_upstream_target() {
             ;;
     esac
     case "$stripped" in
-        ""|*[!a-zA-Z0-9._:\[\]-]*) return 1 ;;
+        ""|*[!a-zA-Z0-9._:\[\]%-]*) return 1 ;;
     esac
     return 0
 }
@@ -125,10 +125,29 @@ EOF
                 echo "[noads] Expected presets (cloudflare, quad9, google) or valid IP/protocol targets (e.g. 192.168.1.1, 1.1.1.1:53, tls://1.1.1.2:853)." >&2
                 exit 1
             fi
+            if [ -n "$UPSTREAM_TLS_SERVERNAME" ]; then
+                case "$UPSTREAM_TLS_SERVERNAME" in
+                    *[!a-zA-Z0-9.-]*)
+                        echo "[noads] ERROR: Invalid UPSTREAM_TLS_SERVERNAME: \"$UPSTREAM_TLS_SERVERNAME\"" >&2
+                        echo "[noads] Expected a valid domain name (e.g. dns.quad9.net, cloudflare-dns.com)." >&2
+                        exit 1
+                        ;;
+                esac
+            fi
             echo "[noads] Upstream DNS: custom forwarder ($upstream)"
             tls_block=""
             case "$upstream" in
-                *tls://*) tls_block="tls" ;;
+                *tls://*)
+                    if [ -n "$UPSTREAM_TLS_SERVERNAME" ]; then
+                        tls_block="tls
+    tls_servername $UPSTREAM_TLS_SERVERNAME"
+                    else
+                        tls_block="tls"
+                        echo "[noads] WARNING: Custom upstream uses tls:// without UPSTREAM_TLS_SERVERNAME." >&2
+                        echo "[noads]          TLS verification against IP addresses may fail or be vulnerable to MITM." >&2
+                        echo "[noads]          Recommend setting UPSTREAM_TLS_SERVERNAME=<hostname>." >&2
+                    fi
+                    ;;
             esac
             cat << EOF > "$config_dir/upstream_primary.conf"
 forward . $upstream {

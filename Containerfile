@@ -8,6 +8,9 @@
 #   # 1. Env file (recommended for Docker/Podman):
 #   echo "NOADS_PASSWORD=secret" > noads.env
 #   echo "UPSTREAM_DNS=cloudflare" >> noads.env  # cloudflare, quad9, google, or custom
+#   # For custom DoT with IP endpoints:
+#   # echo "UPSTREAM_DNS=tls://9.9.9.9 tls://149.112.112.112" >> noads.env
+#   # echo "UPSTREAM_TLS_SERVERNAME=dns.quad9.net" >> noads.env
 #   podman run -d --name noads -p 53:53/udp -p 53:53/tcp -p 8053:8053 \
 #     -v noads-data:/var/lib/coredns/noads --env-file noads.env noads:latest
 #

@@ -98,6 +98,8 @@ Example `noads.env`:
 ```env
 NOADS_PASSWORD=your-secret-password
 UPSTREAM_DNS=cloudflare    # cloudflare (default), quad9, google, or custom forwarder
+# UPSTREAM_DNS="tls://9.9.9.9 tls://149.112.112.112"
+# UPSTREAM_TLS_SERVERNAME="dns.quad9.net"  # required when custom DoT uses IP endpoints
 REBUILD_INTERVAL=604800    # seconds between periodic rebuilds (default: 7 days; 0 to disable)
 ```
 
