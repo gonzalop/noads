@@ -197,6 +197,8 @@ func want(t *testing.T, out map[string]any, key string, subs ...string) {
 func TestBrowserLoads(t *testing.T) {
 	e := newBrowserEnv(t, nil)
 	out := e.run(`
+    out.title = text("h1");
+    out.hostname = text("#hostname");
     out.pill = text("#state");
     out.rows = $$("#source-rows .src-name").map((x) => x.textContent).join(",");
     out.groups = [...document.getElementById("source-rows").children].map((x) => x.classList.contains("group") ? "group" : "source").join(",");
@@ -222,6 +224,8 @@ func TestBrowserLoads(t *testing.T) {
     // Downloaded lists' build status lives in their tab.
     out.buildInTab = document.getElementById("built").closest(".panel").dataset.list;
 `, "", 4*time.Second)
+	want(t, out, "title", "noads@127.0.0.1")
+	want(t, out, "hostname", "@127.0.0.1")
 	want(t, out, "pill", "Blocking")
 	want(t, out, "rows", "Downloaded lists,Allowed domains,Blocked domains")
 	want(t, out, "groups", "source,source,group,source")

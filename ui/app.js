@@ -2,6 +2,13 @@
 
 const $ = (id) => document.getElementById(id);
 
+const host = window.location.hostname;
+if (host) {
+  const el = $("hostname");
+  if (el) el.textContent = "@" + host;
+  document.title = "noads@" + host;
+}
+
 // api calls the server. It never throws: when CoreDNS cannot be reached it
 // returns ok false, status 0 and an error message, like a failed request.
 async function api(method, path, body) {
