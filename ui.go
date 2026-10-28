@@ -48,8 +48,11 @@ type webUI struct {
 	hosts     map[string]bool // host names accepted besides IPs and localhost
 
 	password string // if non-empty, requires authentication
-	authKey  []byte // secret key for signing session tokens
-	logins   loginLimiter
+	// passwordErr is set when the password could not be loaded; the UI
+	// then does not start rather than run without it.
+	passwordErr error
+	authKey     []byte // secret key for signing session tokens
+	logins      loginLimiter
 
 	mu       sync.Mutex    // serializes changes to the files the UI writes
 	checking chan struct{} // holds a token while a blocklist is checked
@@ -78,9 +81,9 @@ func newWebUI(na *NoAds, dir string) *webUI {
 		startedAt: time.Now().Round(0),
 		hosts:     map[string]bool{"localhost": true},
 		checking:  make(chan struct{}, 1),
-		password:  loadPassword(dir),
 		authKey:   getProcessAuthKey(),
 	}
+	u.password, u.passwordErr = loadPassword(dir)
 	if hn, err := os.Hostname(); err == nil {
 		hn = strings.ToLower(hn)
 		u.hosts[hn] = true
@@ -90,6 +93,10 @@ func newWebUI(na *NoAds, dir string) *webUI {
 }
 
 func (u *webUI) start() error {
+	if u.passwordErr != nil {
+		log.Errorf("Web UI not started: cannot load its password: %v", u.passwordErr)
+		return nil
+	}
 	ln, err := reuseport.Listen("tcp", u.na.uiAddr)
 	if err != nil {
 		return fmt.Errorf("noads ui: %w", err)
@@ -136,30 +143,40 @@ func isLoopback(host string) bool {
 // 3. /run/secrets/noads_password (Docker/Podman secret mount)
 // 4. $NOADS_PASSWORD (environment variable, e.g. from container --env-file)
 // 5. <dir>/password (default password file in the state directory)
-// Returns empty string if no password is configured.
-func loadPassword(dir string) string {
+// It returns "" if no password is configured. A password file that exists
+// but cannot be read, or a $NOADS_PASSWORD_FILE that does not exist, is an
+// error: falling through would start the UI without the intended password.
+func loadPassword(dir string) (string, error) {
+	type source struct {
+		path     string
+		required bool // missing is an error, not "not configured"
+	}
+	var files []source
 	if credDir := os.Getenv("CREDENTIALS_DIRECTORY"); credDir != "" {
-		if pw, err := readSecretFile(filepath.Join(credDir, "noads_password")); err == nil && pw != "" {
-			return pw
-		}
+		files = append(files, source{filepath.Join(credDir, "noads_password"), false})
 	}
 	if path := os.Getenv("NOADS_PASSWORD_FILE"); path != "" {
-		if pw, err := readSecretFile(path); err == nil && pw != "" {
-			return pw
-		}
+		files = append(files, source{path, true})
 	}
-	if pw, err := readSecretFile("/run/secrets/noads_password"); err == nil && pw != "" {
-		return pw
+	files = append(files, source{"/run/secrets/noads_password", false})
+	for _, f := range files {
+		if pw, err := readSecretFile(f.path); err == nil && pw != "" {
+			return pw, nil
+		} else if err != nil && (f.required || !errors.Is(err, fs.ErrNotExist)) {
+			return "", err
+		}
 	}
 	if pw := strings.TrimRight(os.Getenv("NOADS_PASSWORD"), "\r\n"); pw != "" {
-		return pw
+		return pw, nil
 	}
 	if dir != "" {
-		if pw, err := readSecretFile(filepath.Join(dir, "password")); err == nil && pw != "" {
-			return pw
+		pw, err := readSecretFile(filepath.Join(dir, "password"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", err
 		}
+		return pw, nil
 	}
-	return ""
+	return "", nil
 }
 
 func readSecretFile(path string) (string, error) {

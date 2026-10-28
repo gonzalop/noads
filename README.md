@@ -208,6 +208,8 @@ The password is read at startup from the first source that is present:
 4. **Environment variable**: `NOADS_PASSWORD` (e.g. in `/etc/coredns/noads.env` or `--env-file .env`).
 5. **State directory password file**: `<dir>/password` (e.g. `/var/lib/coredns/noads/password`, mode `0600`). Both `install.sh` and the container generate a random 16-character legible password here if none exists.
 
+If one of these files exists but cannot be read (for example, it is owned by root and CoreDNS runs as `coredns`), or `NOADS_PASSWORD_FILE` names a file that does not exist, the web UI does not start and CoreDNS logs an error; DNS keeps working. `install.sh` makes `<dir>/password` owned by `coredns`.
+
 If none of these are present (or if the file is empty), authentication is disabled (convenient when running behind an authenticating reverse proxy or restricted to `127.0.0.1`). When using a reverse proxy (e.g. Nginx, Caddy, Apache) for HTTPS/TLS termination, it can either proxy directly to the Web UI (relying on the built-in login prompt) or authenticate via credentials.
 
 To disable password authentication permanently, truncate the password file to 0 bytes and restart CoreDNS:

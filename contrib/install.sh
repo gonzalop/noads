@@ -11,12 +11,20 @@ OLD_PW_FILE=/etc/coredns/noads_password
 OLD_EXTRA=/etc/coredns/noads/extra.domains
 
 generate_password_if_needed() {
+	# Copied, not moved: a LoadCredential= drop-in may still point at the
+	# old file, and systemd fails to start the unit if it is gone.
 	if [ -f "$OLD_PW_FILE" ] && [ ! -f "$PW_FILE" ]; then
-		mv "$OLD_PW_FILE" "$PW_FILE"
-		echo "✓ Migrated $OLD_PW_FILE to $PW_FILE"
+		cp "$OLD_PW_FILE" "$PW_FILE"
+		echo "✓ Copied $OLD_PW_FILE to $PW_FILE; remove the old file once nothing uses it"
 	fi
 
 	if [ -f "$PW_FILE" ]; then
+		# CoreDNS runs as coredns and does not start the web UI if it cannot
+		# read this file, e.g. one created by root.
+		if id coredns >/dev/null 2>&1; then
+			chown coredns:coredns "$PW_FILE"
+		fi
+		chmod 0600 "$PW_FILE"
 		echo "✓ Web UI password file exists: $PW_FILE"
 		return 0
 	fi
@@ -421,14 +429,8 @@ if command -v systemctl >/dev/null 2>&1; then
 	fi
 fi
 
-# 5. Password configuration check & guidance
+# 5. Password configuration check
 if [ -f "$PW_FILE" ]; then
-	perms=$(stat -c "%a" "$PW_FILE" 2>/dev/null || true)
-	case "$perms" in
-		*77|*66|*44|*7|*6|*4)
-			echo "⚠  $PW_FILE is readable by other users (mode $perms). Recommend: chmod 0600 $PW_FILE"
-			;;
-	esac
 	echo "✓ Web UI password loaded from $PW_FILE"
 fi
 

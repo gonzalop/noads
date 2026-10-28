@@ -596,37 +596,66 @@ func TestLoadPassword(t *testing.T) {
 	t.Setenv("NOADS_PASSWORD", "")
 
 	dir := t.TempDir()
-
-	if pw := loadPassword(dir); pw != "" {
-		t.Fatalf("expected empty password, got %q", pw)
+	load := func(want string) {
+		t.Helper()
+		if pw, err := loadPassword(dir); err != nil || pw != want {
+			t.Fatalf("loadPassword = %q, %v; want %q", pw, err, want)
+		}
 	}
+
+	load("")
 
 	// 1. Password file in state dir (<dir>/password)
 	os.WriteFile(filepath.Join(dir, "password"), []byte("dir-secret\n"), 0600)
-	if pw := loadPassword(dir); pw != "dir-secret" {
-		t.Fatalf("expected dir-secret, got %q", pw)
-	}
+	load("dir-secret")
 
 	// 2. Env variable overrides password file
 	t.Setenv("NOADS_PASSWORD", "env-secret\n")
-	if pw := loadPassword(dir); pw != "env-secret" {
-		t.Fatalf("expected env-secret, got %q", pw)
-	}
+	load("env-secret")
 
 	// 3. Secret file overrides env var
 	f := filepath.Join(t.TempDir(), "pwfile")
 	os.WriteFile(f, []byte("file-secret\r\n"), 0600)
 	t.Setenv("NOADS_PASSWORD_FILE", f)
-	if pw := loadPassword(dir); pw != "file-secret" {
-		t.Fatalf("expected file-secret, got %q", pw)
-	}
+	load("file-secret")
 
 	// 4. Systemd credential overrides secret file
 	credDir := t.TempDir()
 	os.WriteFile(filepath.Join(credDir, "noads_password"), []byte("cred-secret\n"), 0600)
 	t.Setenv("CREDENTIALS_DIRECTORY", credDir)
-	if pw := loadPassword(dir); pw != "cred-secret" {
-		t.Fatalf("expected cred-secret, got %q", pw)
+	load("cred-secret")
+
+	// A credentials directory without noads_password is not an error.
+	t.Setenv("CREDENTIALS_DIRECTORY", t.TempDir())
+	load("file-secret")
+}
+
+func TestLoadPasswordFailsClosed(t *testing.T) {
+	t.Setenv("CREDENTIALS_DIRECTORY", "")
+	t.Setenv("NOADS_PASSWORD_FILE", "")
+	t.Setenv("NOADS_PASSWORD", "")
+
+	// NOADS_PASSWORD_FILE names a file that is not there.
+	t.Setenv("NOADS_PASSWORD_FILE", filepath.Join(t.TempDir(), "missing"))
+	if _, err := loadPassword(t.TempDir()); err == nil {
+		t.Error("missing NOADS_PASSWORD_FILE: no error")
+	}
+	t.Setenv("NOADS_PASSWORD_FILE", "")
+
+	// The state dir's password is unreadable. A directory in its place fails
+	// to read even as root, where file permissions would not.
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "password"), 0700)
+	if _, err := loadPassword(dir); err == nil {
+		t.Error("unreadable password file: no error")
+	}
+
+	// The UI does not start.
+	na := &NoAds{recent: newRecentLog(3), uiAddr: "127.0.0.1:0"}
+	na.loadSettings(dir)
+	u := newWebUI(na, dir)
+	if err := u.start(); err != nil || u.srv != nil {
+		t.Errorf("start = %v, srv = %v; want the UI not started", err, u.srv)
 	}
 }
 
