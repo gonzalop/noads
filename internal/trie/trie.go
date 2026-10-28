@@ -292,7 +292,7 @@ func (t *Trie) Entries() int {
 		f := node.Flags()
 		childIn := inBlocked[i]
 		if !childIn {
-			if f&FlagBlocked != 0 {
+			if f != 0 {
 				n++
 			}
 			childIn = f&FlagBlockSubdomains != 0

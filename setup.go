@@ -151,7 +151,7 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 	dir := defaultDir
 	dirset := false
 	vset := false
-	var reload time.Duration
+	reload := time.Duration(1 * time.Minute)
 
 	for c.NextArg() {
 		v := c.Val()

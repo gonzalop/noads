@@ -154,6 +154,14 @@ func TestEntriesWithExceptions(t *testing.T) {
 	if got := tr.Entries(); got != 1 {
 		t.Errorf("Entries() = %d, want 1 (only *.wild.com)", got)
 	}
+
+	// Wildcard with apex allowed still counts as an entry.
+	b2 := NewBuilder()
+	b2.Add("*.wild.com")
+	b2.Allow("wild.com")
+	if got := b2.Build().Entries(); got != 1 {
+		t.Errorf("Entries() with allowed apex = %d, want 1", got)
+	}
 	// The exceptions still work.
 	for d, want := range map[string]bool{
 		"x.wild.com.": true, "cdn.wild.com.": false, "a.cdn.wild.com.": true,

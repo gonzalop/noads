@@ -242,7 +242,7 @@ func (b *Builder) pack(bn *builderNode, nodeIdx uint32, t *Trie) {
 			LabelOffset: uint32(len(t.Labels)),
 			PackedInfo:  packedInfo,
 		})
-		t.Labels = append(t.Labels, []byte(label)...)
+		t.Labels = append(t.Labels, label...)
 	}
 
 	// Update current node with its children information

@@ -905,3 +905,32 @@ func TestLoginTooManyFailures(t *testing.T) {
 		t.Errorf("got %d, Retry-After %q; want 429, 1", w.Code, w.Header().Get("Retry-After"))
 	}
 }
+
+func TestLoginBodyLimit(t *testing.T) {
+	u, h := newTestUI(t)
+	u.password = "my-secret"
+	tests := []struct {
+		name       string
+		body       string
+		wantStatus int
+	}{
+		{
+			name:       "valid payload within limit",
+			body:       `{"password":"my-secret"}`,
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "oversized payload rejected",
+			body:       `{"password":"` + strings.Repeat("x", 2048) + `"}`,
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := do(h, http.MethodPost, "/api/login", tc.body)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("POST /api/login status = %d, want %d", w.Code, tc.wantStatus)
+			}
+		})
+	}
+}
