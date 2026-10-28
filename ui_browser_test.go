@@ -758,18 +758,26 @@ func TestBrowserStaleStatus(t *testing.T) {
 	e := newBrowserEnv(t, nil)
 	out := e.run(`
     await sleep(300);
+    // The first status response is held until the test releases it, after
+    // a newer one has been applied.
     const realFetch = window.fetch;
-    let slow = true;
+    let release, fetched;
+    const gate = new Promise((r) => { release = r; });
+    const gotOld = new Promise((r) => { fetched = r; });
+    let first = true;
     window.fetch = async (...args) => {
+      const hold = first && String(args[0]) === "/api/status";
+      if (hold) first = false;
       const res = await realFetch(...args);
-      if (slow && String(args[0]) === "/api/status") { slow = false; await sleep(400); }
+      if (hold) { fetched(); await gate; }
       return res;
     };
     const old = refreshStatus(); // gets the status before the list exists
-    await sleep(100);
+    await gotOld;
     const { data } = await api("POST", "/api/sources", { name: "Later" });
     await refreshStatus();
     out.before = String(!!document.querySelector(row(data.id)));
+    release();
     await old;
     out.after = String(!!document.querySelector(row(data.id)));
 `, "", 5*time.Second)
@@ -784,18 +792,24 @@ func TestBrowserBlocklistEditDuringSave(t *testing.T) {
 	out := e.run(`
     click('.tab[data-tab="blocklists"]');
     await sleep(200);
+    // The save's response is held until the test has made its edit.
     const realFetch = window.fetch;
+    let release, sent;
+    const gate = new Promise((r) => { release = r; });
+    const saving = new Promise((r) => { sent = r; });
     window.fetch = async (...args) => {
+      const put = String(args[0]) === "/api/blocklists" && args[1] && args[1].method === "PUT";
       const res = await realFetch(...args);
-      if (String(args[0]) === "/api/blocklists" && args[1] && args[1].method === "PUT") await sleep(300);
+      if (put) { sent(); await gate; }
       return res;
     };
     const boxes = () => $$("#bl-rows input[type=checkbox]");
     boxes()[0].click();
-    click("#bl-save");
-    await sleep(100);
+    const save = saveBlocklists(false);
+    await saving;
     boxes()[1].click();
-    await sleep(500);
+    release();
+    await save;
     out.box = String(boxes()[1].checked);
     out.dirty = String(!document.querySelector('.tab[data-tab="blocklists"] .dirty').hidden);
     out.msg = text("#bl-msg");
