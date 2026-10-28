@@ -297,16 +297,21 @@ func (u *webUI) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	loginFreeFailures  = 5           // failed logins a client may make before a lockout
-	globalFreeFailures = 50          // failed logins from all clients before a lockout
-	maxLoginLockout    = time.Minute // longest wait between attempts
-	maxLoginClients    = 10000       // clients whose failures are remembered
+	loginFreeFailures  = 5                   // failed logins a client may make before a lockout
+	globalFreeFailures = 50                  // failed logins from all clients before a lockout
+	maxLoginLockout    = time.Minute         // longest wait between attempts
+	maxLoginClients    = 10000               // clients whose failures are remembered
+	loginFailureMemory = 15 * time.Minute    // quiet time after which failures are forgotten
+	knownClientMemory  = 30 * 24 * time.Hour // how long a successful login exempts a client
+	maxKnownClients    = 1000                // clients remembered for a successful login
 )
 
 // failCount counts failed logins in a row. After free failures, logins are
 // refused for 1s, doubling with each further failure up to maxLoginLockout.
+// The count starts over after loginFailureMemory without failures.
 type failCount struct {
 	failures int
+	last     time.Time // last failure
 	until    time.Time
 }
 
@@ -318,6 +323,10 @@ func (f *failCount) wait(now time.Time) time.Duration {
 }
 
 func (f *failCount) fail(now time.Time, free int) {
+	if now.Sub(f.last) > loginFailureMemory {
+		f.failures = 0
+	}
+	f.last = now
 	f.failures++
 	if n := f.failures - free; n >= 0 {
 		f.until = now.Add(min(time.Second<<min(n, 6), maxLoginLockout))
@@ -326,11 +335,14 @@ func (f *failCount) fail(now time.Time, free int) {
 
 // loginLimiter slows down password guessing. Each client has its own count,
 // so one guessing client does not lock out the others; a looser count over
-// all clients stops guesses spread across many addresses.
+// all clients stops guesses spread across many addresses. Clients that
+// logged in recently are exempt from the global count, so an attacker
+// cannot use it to keep the admin out.
 type loginLimiter struct {
 	mu      sync.Mutex
 	global  failCount
 	clients map[string]*failCount
+	known   map[string]time.Time // last successful login per client
 }
 
 // try runs check unless client or everyone is locked out, and records the
@@ -344,12 +356,17 @@ func (l *loginLimiter) try(now time.Time, client string, check func() bool) (ok 
 	if c != nil {
 		retry = c.wait(now)
 	}
-	if retry = max(retry, l.global.wait(now)); retry > 0 {
+	if !l.isKnown(now, client) {
+		retry = max(retry, l.global.wait(now))
+	}
+	if retry > 0 {
 		return false, retry
 	}
 	if check() {
+		// The global count is not reset: one login does not end an attack
+		// from elsewhere. It decays instead (see failCount).
 		delete(l.clients, client)
-		l.global = failCount{}
+		l.addKnown(now, client)
 		return true, 0
 	}
 	if c == nil {
@@ -358,6 +375,32 @@ func (l *loginLimiter) try(now time.Time, client string, check func() bool) (ok 
 	c.fail(now, loginFreeFailures)
 	l.global.fail(now, globalFreeFailures)
 	return false, 0
+}
+
+func (l *loginLimiter) isKnown(now time.Time, client string) bool {
+	t, ok := l.known[client]
+	return ok && now.Sub(t) <= knownClientMemory
+}
+
+// addKnown remembers a successful login from client. When the table is full
+// it forgets expired entries; if none have expired, client is not added
+// (only logins with the password get here, so this does not happen in
+// practice).
+func (l *loginLimiter) addKnown(now time.Time, client string) {
+	if l.known == nil {
+		l.known = make(map[string]time.Time)
+	}
+	if _, ok := l.known[client]; !ok && len(l.known) >= maxKnownClients {
+		for k, t := range l.known {
+			if now.Sub(t) > knownClientMemory {
+				delete(l.known, k)
+			}
+		}
+		if len(l.known) >= maxKnownClients {
+			return
+		}
+	}
+	l.known[client] = now
 }
 
 // newClient starts a count for client. When the table is full it first

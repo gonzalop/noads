@@ -798,6 +798,61 @@ func TestLoginLimiterGlobal(t *testing.T) {
 	}
 }
 
+// TestLoginLimiterKnownClient checks that an attacker who keeps the global
+// count locked cannot keep out a client that logged in before.
+func TestLoginLimiterKnownClient(t *testing.T) {
+	var l loginLimiter
+	now := time.Unix(1000, 0)
+	bad := func() bool { return false }
+	good := func() bool { return true }
+
+	if ok, _ := l.try(now, "admin", good); !ok {
+		t.Fatal("first login failed")
+	}
+	for i := range globalFreeFailures {
+		l.try(now, strconv.Itoa(i), bad)
+	}
+	// One wrong guess a minute, from a new address each time, keeps the
+	// global count locked for a whole day.
+	for i := range 24 * 60 {
+		now = now.Add(time.Minute)
+		l.try(now, "attacker"+strconv.Itoa(i), bad)
+		if _, retry := l.try(now, "stranger", good); retry == 0 {
+			t.Fatalf("minute %d: an unknown client got past the global lockout", i)
+		}
+		if ok, _ := l.try(now, "admin", good); !ok {
+			t.Fatalf("minute %d: known client locked out", i)
+		}
+	}
+	// The exemption expires.
+	now = now.Add(knownClientMemory + time.Minute)
+	for i := range globalFreeFailures {
+		l.try(now, "late"+strconv.Itoa(i), bad)
+	}
+	if _, retry := l.try(now, "admin", good); retry == 0 {
+		t.Error("known client still exempt after knownClientMemory")
+	}
+}
+
+func TestLoginLimiterForgetsOldFailures(t *testing.T) {
+	var l loginLimiter
+	now := time.Unix(1000, 0)
+	bad := func() bool { return false }
+	for i := range globalFreeFailures - 1 {
+		l.try(now, strconv.Itoa(i), bad)
+	}
+	for range loginFreeFailures - 1 {
+		l.try(now, "a", bad)
+	}
+	// After a quiet period, the next failures start a new count.
+	now = now.Add(loginFailureMemory + time.Second)
+	l.try(now, "a", bad)
+	l.try(now, "b", bad)
+	if _, retry := l.try(now, "a", func() bool { return true }); retry != 0 {
+		t.Errorf("retry = %v; old failures should have been forgotten", retry)
+	}
+}
+
 func TestLoginLimiterTableFull(t *testing.T) {
 	var l loginLimiter
 	now := time.Unix(1000, 0)

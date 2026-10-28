@@ -206,7 +206,7 @@ The UI reads and writes files in the blocklist directory, so it must be the one 
 
 Password authentication is optional. If configured, visiting the web UI presents a login prompt and protects all API endpoints using an `HttpOnly`, `SameSite=Lax` session cookie.
 
-Failed logins are logged with the client address. After 5 failures in a row from one client, that client's logins are refused for 1 second, doubling with each further failure up to 1 minute; a correct password resets the count. After 50 failures in a row from all clients together, every login waits the same way, which stops guesses spread over many addresses. The client address is the connection's, or the last `X-Forwarded-For` entry when the connection comes from loopback (a reverse proxy on the same machine).
+Failed logins are logged with the client address. After 5 failures in a row from one client, that client's logins are refused for 1 second, doubling with each further failure up to 1 minute; a correct password resets the count. After 50 failures from all clients together, logins from addresses that have not logged in successfully in the last 30 days wait the same way, which stops guesses spread over many addresses without letting them lock you out. Failures are forgotten after 15 minutes without one. The client address is the connection's, or the last `X-Forwarded-For` entry when the connection comes from loopback (a reverse proxy on the same machine).
 
 The password is read at startup from the first source that is present:
 1. **Systemd credential**: `$CREDENTIALS_DIRECTORY/noads_password` (set via `LoadCredential=noads_password:/path/to/secret` or `SetCredential=noads_password:...` in your systemd service override).
