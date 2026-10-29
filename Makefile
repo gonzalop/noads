@@ -31,6 +31,23 @@ test-browser:
 builder:
 	@(cd cmd/builder && go build -ldflags "$(LDFLAGS)")
 
+COREDNS_VERSION ?= $(shell go list -m -f '{{.Version}}' github.com/coredns/coredns 2>/dev/null || awk '/github.com\/coredns\/coredns/ {print $$2; exit}' go.mod)
+COREDNS_PLUGIN_CFG ?= contrib/docker/plugin.cfg
+
+.PHONY: coredns
+coredns:
+	@echo "Building CoreDNS $(COREDNS_VERSION) with noads..."
+	@TMPDIR=$$(mktemp -d) && \
+	trap 'rm -rf "$$TMPDIR"' EXIT && \
+	git clone --depth 1 --branch $(COREDNS_VERSION) https://github.com/coredns/coredns.git "$$TMPDIR/coredns" && \
+	cd "$$TMPDIR/coredns" && \
+	go mod edit -replace github.com/gonzalop/noads="$(CURDIR)" && \
+	cp "$(CURDIR)/$(COREDNS_PLUGIN_CFG)" plugin.cfg && \
+	go generate coredns.go && \
+	go get github.com/gonzalop/noads && \
+	CGO_ENABLED=0 go build -ldflags="-s -w" -o "$(CURDIR)/coredns" && \
+	echo "CoreDNS built at $(CURDIR)/coredns"
+
 CONTAINER_CMD ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null || echo podman)
 CONTAINER_IMAGE ?= noads
 CONTAINER_TAG ?= $(CONTAINER_IMAGE):$(VERSION)
@@ -57,7 +74,7 @@ dist:
 
 .PHONY: clean
 clean:
-	@rm -vf cmd/builder/builder cover.out
+	@rm -vf cmd/builder/builder cover.out coredns
 	@rm -rf $(DIST)
 
 .PHONY: benchmark

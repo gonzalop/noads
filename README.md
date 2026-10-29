@@ -163,7 +163,15 @@ The container's default Corefile configures:
 
 ## Configuration
 
-To use `noads`, you need to add it to the `plugin.cfg` file in the CoreDNS source code, and then recompile CoreDNS.
+To compile CoreDNS with `noads`, simply run:
+
+```sh
+make coredns
+```
+
+This automatically fetches the CoreDNS version declared in `go.mod`, applies the slim [`contrib/docker/plugin.cfg`](contrib/docker/plugin.cfg), and builds `./coredns`.
+
+Alternatively, to add `noads` to an existing CoreDNS source checkout:
 
 1.  Add `noads:github.com/gonzalop/noads` to `plugin.cfg`, just before `cache:cache` (plugins run in the order of that file). After `cache`, blocked answers stay cached, so pauses and unblocks take a while to apply; after `forward`, `noads` never runs.
 2.  Run `go generate` to regenerate the plugin list.
