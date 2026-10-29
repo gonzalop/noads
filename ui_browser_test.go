@@ -904,6 +904,8 @@ func TestBrowserQueries(t *testing.T) {
 	want(t, out, "off", "false|true")
 
 	e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6) // q0-q5 from 192.168.1.1 and .2
+	// Only the counts below: writing may have saved the previous hour's.
+	os.RemoveAll(filepath.Join(e.na.qlog.dir, "sum"))
 	now := time.Now()
 	s := newHourSum(now.Truncate(time.Hour))
 	for range 30 {
