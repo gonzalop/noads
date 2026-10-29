@@ -1277,9 +1277,181 @@ async function copyText(text) {
   return ok;
 }
 
-// --- pages (Config | Recently blocked) ---
+// --- queries ---
 
-const PAGES = ["config", "recent"];
+const RANGES = ["1h", "24h", "7d", "30d"];
+let statsRange = "24h";
+try { if (RANGES.includes(localStorage.getItem("noads-range"))) statsRange = localStorage.getItem("noads-range"); } catch (e) { /* storage unavailable */ }
+let statsData = null;
+let statsSeq = 0;
+
+const fmt = (n) => n.toLocaleString();
+
+async function refreshStats() {
+  const seq = ++statsSeq;
+  const { ok, data } = await api("GET", "/api/stats?range=" + statsRange);
+  if (seq !== statsSeq || !ok || !data) return; // a newer request, or keep what is shown
+  statsData = data;
+  renderStats();
+}
+
+function setRange(r) {
+  statsRange = r;
+  try { localStorage.setItem("noads-range", r); } catch (e) { /* storage unavailable */ }
+  for (const b of document.querySelectorAll("#stats-range button")) b.setAttribute("aria-pressed", String(b.dataset.range === r));
+  refreshStats();
+}
+
+for (const b of document.querySelectorAll("#stats-range button")) {
+  b.addEventListener("click", () => setRange(b.dataset.range));
+  b.setAttribute("aria-pressed", String(b.dataset.range === statsRange));
+}
+
+function renderStats() {
+  const d = statsData;
+  $("stats-off").hidden = d.enabled;
+  $("stats-body").hidden = !d.enabled;
+  if (!d.enabled) return;
+  $("st-total").textContent = fmt(d.total);
+  $("st-blocked").textContent = fmt(d.total_blocked);
+  $("st-share").textContent = d.total ? (100 * d.total_blocked / d.total).toFixed(1) + " %" : "–";
+  renderTop($("st-domains"), d.top_domains, true);
+  renderTop($("st-top-blocked"), d.top_blocked, true);
+  renderTop($("st-clients"), d.top_clients, false);
+  let note = "Top lists count whole hours. History is kept for " + span(d.keep) + ".";
+  if (d.dropped) note += " " + fmt(d.dropped) + " queries were left out of the log since CoreDNS started, because its writer fell behind.";
+  $("st-note").textContent = note;
+  renderChart();
+}
+
+function renderTop(tbody, rows, check) {
+  tbody.replaceChildren();
+  if (!rows || !rows.length) {
+    const td = document.createElement("td");
+    td.className = "muted";
+    td.textContent = "None yet";
+    tbody.append(document.createElement("tr"));
+    tbody.lastChild.append(td);
+    return;
+  }
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    name.className = "name";
+    name.title = r.name;
+    if (check) {
+      const a = document.createElement("span");
+      a.className = "link";
+      a.textContent = r.name;
+      a.addEventListener("click", () => checkDomain(r.name));
+      name.append(a);
+    } else {
+      name.textContent = r.name;
+      if (r.note) {
+        const n = document.createElement("span");
+        n.className = "muted";
+        n.textContent = " " + r.note;
+        name.append(n);
+        name.title += " " + r.note;
+      }
+    }
+    const n = document.createElement("td");
+    n.className = "n";
+    n.textContent = fmt(r.count);
+    tr.append(name, n);
+    tbody.append(tr);
+  }
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+// niceMax rounds up to 1, 2 or 5 times a power of ten.
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+function bucketLabel(t, step) {
+  if (step >= 86400 / 2) return t.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + clock(t);
+  if (step >= 3600) return t.toLocaleDateString([], { weekday: "short", day: "numeric" }) + " " + clock(t);
+  return clock(t);
+}
+
+// renderChart draws queries per bucket as stacked bars, blocked at the
+// bottom so its share is easy to compare.
+function renderChart() {
+  const box = $("st-chart");
+  const d = statsData;
+  const W = box.clientWidth, H = box.clientHeight;
+  if (!W || !d || !d.enabled) return;
+  const left = 44, bottom = 20, top = 6;
+  const n = d.queries.length;
+  const plotW = W - left, plotH = H - bottom - top;
+  const max = niceMax(Math.max(...d.queries));
+  const slot = plotW / n;
+  const barW = Math.max(1, slot * 0.72);
+  const y = (v) => top + plotH - (v / max) * plotH;
+  const start = new Date(d.start).getTime();
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}` });
+
+  for (const f of [0, 0.5, 1]) {
+    const v = max * f;
+    svg.append(svgEl("line", { class: "grid", x1: left, x2: W, y1: y(v), y2: y(v) }));
+    const t = svgEl("text", { class: "axis", x: left - 6, y: y(v) + 4, "text-anchor": "end" });
+    t.textContent = fmt(v);
+    svg.append(t);
+  }
+  for (const i of [0, Math.floor(n / 2), n - 1]) {
+    const t = svgEl("text", { class: "axis", x: left + slot * (i + 0.5), y: H - 4, "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle" });
+    t.textContent = bucketLabel(new Date(start + i * d.step * 1000), d.step);
+    svg.append(t);
+  }
+  const hover = svgEl("rect", { class: "hover", y: top, height: plotH, width: slot, visibility: "hidden" });
+  svg.append(hover);
+  for (let i = 0; i < n; i++) {
+    const q = d.queries[i], b = d.blocked[i];
+    if (!q) continue;
+    const x = left + slot * i + (slot - barW) / 2;
+    const yb = y(b), yq = y(q);
+    // A 2px gap between the segments when there is room for it.
+    const gap = b && q > b && yb - yq > 3 ? 2 : 0;
+    if (b) svg.append(svgEl("rect", { x, y: yb, width: barW, height: top + plotH - yb, fill: "var(--series-2)" }));
+    if (q > b) svg.append(svgEl("rect", { x, y: yq, width: barW, height: Math.max(0, yb - yq - gap), fill: "var(--series-1)" }));
+  }
+  const tip = document.createElement("div");
+  tip.className = "tip";
+  tip.hidden = true;
+  svg.addEventListener("mousemove", (e) => {
+    const r = svg.getBoundingClientRect();
+    const i = Math.floor((e.clientX - r.left - left) / slot);
+    if (i < 0 || i >= n) { hover.setAttribute("visibility", "hidden"); tip.hidden = true; return; }
+    hover.setAttribute("x", left + slot * i);
+    hover.setAttribute("visibility", "visible");
+    const from = new Date(start + i * d.step * 1000), to = new Date(from.getTime() + d.step * 1000);
+    const q = d.queries[i], b = d.blocked[i];
+    tip.textContent = `${bucketLabel(from, d.step)}–${clock(to)} · ${fmt(q)} queries · ${fmt(b)} blocked` + (q ? ` (${(100 * b / q).toFixed(1)} %)` : "");
+    tip.hidden = false;
+    const x = left + slot * (i + 0.5);
+    tip.style.left = Math.min(Math.max(0, x - tip.offsetWidth / 2), W - tip.offsetWidth) + "px";
+  });
+  svg.addEventListener("mouseleave", () => { hover.setAttribute("visibility", "hidden"); tip.hidden = true; });
+  box.setAttribute("aria-label", `Queries per ${span(d.step)}: ${fmt(d.total)} in total, ${fmt(d.total_blocked)} blocked`);
+  box.replaceChildren(svg, tip);
+}
+
+window.addEventListener("resize", () => { if (currentPage === "queries" && statsData) renderChart(); });
+
+// --- pages (Config | Recently blocked | Queries) ---
+
+const PAGES = ["config", "recent", "queries"];
+let appStarted = false;
 let currentPage = "config";
 let unseen = 0; // blocks that arrived while Recently blocked was not shown
 
@@ -1292,6 +1464,7 @@ function showPage(name) {
     unseen = 0;
     $("unseen").hidden = true;
   }
+  if (name === "queries" && appStarted) refreshStats();
   try { localStorage.setItem("noads-page", name); } catch (e) { /* storage unavailable */ }
 }
 
@@ -1391,11 +1564,11 @@ function tick() {
   if (document.hidden || (authRequired && !authenticated)) return;
   refreshStatus();
   refreshRecent();
+  if (currentPage === "queries") refreshStats();
 }
 
 document.addEventListener("visibilitychange", tick);
 
-let appStarted = false;
 function startApp() {
   $("app-view").hidden = false;
   $("header-controls").hidden = false;
@@ -1409,6 +1582,7 @@ function startApp() {
   loadBlocklists();
   // Status first, so recent rows can show source names.
   refreshStatus().finally(refreshRecent);
+  if (currentPage === "queries") refreshStats();
   setInterval(tick, 5000);
 }
 

@@ -31,6 +31,13 @@ var (
 		Help:      "Counter of blocked requests for a type other than A/AAAA, answered with no records (NODATA). Named refused for compatibility.",
 	}, []string{"qclass", "qtype"})
 
+	queryLogDropped = prometheus.NewCounter(prometheus.CounterOpts{
+		Namespace: plugin.Namespace,
+		Subsystem: "noads",
+		Name:      "querylog_dropped_total",
+		Help:      "Counter of queries left out of the query log because its writer fell behind.",
+	})
+
 	reloadTimestamp = prometheus.NewGauge(prometheus.GaugeOpts{
 		Namespace: plugin.Namespace,
 		Subsystem: "noads",
@@ -49,6 +56,7 @@ func registerMetrics(c *caddy.Controller) error {
 		m.MustRegister(blockedRequests)
 		m.MustRegister(refusedRequests)
 		m.MustRegister(reloadTimestamp)
+		m.MustRegister(queryLogDropped)
 		m.MustRegister(buildCollector{})
 	})
 	return nil

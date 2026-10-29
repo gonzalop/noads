@@ -91,6 +91,17 @@ func setup(c *caddy.Controller) error {
 		})
 	}
 
+	if l := na.qlog; l != nil {
+		l.dir = filepath.Join(dir, "querylog")
+		// Like the UI: on a Corefile reload the old writer stops before the
+		// new one starts, so they never write the same hour's summary.
+		stops = append(stops, func() { l.stop() })
+		c.OnStartup(l.start)
+		c.OnRestart(l.stop)
+		c.OnFinalShutdown(l.stop)
+		c.OnRestartFailed(l.start)
+	}
+
 	if na.uiAddr != "" {
 		na.recent = newRecentLog(recentSize)
 		u := newWebUI(na, dir)
@@ -147,7 +158,8 @@ func (s *startedSet) stopAll() {
 // noads [/absolute/path/to/load] [log]
 // noads [log] [/absolute/path/to/load]
 //
-// Block properties: reload <duration>, ui [address], ttl <duration|seconds>.
+// Block properties: reload <duration>, ui [address], ttl <duration|seconds>,
+// querylog [keep].
 func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 	na := &NoAds{ttl: defaultTTL}
 	dir := defaultDir
@@ -211,6 +223,19 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 				return c.ArgErr()
 			}
 			na.ttl = ttl
+		case "querylog":
+			keep := defaultQueryLogKeep
+			if c.NextArg() {
+				k, err := parseKeep(c.Val())
+				if err != nil {
+					return c.Err(err.Error())
+				}
+				keep = k
+			}
+			if c.NextArg() {
+				return c.ArgErr()
+			}
+			na.qlog = newQueryLog(keep)
 		default:
 			return c.Errf("unknown property '%s'", c.Val())
 		}

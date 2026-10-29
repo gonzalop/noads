@@ -34,6 +34,7 @@ type NoAds struct {
 	reloadEvery  time.Duration
 	lastCheck    atomic.Int64 // unix nanoseconds of the last reload check
 	recent       *recentLog   // recently blocked queries; nil without the UI
+	qlog         *queryLog    // nil without querylog
 }
 
 // Name implements the plugin.Handler interface.
@@ -44,11 +45,34 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 	if r == nil || len(r.Question) == 0 {
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
-	name := r.Question[0].Name
 	client := dnsClient(w.RemoteAddr())
+	if na.qlog == nil {
+		return na.serve(ctx, w, r, client, nil)
+	}
+	start := time.Now()
+	qw := &queryWriter{ResponseWriter: w}
+	code, err := na.serve(ctx, qw, r, client, qw)
+	rcode := code
+	if qw.wrote {
+		rcode = qw.rcode
+	}
+	q := r.Question[0]
+	na.qlog.add(queryEntry{
+		at: start.UnixNano(), dur: time.Since(start), name: q.Name, qtype: q.Qtype,
+		client: client, rcode: rcode, result: qw.result, by: qw.by, via: qw.via,
+	})
+	return code, err
+}
+
+// serve answers r. qw, if not nil, is told why the answer was given.
+func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, client netip.Addr, qw *queryWriter) (int, error) {
+	name := r.Question[0].Name
 	if isSignalName(name) && !na.allowed(name, client) {
 		if na.verbose {
 			log.Infof("Answering NXDOMAIN for %q from client at %v", name, w.RemoteAddr())
+		}
+		if qw != nil {
+			qw.result = resSignal
 		}
 		m := &dns.Msg{}
 		m.SetRcode(r, dns.RcodeNameError)
@@ -59,6 +83,9 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return na.block(w, r, by, "")
 	}
 	if na.allowed(name, client) {
+		if qw != nil {
+			qw.result = resAllowed
+		}
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	return plugin.NextOrFailure(na.Name(), na.next, ctx, &cnameWriter{ResponseWriter: w, na: na, req: r, client: client}, r)
@@ -85,6 +112,12 @@ func (na *NoAds) block(w dns.ResponseWriter, r *dns.Msg, by *source, via string)
 	blockedRequests.WithLabelValues(by.id).Inc()
 	by.blocked.Add(1)
 	na.totalBlocked.Add(1)
+	if qw, ok := w.(*queryWriter); ok {
+		qw.result, qw.by, qw.via = resBlocked, by.id, via
+		if via != "" {
+			qw.result = resCNAME
+		}
+	}
 	if na.recent != nil {
 		na.recent.add(name, via, r.Question[0].Qtype, w.RemoteAddr(), by.id)
 	}

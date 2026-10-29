@@ -1,0 +1,395 @@
+package noads
+
+import (
+	"bufio"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coredns/coredns/plugin/pkg/dnstest"
+	"github.com/coredns/coredns/plugin/test"
+	"github.com/miekg/dns"
+)
+
+func TestServeDNSQueryLog(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("ads.example\n*.tracker.example\n"), 0644)
+	os.WriteFile(filepath.Join(dir, allowFile), []byte("ok.example\n"), 0644)
+	na := newTestNoAds(t, dir)
+	na.qlog = newQueryLog(time.Hour)
+
+	tests := []struct {
+		name, upstream string // upstream: CNAME target the next plugin answers with
+		qtype          uint16
+		result         queryResult
+		by, via        string
+		rcode          int
+	}{
+		{name: "www.example.", upstream: "cdn.example.", qtype: dns.TypeA, result: resForwarded},
+		{name: "ADS.example.", qtype: dns.TypeA, result: resBlocked, by: "lists"},
+		{name: "ads.example.", qtype: dns.TypeMX, result: resBlocked, by: "lists"},
+		{name: "m.shop.example.", upstream: "x.tracker.example.", qtype: dns.TypeA, result: resCNAME, by: "lists", via: "x.tracker.example."},
+		{name: "ok.example.", upstream: "cdn.example.", qtype: dns.TypeA, result: resAllowed},
+		{name: "use-application-dns.net.", qtype: dns.TypeA, result: resSignal, rcode: dns.RcodeNameError},
+	}
+	for _, tc := range tests {
+		na.AddPlugin(cnameUpstream(tc.upstream))
+		req := &dns.Msg{}
+		req.SetQuestion(tc.name, tc.qtype)
+		na.ServeDNS(context.Background(), dnstest.NewRecorder(&test.ResponseWriter{}), req)
+		var e queryEntry
+		select {
+		case e = <-na.qlog.ch:
+		default:
+			t.Fatalf("%s: nothing logged", tc.name)
+		}
+		if e.name != tc.name || e.qtype != tc.qtype || e.result != tc.result || e.by != tc.by || e.via != tc.via || e.rcode != tc.rcode {
+			t.Errorf("%s: logged %+v, want result %v by %q via %q rcode %d", tc.name, e, tc.result, tc.by, tc.via, tc.rcode)
+		}
+		if !e.client.IsValid() || e.at == 0 {
+			t.Errorf("%s: logged %+v, want a client and a time", tc.name, e)
+		}
+	}
+}
+
+func TestQueryLogDrops(t *testing.T) {
+	l := newQueryLog(time.Hour)
+	for range queryLogQueue + 3 {
+		l.add(queryEntry{name: "a."})
+	}
+	if got := l.dropped.Load(); got != 3 {
+		t.Errorf("dropped %d, want 3", got)
+	}
+}
+
+// readSegments returns the lines of every log file in dir, oldest first.
+func readSegments(t *testing.T, dir string) []map[string]any {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(dir, "*"+segmentExt))
+	var out []map[string]any
+	for _, f := range files {
+		fh, err := os.Open(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zr, err := gzip.NewReader(fh)
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		sc := bufio.NewScanner(zr)
+		for sc.Scan() {
+			var m map[string]any
+			if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
+				t.Fatalf("%s: line %q: %v", f, sc.Text(), err)
+			}
+			out = append(out, m)
+		}
+		if err := sc.Err(); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		fh.Close()
+	}
+	return out
+}
+
+// startLog starts a query log in a new directory, stopped at the end of
+// the test.
+func startLog(t *testing.T) *queryLog {
+	t.Helper()
+	l := newQueryLog(24 * time.Hour)
+	l.dir = filepath.Join(t.TempDir(), "querylog")
+	l.start()
+	t.Cleanup(func() { l.stop() })
+	return l
+}
+
+func TestQueryLogWrite(t *testing.T) {
+	l := startLog(t)
+	now := time.Now()
+	client := netip.MustParseAddr("192.168.1.40")
+	l.add(queryEntry{at: now.UnixNano(), dur: 1500 * time.Microsecond, name: "WWW.Example.", qtype: dns.TypeA, client: client})
+	l.add(queryEntry{at: now.UnixNano(), name: "ads.example.", qtype: dns.TypeAAAA, client: client, result: resBlocked, by: "lists"})
+	l.add(queryEntry{at: now.UnixNano(), name: "m.shop.example.", qtype: 65280, rcode: 99, result: resCNAME, by: "social", via: "x.Tracker.example."})
+	l.add(queryEntry{at: now.UnixNano(), name: "q\"uote\\.example.", qtype: dns.TypeA})
+	l.stop()
+
+	lines := readSegments(t, l.dir)
+	if len(lines) != 4 {
+		t.Fatalf("%d lines, want 4: %v", len(lines), lines)
+	}
+	first := lines[0]
+	for k, want := range map[string]any{"client": "192.168.1.40", "name": "www.example", "type": "A", "rcode": "NOERROR", "result": "forwarded", "ms": 1.5} {
+		if first[k] != want {
+			t.Errorf("first line %s = %v, want %v", k, first[k], want)
+		}
+	}
+	if _, ok := first["source"]; ok {
+		t.Errorf("first line has a source: %v", first)
+	}
+	if ts, _ := first["time"].(string); !strings.HasSuffix(ts, "Z") {
+		t.Errorf("time %q, want UTC", ts)
+	}
+	third := lines[2]
+	for k, want := range map[string]any{"client": "", "type": "TYPE65280", "rcode": 99.0, "result": "cname", "source": "social", "via": "x.tracker.example"} {
+		if third[k] != want {
+			t.Errorf("third line %s = %v, want %v", k, third[k], want)
+		}
+	}
+	if lines[3]["name"] != `q"uote\.example` {
+		t.Errorf("name %v, want it unescaped", lines[3]["name"])
+	}
+
+	s, err := l.loadSum(now.Truncate(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := now.Minute()
+	if s.Minutes[m] != [2]int64{4, 2} {
+		t.Errorf("minute %d = %v, want 4 queries, 2 blocked", m, s.Minutes[m])
+	}
+	if s.Clients["192.168.1.40"] != 2 || s.Blocked["ads.example"] != 1 || s.Sources["social"] != 1 || s.Domains["www.example"] != 1 {
+		t.Errorf("summary %+v", s)
+	}
+
+	// A restart in the same hour carries on with the saved counts.
+	l.start()
+	l.add(queryEntry{at: now.UnixNano(), name: "www.example.", qtype: dns.TypeA})
+	l.stop()
+	s, _ = l.loadSum(now.Truncate(time.Hour))
+	if s.Minutes[m][0] != 5 || s.Domains["www.example"] != 2 {
+		t.Errorf("after restart: minute %v, www %d; want 5 queries, www 2", s.Minutes[m], s.Domains["www.example"])
+	}
+	if n := len(readSegments(t, l.dir)); n != 5 {
+		t.Errorf("after restart: %d lines, want 5", n)
+	}
+}
+
+func TestQueryLogRotates(t *testing.T) {
+	l := startLog(t)
+	h := time.Now().Truncate(time.Hour)
+	l.add(queryEntry{at: h.Add(-time.Minute).UnixNano(), name: "late.example."}) // queued before the hour changed
+	l.add(queryEntry{at: h.Add(time.Hour + time.Minute).UnixNano(), name: "a.example."})
+	l.add(queryEntry{at: h.Add(time.Hour + 2*time.Minute).UnixNano(), name: "b.example.", result: resBlocked, by: "lists"})
+	l.stop()
+
+	files, _ := filepath.Glob(filepath.Join(l.dir, "*"+segmentExt))
+	if len(files) != 2 {
+		t.Errorf("files %v, want one per hour", files)
+	}
+	old, err := l.loadSum(h)
+	if err != nil || old.Minutes[0][0] != 1 {
+		t.Errorf("first hour %+v (%v), want the late query in its first minute", old, err)
+	}
+	next, err := l.loadSum(h.Add(time.Hour))
+	if err != nil || next.Minutes[1] != [2]int64{1, 0} || next.Minutes[2] != [2]int64{1, 1} {
+		t.Errorf("second hour %+v (%v)", next, err)
+	}
+}
+
+func TestQueryLogCleanup(t *testing.T) {
+	l := newQueryLog(48 * time.Hour)
+	l.dir = t.TempDir()
+	os.Mkdir(filepath.Join(l.dir, "sum"), 0o750)
+	now := time.Date(2026, 10, 29, 12, 30, 0, 0, time.UTC)
+	files := map[string]bool{ // name: kept
+		"2026-10-27T10-59-59Z.jsonl.gz":   false,
+		"2026-10-27T11-05-00Z-1.jsonl.gz": false, // up to 12:05, before the cutoff (12:30)
+		"2026-10-27T11-45-00Z.jsonl.gz":   true,  // may hold queries up to 12:45
+		"2026-10-29T12-00-00Z.jsonl.gz":   true,
+		"sum/2026-10-27T10Z.json":         false,
+		"sum/2026-10-27T11Z.json":         false,
+		"sum/2026-10-27T12Z.json":         true,
+		"notes.txt":                       true,
+	}
+	for f := range files {
+		os.WriteFile(filepath.Join(l.dir, f), nil, 0o640)
+	}
+	l.cleanup(now)
+	for f, kept := range files {
+		_, err := os.Stat(filepath.Join(l.dir, f))
+		if (err == nil) != kept {
+			t.Errorf("%s: kept %v, want %v", f, err == nil, kept)
+		}
+	}
+}
+
+func TestSumCapsKeys(t *testing.T) {
+	s := newHourSum(time.Time{})
+	for i := range sumMaxKeys + 10 {
+		s.count(time.Time{}, string(rune('a'+i%26))+strings.Repeat("x", i/26), "", false, "")
+	}
+	s.count(time.Time{}, "a", "", false, "")
+	if len(s.Domains) != sumMaxKeys || s.Domains["a"] != 2 || s.Minutes[0][0] != sumMaxKeys+11 {
+		t.Errorf("%d domains, a %d, minute %d", len(s.Domains), s.Domains["a"], s.Minutes[0][0])
+	}
+}
+
+func TestQueryLogStats(t *testing.T) {
+	l := newQueryLog(30 * 24 * time.Hour)
+	l.dir = t.TempDir()
+	os.Mkdir(filepath.Join(l.dir, "sum"), 0o750)
+	loc := time.FixedZone("test", 2*3600)
+	now := time.Date(2026, 10, 29, 14, 20, 0, 0, loc)
+	cur := now.Truncate(time.Hour)
+
+	prev := newHourSum(cur.Add(-time.Hour))
+	prev.Minutes[30] = [2]int64{10, 4} // 13:30
+	prev.Domains = map[string]int64{"a.example": 7, "b.example": 3}
+	prev.Blocked = map[string]int64{"b.example": 3}
+	prev.Clients = map[string]int64{"192.168.1.40": 10}
+	l.mu.Lock()
+	l.cur = prev
+	l.mu.Unlock()
+	l.saveCur()
+	old := newHourSum(cur.Add(-48 * time.Hour))
+	old.Minutes[0] = [2]int64{100, 0}
+	l.mu.Lock()
+	l.cur = old
+	l.mu.Unlock()
+	l.saveCur()
+
+	l.mu.Lock()
+	l.cur = newHourSum(cur)
+	l.cur.count(now, "a.example", "192.168.1.41", false, "")
+	l.cur.count(now, "c.example", "192.168.1.41", true, "lists")
+	l.mu.Unlock()
+
+	st, ok := l.stats("24h", now)
+	if !ok {
+		t.Fatal("24h not accepted")
+	}
+	if len(st.Queries) != 96 || st.Step != 900 {
+		t.Fatalf("%d buckets of %d s, want 96 of 900", len(st.Queries), st.Step)
+	}
+	if want := time.Date(2026, 10, 28, 14, 30, 0, 0, loc); !st.Start.Equal(want) {
+		t.Errorf("start %v, want %v", st.Start, want)
+	}
+	if st.Queries[92] != 10 || st.Blocked[92] != 4 || st.Queries[95] != 2 || st.Blocked[95] != 1 {
+		t.Errorf("last buckets %v / %v", st.Queries[92:], st.Blocked[92:])
+	}
+	if st.Total != 12 || st.TotalBlocked != 5 {
+		t.Errorf("totals %d / %d, want 12 / 5 (the hour two days ago is out of range)", st.Total, st.TotalBlocked)
+	}
+	if len(st.TopDomains) != 3 || st.TopDomains[0] != (countEntry{Name: "a.example", Count: 8}) {
+		t.Errorf("top domains %v", st.TopDomains)
+	}
+	if len(st.Sources) != 1 || st.Sources[0].Name != "lists" {
+		t.Errorf("sources %v", st.Sources)
+	}
+
+	// Cached: a new query shows up only after the range's ttl.
+	l.mu.Lock()
+	l.cur.count(now, "a.example", "", false, "")
+	l.mu.Unlock()
+	if st, _ := l.stats("24h", now.Add(time.Second)); st.Total != 12 {
+		t.Errorf("total %d, want the cached 12", st.Total)
+	}
+	if st, _ := l.stats("24h", now.Add(time.Minute)); st.Total != 13 {
+		t.Errorf("total %d, want 13 after the cache expired", st.Total)
+	}
+	if st, _ := l.stats("30d", now); st.Total != 113 || len(st.Queries) != 60 {
+		t.Errorf("30d: total %d in %d buckets, want 113 in 60", st.Total, len(st.Queries))
+	}
+	if _, ok := l.stats("2h", now); ok {
+		t.Error("2h accepted")
+	}
+}
+
+func TestUIStats(t *testing.T) {
+	u, h := newTestUI(t)
+	var off statsResponse
+	if err := json.Unmarshal(do(h, "GET", "/api/stats", "").Body.Bytes(), &off); err != nil || off.Enabled {
+		t.Fatalf("without querylog: %+v (%v), want enabled false", off, err)
+	}
+
+	u.na.qlog = newQueryLog(time.Hour)
+	u.na.qlog.dir = t.TempDir()
+	now := time.Now()
+	u.na.qlog.cur = newHourSum(now.Truncate(time.Hour))
+	u.na.qlog.cur.count(now, "a.example", "192.168.1.40", false, "")
+	sc, _ := parseClients([]string{"192.168.1.40 # tablet", "10.0.0.0/8 # lan"}, false)
+	u.na.src.get(firstListID).scope.Store(sc)
+
+	if w := do(h, "GET", "/api/stats?range=2h", ""); w.Code != 400 {
+		t.Errorf("range 2h: %d, want 400", w.Code)
+	}
+	var st statsResponse
+	json.Unmarshal(do(h, "GET", "/api/stats?range=1h", "").Body.Bytes(), &st)
+	if !st.Enabled || st.Total != 1 || len(st.TopClients) != 1 || st.TopClients[0].Note != "tablet" {
+		t.Errorf("stats %+v", st)
+	}
+}
+
+func TestParseKeep(t *testing.T) {
+	for in, want := range map[string]time.Duration{"14d": 14 * 24 * time.Hour, "36h": 36 * time.Hour, "1h": time.Hour} {
+		if got, err := parseKeep(in); err != nil || got != want {
+			t.Errorf("%s: %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"30m", "d", "-1d", "x", "5"} {
+		if _, err := parseKeep(in); err == nil {
+			t.Errorf("%s: no error", in)
+		}
+	}
+}
+
+// The cost of logging on the DNS path: compare with BenchmarkServeDNS.
+func benchServeDNS(b *testing.B, withLog bool) {
+	dir := b.TempDir()
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("ads.example\n*.tracker.example\n"), 0644)
+	na := &NoAds{}
+	na.loadSettings(dir)
+	na.FromDir(dir)
+	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	if withLog {
+		na.qlog = newQueryLog(time.Hour)
+		na.qlog.dir = filepath.Join(dir, "querylog")
+		na.qlog.start()
+		defer na.qlog.stop()
+	}
+	names := []string{"www.example.", "ads.example.", "img.cdn.example.", "x.tracker.example."}
+	reqs := make([]*dns.Msg, len(names))
+	for i, n := range names {
+		reqs[i] = new(dns.Msg).SetQuestion(n, dns.TypeA)
+	}
+	w := &test.ResponseWriter{}
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		na.ServeDNS(context.Background(), w, reqs[i%len(reqs)])
+	}
+	if withLog {
+		b.ReportMetric(float64(na.qlog.dropped.Load()), "dropped")
+	}
+}
+
+func BenchmarkServeDNS(b *testing.B)         { benchServeDNS(b, false) }
+func BenchmarkServeDNSQueryLog(b *testing.B) { benchServeDNS(b, true) }
+
+// The writer's cost per query: formatting, compressing and counting.
+// At 20 queries a second, 20 × this is the CPU it takes.
+func BenchmarkQueryLogRecord(b *testing.B) {
+	l := newQueryLog(time.Hour)
+	l.dir = b.TempDir()
+	w := &logWriter{l: l}
+	now := time.Now()
+	w.startHour(now.Truncate(time.Hour))
+	defer w.closeSegment()
+	names := make([]string, 500)
+	for i := range names {
+		names[i] = "host" + strings.Repeat("x", i%20) + ".example" + string(rune('a'+i%26)) + ".com."
+	}
+	client := netip.MustParseAddr("192.168.1.40")
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		w.record(queryEntry{at: now.UnixNano(), dur: time.Millisecond, name: names[i%len(names)], qtype: dns.TypeA, client: client, result: queryResult(i % 3)})
+		if i%100 == 0 {
+			w.flush()
+		}
+	}
+}

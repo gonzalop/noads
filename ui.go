@@ -494,6 +494,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /api/check", u.requireAuth(u.handleCheck))
 	mux.HandleFunc("GET /api/recent", u.requireAuth(u.handleRecent))
 	mux.HandleFunc("POST /api/recent/clear", u.requireAuth(u.handleClearRecent))
+	mux.HandleFunc("GET /api/stats", u.requireAuth(u.handleStats))
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
 }
@@ -1237,6 +1238,34 @@ func (l *recentLog) since(after uint64) ([]recentEntry, uint64, uint64) {
 		out = append(out, e)
 	}
 	return out, l.seq, l.clearID
+}
+
+// --- query stats ---
+
+// handleStats returns query counts over ?range= (1h, 24h, 7d or 30d,
+// default 24h) from the query log, with enabled false when it is off.
+func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
+	if u.na.qlog == nil {
+		writeJSON(w, http.StatusOK, statsResponse{})
+		return
+	}
+	rng := r.URL.Query().Get("range")
+	if rng == "" {
+		rng = "24h"
+	}
+	st, ok := u.na.qlog.stats(rng, time.Now())
+	if !ok {
+		writeError(w, http.StatusBadRequest, "range must be 1h, 24h, 7d or 30d")
+		return
+	}
+	notes := u.na.clientNotes()
+	clients := make([]countEntry, len(st.TopClients)) // st is shared with the cache
+	for i, c := range st.TopClients {
+		c.Note = notes[c.Name]
+		clients[i] = c
+	}
+	st.TopClients = clients
+	writeJSON(w, http.StatusOK, st)
 }
 
 // --- helpers ---

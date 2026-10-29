@@ -9,12 +9,14 @@
   --bg: #f6f7f9; --card: #fff; --fg: #1d2129; --muted: #5f6673; --line: #e2e5ea;
   --accent: #2f6fde; --accent-fg: #fff; --ok: #1f8a4c; --warn: #b26a00; --bad: #c62f2f;
   --ok-bg: #e6f4ec; --warn-bg: #fdf1dc; --bad-bg: #fbe8e8;
+  --series-1: #2a78d6; --series-2: #eb6834; /* chart: resolved, blocked */
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14161a; --card: #1d2026; --fg: #e6e8eb; --muted: #9aa1ad; --line: #2e323a;
     --accent: #5b8ff0; --accent-fg: #0d1117; --ok: #4cc27f; --warn: #e3a33b; --bad: #f06c6c;
     --ok-bg: #173324; --warn-bg: #3a2c12; --bad-bg: #3a1a1a;
+    --series-1: #3987e5; --series-2: #d95926;
   }
 }
 * { box-sizing: border-box; }
@@ -151,6 +153,26 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
   #recent-table .icon-btn { opacity: 0; }
   #recent-table tr:hover .icon-btn, #recent-table .icon-btn:focus-visible, #recent-table .icon-btn.done { opacity: 1; }
 }
+/* Queries */
+#stats-range button { padding: 3px 10px; font-size: 13px; }
+#stats-range button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.tile { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.legend { display: flex; gap: 16px; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.chart { position: relative; height: 200px; }
+.chart svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .axis { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .hover { fill: var(--fg); opacity: .06; }
+.chart .tip { position: absolute; top: 0; pointer-events: none; padding: 6px 9px; border-radius: 6px; font-size: 12px; white-space: nowrap;
+  background: var(--card); border: 1px solid var(--line); box-shadow: 0 4px 14px rgb(0 0 0 / .12); }
+.tops { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 16px; }
+.tops h3 { font-size: 13px; margin: 0 0 4px; color: var(--muted); }
+.tops td { padding: 4px 6px; }
+.tops td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tops td.n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .scroll { max-height: 520px; overflow: auto; overflow-anchor: none; /* app.js keeps the view in place */ }
 @media (max-width: 560px) { .hide-sm { display: none; } header > .row { width: 100%; } }
 </style>
@@ -277,6 +299,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
   <nav class="tabs pages" role="tablist" aria-label="Page">
     <button class="ptab" role="tab" data-page="config">Config</button>
     <button class="ptab" role="tab" data-page="recent">Recently blocked<span id="unseen" class="unseen" hidden></span></button>
+    <button class="ptab" role="tab" data-page="queries">Queries</button>
   </nav>
 
   <div class="page" data-page="config">
@@ -355,6 +378,33 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         </table>
       </div>
       <p id="recent-empty" class="small muted">Nothing blocked since CoreDNS started.</p>
+    </section>
+  </div>
+
+  <div class="page" data-page="queries">
+    <section>
+      <div class="row" style="justify-content:space-between;margin-bottom:12px">
+        <h2 style="margin:0">Queries</h2>
+        <div class="row" id="stats-range" role="group" aria-label="Time range">
+          <button data-range="1h">1 h</button><button data-range="24h">24 h</button><button data-range="7d">7 days</button><button data-range="30d">30 days</button>
+        </div>
+      </div>
+      <p id="stats-off" class="small muted" hidden>The query log is off. Add <code>querylog</code> to the <code>noads</code> block of the Corefile to turn it on.</p>
+      <div id="stats-body" hidden>
+        <div class="tiles">
+          <div class="tile"><div class="small muted">Queries</div><div class="v" id="st-total">–</div></div>
+          <div class="tile"><div class="small muted">Blocked</div><div class="v" id="st-blocked">–</div></div>
+          <div class="tile"><div class="small muted">Blocked share</div><div class="v" id="st-share">–</div></div>
+        </div>
+        <div class="legend"><span><span class="swatch" style="background:var(--series-1)"></span>Resolved</span><span><span class="swatch" style="background:var(--series-2)"></span>Blocked</span></div>
+        <div class="chart" id="st-chart" role="img"></div>
+        <div class="tops">
+          <div><h3>Top domains</h3><table><tbody id="st-domains"></tbody></table></div>
+          <div><h3>Top blocked</h3><table><tbody id="st-top-blocked"></tbody></table></div>
+          <div><h3>Top clients</h3><table><tbody id="st-clients"></tbody></table></div>
+        </div>
+        <p id="st-note" class="small muted" style="margin:12px 0 0"></p>
+      </div>
     </section>
   </div>
   </div>

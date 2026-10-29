@@ -1,0 +1,655 @@
+package noads
+
+import (
+	"bufio"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/miekg/dns"
+)
+
+// The query log records every query noads sees: one JSON line per query in
+// gzip files under <dir>/querylog (a new file every hour), and per-hour
+// summaries (queries and blocks per minute, top domains, blocked domains
+// and clients) in <dir>/querylog/sum, which the Queries tab reads.
+//
+// ServeDNS only puts an entry on a buffered channel and never waits: if the
+// writer falls behind, entries are dropped and counted. The writer
+// compresses as it goes and flushes every few seconds without fsync, so a
+// slow disk sees a small write now and then, and a crash loses at most the
+// last few seconds.
+
+const (
+	queryLogQueue       = 16384 // entries waiting for the writer
+	queryLogFlush       = 5 * time.Second
+	queryLogSaveSum     = 5 * time.Minute // how often the current hour's summary is saved
+	defaultQueryLogKeep = 14 * 24 * time.Hour
+
+	sumMaxKeys = 20000 // distinct domains, blocked domains or clients counted per hour
+	sumKeepTop = 100   // entries of each list kept in a saved summary
+	statsTop   = 15    // entries of each list in a stats response
+
+	segmentLayout = "2006-01-02T15-04-05Z" // UTC time of the first entry
+	sumLayout     = "2006-01-02T15Z"       // UTC hour
+	segmentExt    = ".jsonl.gz"
+)
+
+type queryResult uint8
+
+const (
+	resForwarded queryResult = iota // passed on to the next plugin
+	resAllowed                      // passed on because the allowlist has it
+	resBlocked                      // blocked by name
+	resCNAME                        // blocked because a CNAME in the answer is
+	resSignal                       // NXDOMAIN for a DoH or Private Relay signal name
+)
+
+var resultNames = [...]string{"forwarded", "allowed", "blocked", "cname", "signal"}
+
+func (r queryResult) String() string { return resultNames[r] }
+
+func (r queryResult) blocked() bool { return r == resBlocked || r == resCNAME }
+
+// queryEntry is one logged query. ServeDNS fills it and the writer
+// formats it, so the DNS path does no formatting.
+type queryEntry struct {
+	at     int64 // unix nanoseconds when the query arrived
+	dur    time.Duration
+	name   string
+	by     string // id of the source that blocked it
+	via    string // CNAME target that was blocked
+	client netip.Addr
+	qtype  uint16
+	rcode  int
+	result queryResult
+}
+
+// queryWriter records the rcode of the answer and, through block, why
+// it was given.
+type queryWriter struct {
+	dns.ResponseWriter
+	wrote   bool
+	rcode   int
+	result  queryResult
+	by, via string
+}
+
+func (qw *queryWriter) WriteMsg(m *dns.Msg) error {
+	if !qw.wrote {
+		qw.wrote, qw.rcode = true, m.Rcode
+	}
+	return qw.ResponseWriter.WriteMsg(m)
+}
+
+func (qw *queryWriter) Write(b []byte) (int, error) {
+	if !qw.wrote && len(b) >= 4 {
+		qw.wrote, qw.rcode = true, int(b[3]&0xf)
+	}
+	return qw.ResponseWriter.Write(b)
+}
+
+type queryLog struct {
+	dir     string // <data dir>/querylog
+	keep    time.Duration
+	ch      chan queryEntry
+	dropped atomic.Int64 // since CoreDNS started
+
+	mu   sync.Mutex // guards cur, quit and done
+	cur  *hourSum   // the hour being counted; nil while stopped
+	quit chan struct{}
+	done chan struct{}
+
+	statsMu sync.Mutex // one stats computation at a time, and cache
+	cache   map[string]cachedStats
+}
+
+type cachedStats struct {
+	at   time.Time
+	resp statsResponse
+}
+
+func newQueryLog(keep time.Duration) *queryLog {
+	return &queryLog{keep: keep, ch: make(chan queryEntry, queryLogQueue), cache: map[string]cachedStats{}}
+}
+
+// add queues e for the writer, or drops it if the queue is full.
+func (l *queryLog) add(e queryEntry) {
+	select {
+	case l.ch <- e:
+	default:
+		l.dropped.Add(1)
+		queryLogDropped.Inc()
+	}
+}
+
+// start starts the writer. A directory that cannot be created leaves the
+// log off (queries are then dropped and counted) rather than stop CoreDNS.
+func (l *queryLog) start() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.quit != nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Join(l.dir, "sum"), 0o750); err != nil {
+		log.Errorf("Query log not started: %v", err)
+		return nil
+	}
+	l.quit, l.done = make(chan struct{}), make(chan struct{})
+	w := &logWriter{l: l}
+	go w.run(l.quit, l.done)
+	return nil
+}
+
+// stop writes out what is queued, closes the file and saves the summary.
+func (l *queryLog) stop() error {
+	l.mu.Lock()
+	quit, done := l.quit, l.done
+	l.quit, l.done = nil, nil
+	l.mu.Unlock()
+	if quit != nil {
+		close(quit)
+		<-done
+	}
+	return nil
+}
+
+// logWriter is the state of the writer goroutine.
+type logWriter struct {
+	l       *queryLog
+	f       *os.File
+	bw      *bufio.Writer
+	gz      *gzip.Writer
+	line    []byte
+	hour    time.Time // hour of l.cur
+	retryAt time.Time // after a write error, when to open a file again
+}
+
+func (w *logWriter) run(quit, done chan struct{}) {
+	defer close(done)
+	w.startHour(time.Now().Truncate(time.Hour))
+	w.l.cleanup(time.Now())
+	flush := time.NewTicker(queryLogFlush)
+	defer flush.Stop()
+	save := time.NewTicker(queryLogSaveSum)
+	defer save.Stop()
+	for {
+		select {
+		case e := <-w.l.ch:
+			w.record(e)
+		case <-flush.C:
+			w.flush()
+		case <-save.C:
+			w.l.saveCur()
+		case <-quit:
+			for n := len(w.l.ch); n > 0; n-- {
+				w.record(<-w.l.ch)
+			}
+			w.closeSegment()
+			w.l.saveCur()
+			w.l.mu.Lock()
+			w.l.cur = nil
+			w.l.mu.Unlock()
+			return
+		}
+	}
+}
+
+// startHour makes h the hour being counted, continuing its saved summary
+// if CoreDNS restarted during it.
+func (w *logWriter) startHour(h time.Time) {
+	s, err := w.l.loadSum(h)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Warningf("Query log: %v", err)
+		}
+		s = newHourSum(h)
+	}
+	w.hour = h
+	w.l.mu.Lock()
+	w.l.cur = s
+	w.l.mu.Unlock()
+}
+
+func (w *logWriter) record(e queryEntry) {
+	t := time.Unix(0, e.at)
+	if h := t.Truncate(time.Hour); h.After(w.hour) {
+		// An hour per file, so old ones can be deleted and searches can
+		// skip the hours they do not need.
+		w.closeSegment()
+		w.l.saveCur()
+		w.startHour(h)
+		w.l.cleanup(t)
+	}
+	name := strings.ToLower(strings.TrimSuffix(e.name, "."))
+	if name == "" {
+		name = "."
+	}
+	client := ""
+	if e.client.IsValid() {
+		client = e.client.String()
+	}
+	w.l.mu.Lock()
+	w.l.cur.count(t, name, client, e.result.blocked(), e.by)
+	w.l.mu.Unlock()
+
+	if w.gz == nil && !w.open(t) {
+		return
+	}
+	w.line = appendEntry(w.line[:0], t, name, client, e)
+	if _, err := w.gz.Write(w.line); err != nil {
+		w.fail(err)
+	}
+}
+
+// open starts a new file for entries from t on.
+func (w *logWriter) open(t time.Time) bool {
+	if t.Before(w.retryAt) {
+		return false
+	}
+	base := filepath.Join(w.l.dir, t.UTC().Format(segmentLayout))
+	path := base + segmentExt
+	var f *os.File
+	var err error
+	// Two files in the same second only happen around a Corefile reload.
+	for i := 1; i <= 10; i++ {
+		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+		path = fmt.Sprintf("%s-%d%s", base, i, segmentExt)
+	}
+	if err != nil {
+		w.fail(err)
+		return false
+	}
+	w.f = f
+	w.bw = bufio.NewWriterSize(f, 32<<10)
+	w.gz, _ = gzip.NewWriterLevel(w.bw, gzip.BestSpeed)
+	return true
+}
+
+// fail logs a write error, drops the file and waits a minute before
+// opening another, so a full disk does not log an error per query.
+func (w *logWriter) fail(err error) {
+	log.Errorf("Query log: %v", err)
+	if w.f != nil {
+		w.f.Close()
+	}
+	w.f, w.bw, w.gz = nil, nil, nil
+	w.retryAt = time.Now().Add(time.Minute)
+}
+
+func (w *logWriter) flush() {
+	if w.gz == nil {
+		return
+	}
+	if err := w.gz.Flush(); err != nil {
+		w.fail(err)
+		return
+	}
+	if err := w.bw.Flush(); err != nil {
+		w.fail(err)
+	}
+}
+
+func (w *logWriter) closeSegment() {
+	if w.gz == nil {
+		return
+	}
+	err := w.gz.Close()
+	if err == nil {
+		err = w.bw.Flush()
+	}
+	if cerr := w.f.Close(); err == nil {
+		err = cerr
+	}
+	w.f, w.bw, w.gz = nil, nil, nil
+	if err != nil {
+		log.Errorf("Query log: %v", err)
+	}
+}
+
+// appendEntry appends e as a JSON line.
+func appendEntry(b []byte, t time.Time, name, client string, e queryEntry) []byte {
+	b = append(b, `{"time":"`...)
+	b = t.UTC().AppendFormat(b, "2006-01-02T15:04:05.000Z")
+	b = append(b, `","client":`...)
+	b = appendJSONString(b, client)
+	b = append(b, `,"name":`...)
+	b = appendJSONString(b, name)
+	b = append(b, `,"type":`...)
+	if s, ok := dns.TypeToString[e.qtype]; ok {
+		b = appendJSONString(b, s)
+	} else {
+		b = appendJSONString(b, "TYPE"+strconv.Itoa(int(e.qtype)))
+	}
+	b = append(b, `,"rcode":`...)
+	if s, ok := dns.RcodeToString[e.rcode]; ok {
+		b = appendJSONString(b, s)
+	} else {
+		b = strconv.AppendInt(b, int64(e.rcode), 10)
+	}
+	b = append(b, `,"result":"`...)
+	b = append(b, e.result.String()...)
+	b = append(b, '"')
+	if e.by != "" {
+		b = append(b, `,"source":`...)
+		b = appendJSONString(b, e.by)
+	}
+	if e.via != "" {
+		b = append(b, `,"via":`...)
+		b = appendJSONString(b, strings.ToLower(strings.TrimSuffix(e.via, ".")))
+	}
+	b = append(b, `,"ms":`...)
+	b = strconv.AppendFloat(b, float64(e.dur.Microseconds())/1000, 'f', 1, 64)
+	return append(b, "}\n"...)
+}
+
+// appendJSONString appends s as a JSON string. DNS names come escaped by
+// the dns package, so this only needs the JSON escapes.
+func appendJSONString(b []byte, s string) []byte {
+	const hex = "0123456789abcdef"
+	b = append(b, '"')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '"' || c == '\\':
+			b = append(b, '\\', c)
+		case c < 0x20 || c >= 0x7f:
+			b = append(b, '\\', 'u', '0', '0', hex[c>>4], hex[c&0xf])
+		default:
+			b = append(b, c)
+		}
+	}
+	return append(b, '"')
+}
+
+// --- summaries ---
+
+// hourSum counts the queries of one hour.
+type hourSum struct {
+	Hour    time.Time        `json:"hour"`
+	Minutes [60][2]int64     `json:"minutes"` // queries and blocked queries, per minute
+	Sources map[string]int64 `json:"sources"` // blocked queries per source
+	Domains map[string]int64 `json:"domains"`
+	Blocked map[string]int64 `json:"blocked"`
+	Clients map[string]int64 `json:"clients"`
+}
+
+func newHourSum(h time.Time) *hourSum {
+	s := &hourSum{Hour: h}
+	s.init()
+	return s
+}
+
+func (s *hourSum) init() {
+	for _, m := range []*map[string]int64{&s.Sources, &s.Domains, &s.Blocked, &s.Clients} {
+		if *m == nil {
+			*m = map[string]int64{}
+		}
+	}
+}
+
+func (s *hourSum) count(t time.Time, name, client string, blocked bool, by string) {
+	m := min(max(int(t.Sub(s.Hour)/time.Minute), 0), 59)
+	s.Minutes[m][0]++
+	bump(s.Domains, name)
+	if client != "" {
+		bump(s.Clients, client)
+	}
+	if blocked {
+		s.Minutes[m][1]++
+		bump(s.Blocked, name)
+		bump(s.Sources, by)
+	}
+}
+
+// bump counts k, unless m is full: a client asking for random names must
+// not make the summary grow without bound.
+func bump(m map[string]int64, k string) {
+	if _, ok := m[k]; ok || len(m) < sumMaxKeys {
+		m[k]++
+	}
+}
+
+func (l *queryLog) sumPath(h time.Time) string {
+	return filepath.Join(l.dir, "sum", h.UTC().Format(sumLayout)+".json")
+}
+
+func (l *queryLog) loadSum(h time.Time) (*hourSum, error) {
+	data, err := os.ReadFile(l.sumPath(h))
+	if err != nil {
+		return nil, err
+	}
+	s := &hourSum{}
+	if err := json.Unmarshal(data, s); err != nil {
+		return nil, fmt.Errorf("%s: %w", l.sumPath(h), err)
+	}
+	s.Hour = h
+	s.init()
+	return s, nil
+}
+
+// saveCur saves the current hour's summary, keeping the top of each list.
+func (l *queryLog) saveCur() {
+	l.mu.Lock()
+	if l.cur == nil {
+		l.mu.Unlock()
+		return
+	}
+	s := hourSum{
+		Hour:    l.cur.Hour,
+		Minutes: l.cur.Minutes,
+		Sources: topMap(l.cur.Sources, sumKeepTop),
+		Domains: topMap(l.cur.Domains, sumKeepTop),
+		Blocked: topMap(l.cur.Blocked, sumKeepTop),
+		Clients: topMap(l.cur.Clients, sumKeepTop),
+	}
+	l.mu.Unlock()
+	data, err := json.Marshal(&s)
+	if err == nil {
+		err = writeFileAtomic(l.sumPath(s.Hour), data)
+	}
+	if err != nil {
+		log.Errorf("Query log: saving summary: %v", err)
+	}
+}
+
+func topMap(m map[string]int64, n int) map[string]int64 {
+	if len(m) <= n {
+		return maps.Clone(m)
+	}
+	out := make(map[string]int64, n)
+	for _, e := range top(m, n) {
+		out[e.Name] = e.Count
+	}
+	return out
+}
+
+type countEntry struct {
+	Name  string `json:"name"`
+	Count int64  `json:"count"`
+	Note  string `json:"note,omitempty"` // a client's note from the client scopes
+}
+
+// top returns the n largest counts, largest first, ties by name.
+func top(m map[string]int64, n int) []countEntry {
+	out := make([]countEntry, 0, len(m))
+	for k, v := range m {
+		out = append(out, countEntry{Name: k, Count: v})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Name < out[j].Name
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+// cleanup deletes files older than keep. A file holds up to an hour from
+// the time in its name.
+func (l *queryLog) cleanup(now time.Time) {
+	cutoff := now.Add(-l.keep - time.Hour)
+	remove := func(dir, layout string) {
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return
+		}
+		for _, e := range ents {
+			name := e.Name()
+			if len(name) < len(layout) {
+				continue
+			}
+			t, err := time.Parse(layout, name[:len(layout)])
+			if err != nil || !t.Before(cutoff) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				log.Warningf("Query log: %v", err)
+			}
+		}
+	}
+	remove(l.dir, segmentLayout)
+	remove(filepath.Join(l.dir, "sum"), sumLayout)
+}
+
+// --- stats ---
+
+type statsRange struct {
+	span, step, ttl time.Duration
+}
+
+var statsRanges = map[string]statsRange{
+	"1h":  {time.Hour, time.Minute, 10 * time.Second},
+	"24h": {24 * time.Hour, 15 * time.Minute, 30 * time.Second},
+	"7d":  {7 * 24 * time.Hour, 2 * time.Hour, time.Minute},
+	"30d": {30 * 24 * time.Hour, 12 * time.Hour, time.Minute},
+}
+
+type statsResponse struct {
+	Enabled bool      `json:"enabled"`
+	Start   time.Time `json:"start"`
+	Step    int64     `json:"step"` // seconds per bucket
+	Queries []int64   `json:"queries"`
+	Blocked []int64   `json:"blocked"`
+	Total   int64     `json:"total"`
+	// TotalBlocked counts the blocked queries.
+	TotalBlocked int64        `json:"total_blocked"`
+	TopDomains   []countEntry `json:"top_domains"`
+	TopBlocked   []countEntry `json:"top_blocked"`
+	TopClients   []countEntry `json:"top_clients"`
+	Sources      []countEntry `json:"sources"` // blocked queries per source
+	Dropped      int64        `json:"dropped"` // entries dropped since CoreDNS started
+	Keep         int64        `json:"keep"`    // seconds of history kept
+}
+
+// stats sums the hours of range rng ("1h", "24h", "7d" or "30d") up to now.
+// Buckets are aligned to the local clock. The top lists count whole hours,
+// so the first one in the range may add some queries from before it.
+func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
+	r, ok := statsRanges[rng]
+	if !ok {
+		return statsResponse{}, false
+	}
+	l.statsMu.Lock()
+	defer l.statsMu.Unlock()
+	if c, ok := l.cache[rng]; ok && now.Sub(c.at) < r.ttl && !now.Before(c.at) {
+		c.resp.Dropped = l.dropped.Load()
+		return c.resp, true
+	}
+
+	_, off := now.Zone()
+	offset := time.Duration(off) * time.Second
+	end := now.Add(offset).Truncate(r.step).Add(r.step).Add(-offset)
+	start := end.Add(-r.span)
+	n := int(r.span / r.step)
+	resp := statsResponse{
+		Enabled: true,
+		Start:   start,
+		Step:    int64(r.step / time.Second),
+		Queries: make([]int64, n),
+		Blocked: make([]int64, n),
+		Keep:    int64(l.keep / time.Second),
+	}
+	acc := newHourSum(time.Time{})
+	add := func(s *hourSum) {
+		for m, c := range s.Minutes {
+			t := s.Hour.Add(time.Duration(m) * time.Minute)
+			if t.Before(start) || !t.Before(end) {
+				continue
+			}
+			i := int(t.Sub(start) / r.step)
+			resp.Queries[i] += c[0]
+			resp.Blocked[i] += c[1]
+		}
+		for _, p := range [][2]map[string]int64{{acc.Domains, s.Domains}, {acc.Blocked, s.Blocked}, {acc.Clients, s.Clients}, {acc.Sources, s.Sources}} {
+			for k, v := range p[1] {
+				p[0][k] += v
+			}
+		}
+	}
+	for h := start.Truncate(time.Hour); h.Before(end) && !h.After(now); h = h.Add(time.Hour) {
+		l.mu.Lock()
+		if l.cur != nil && l.cur.Hour.Equal(h) {
+			add(l.cur)
+			l.mu.Unlock()
+			continue
+		}
+		l.mu.Unlock()
+		if s, err := l.loadSum(h); err == nil {
+			add(s)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			log.Warningf("Query log: %v", err)
+		}
+	}
+	for i := range resp.Queries {
+		resp.Total += resp.Queries[i]
+		resp.TotalBlocked += resp.Blocked[i]
+	}
+	resp.TopDomains = top(acc.Domains, statsTop)
+	resp.TopBlocked = top(acc.Blocked, statsTop)
+	resp.TopClients = top(acc.Clients, statsTop)
+	resp.Sources = top(acc.Sources, statsTop)
+	resp.Dropped = l.dropped.Load()
+	l.cache[rng] = cachedStats{at: now, resp: resp}
+	return resp, true
+}
+
+// parseKeep reads how long to keep the query log: a Go duration or a
+// number of days ("14d"), at least an hour.
+func parseKeep(s string) (time.Duration, error) {
+	var d time.Duration
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 0 || n > 3650 {
+			return 0, fmt.Errorf("invalid querylog keep %q", s)
+		}
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		var err error
+		if d, err = time.ParseDuration(s); err != nil {
+			return 0, fmt.Errorf("invalid querylog keep %q: must be a duration or a number of days, such as 14d", s)
+		}
+	}
+	if d < time.Hour {
+		return 0, fmt.Errorf("invalid querylog keep %q: must be at least 1h", s)
+	}
+	return d, nil
+}

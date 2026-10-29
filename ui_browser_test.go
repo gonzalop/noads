@@ -893,3 +893,58 @@ func TestBrowserBlocklistEditDuringSave(t *testing.T) {
 		t.Errorf("blocklists.json should have only the first list off: %s %v", data, err)
 	}
 }
+
+func TestBrowserQueries(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    click('.ptab[data-page="queries"]');
+    await sleep(300);
+    out.off = document.getElementById("stats-off").hidden + "|" + document.getElementById("stats-body").hidden;
+`, "", 3*time.Second)
+	want(t, out, "off", "false|true")
+
+	e.na.qlog = newQueryLog(24 * time.Hour)
+	e.na.qlog.dir = t.TempDir()
+	now := time.Now()
+	s := newHourSum(now.Truncate(time.Hour))
+	for range 30 {
+		s.count(now, "www.example", "192.0.2.7", false, "")
+	}
+	for range 10 {
+		s.count(now, "ads.example.com", "192.0.2.8", true, "lists")
+	}
+	e.na.qlog.cur = s
+	sc, _ := parseClients([]string{"192.0.2.7 # tablet"}, false)
+	e.na.src.get(firstListID).scope.Store(sc)
+	out = e.run(`
+    out.tiles = $$(".tile .v").map((x) => x.textContent).join("|");
+    out.bars = $$("#st-chart rect[fill]").length;
+    out.domains = $$("#st-domains td.name").map((x) => x.textContent).join(",");
+    out.blocked = text("#st-top-blocked td.name");
+    out.clients = $$("#st-clients td.name").map((x) => x.textContent).join(",");
+    out.label = document.getElementById("st-chart").getAttribute("aria-label");
+    const svg = document.querySelector("#st-chart svg");
+    const r = svg.getBoundingClientRect();
+    svg.dispatchEvent(new MouseEvent("mousemove", { clientX: r.right - 2, clientY: r.top + 50 }));
+    out.tip = text("#st-chart .tip");
+    click('#stats-range [data-range="1h"]');
+    await sleep(300);
+    out.pressed = $$('#stats-range [aria-pressed="true"]').map((x) => x.dataset.range).join();
+    out.buckets = document.getElementById("st-chart").getAttribute("aria-label");
+    out.stored = localStorage.getItem("noads-range");
+    click("#st-top-blocked .link");
+    await sleep(400);
+    out.check = text("#check-msg");
+`, "#queries", 4*time.Second)
+	want(t, out, "tiles", "40|10|25.0 %")
+	want(t, out, "bars", "2")
+	want(t, out, "domains", "www.example,ads.example.com")
+	want(t, out, "blocked", "ads.example.com")
+	want(t, out, "clients", "192.0.2.7 tablet,192.0.2.8")
+	want(t, out, "label", "Queries per 15 min: 40 in total, 10 blocked")
+	want(t, out, "tip", "40 queries · 10 blocked (25.0 %)")
+	want(t, out, "pressed", "1h")
+	want(t, out, "buckets", "Queries per 1 min")
+	want(t, out, "stored", "1h")
+	want(t, out, "check", "ads.example.com")
+}

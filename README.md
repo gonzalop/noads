@@ -13,6 +13,7 @@
 -   **Per-client lists**: Any source can apply only to some clients, or to everyone except some, by IP address or subnet (for example, a "Social Media" list only for the kids' tablets).
 -   **Web Interface**: Optional local admin page to edit your lists, pause or turn off sources, rebuild and see recent blocks.
 -   **Binary Format**: Supports loading a pre-compiled binary blocklist for near-instant startup.
+-   **Query Log**: Optional log of every query on disk, with a Queries tab showing queries and blocks over time, top domains and top clients.
 -   **Metrics**: Prometheus metrics for blocked requests.
 -   **Weekly Rebuilds**: systemd units to rebuild the blocklist on a timer or on request.
 
@@ -175,6 +176,7 @@ In your `Corefile`, configure the plugin as follows:
         reload <duration>
         ui [address]
         ttl <duration|seconds>
+        querylog [keep]
     }
     # other plugins
 }
@@ -185,6 +187,23 @@ In your `Corefile`, configure the plugin as follows:
 -   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The files are reloaded only if `baddomains.bin`, `extra.domains`, `allow.domains` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. If not specified, they are only loaded at startup.
 -   `ui [address]` starts a web interface, by default on `127.0.0.1:8053`. See below.
 -   `ttl <duration|seconds>` is an optional parameter that specifies the TTL of blocked A and AAAA answers (e.g., `10`, `30s`, `1m`). Defaults to `10s`.
+-   `querylog [keep]` logs every query to `<dir>/querylog` and keeps it for `keep` (a duration such as `36h`, or days such as `30d`; default `14d`). See [Query log](#query-log).
+
+### Query log
+
+With `querylog`, every query `noads` sees is written as a JSON line to a gzip file in `<dir>/querylog`, a new file each hour, named by the UTC time of its first query (`2026-10-29T14-05-12Z.jsonl.gz`):
+
+```json
+{"time":"2026-10-29T14:05:12.345Z","client":"192.168.1.40","name":"metrics.shop.com","type":"A","rcode":"NOERROR","result":"cname","source":"lists","via":"shop.tracker.net","ms":0.1}
+```
+
+`result` is `forwarded`, `allowed` (passed on because `allow.domains` has it), `blocked`, `cname` (blocked through a CNAME, see `via`), or `signal` (the NXDOMAIN for the Firefox and iCloud Private Relay names). `source` is the source that blocked it and `ms` the time to answer. Read the files with `zcat` and `jq`; the file being written ends without a gzip trailer until its hour is over, which `zcat` reports at the end.
+
+`querylog/sum` holds a summary per hour (queries and blocks per minute, and the top 100 domains, blocked domains and clients), which the web interface's Queries tab reads. Files older than `keep` are deleted.
+
+The log is made for slow disks and small machines: answering a query only adds it to a queue, and a background writer compresses it and writes to disk every 5 seconds, without `fsync` (a crash loses the last few seconds). If the writer falls behind, queries are left out of the log rather than slowed down, and `coredns_noads_querylog_dropped_total` counts them. Since `noads` runs before `cache`, cached answers are logged too.
+
+The log records which device asked for which name, so treat `<dir>/querylog` as private: its files are only readable by the CoreDNS user and its group. Use `querylog` in one server block only, as with `ui`.
 
 ### Your own lists
 
@@ -197,7 +216,7 @@ Edits take effect at the next `reload` check, without a rebuild. Each source (th
 
 ### Web interface
 
-With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a Config tab (`#config`) and a Recently blocked tab (`#recent`). From it you can:
+With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a Config tab (`#config`), a Recently blocked tab (`#recent`) and a Queries tab (`#queries`). From it you can:
 
 -   see when the downloaded lists were built and loaded, and how the last build went (from `last-build.json`), in the Downloaded lists tab;
 -   create, rename and delete named lists, and edit them and `allow.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
@@ -207,6 +226,7 @@ With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a 
 -   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. A curated list of popular suggested blocklists (ads, security/threat feeds, content filters) can be browsed and added with one click. Custom URLs can also be checked and added; before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout, not from the CoreDNS machine itself or link-local addresses such as 169.254.169.254) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
 -   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
 -   check whether a domain is blocked, optionally for a given client, by which source, and why a list that has it does not apply (paused, off, not for this client, or not reloaded yet). Without a client, the check is for a client that no client scope names;
+-   with `querylog`, see queries and blocks over the last hour, day, 7 or 30 days, and the top domains, blocked domains and clients, in the Queries tab (`#queries`). Clients show the note given to their address in a client list. Click a domain to check it;
 -   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds. Repeats of the same domain from the same client, one after another and less than 5 minutes apart, fold into one row with a ×N count and every record type seen. Click a domain to check it for the client that asked, or copy it to paste into a list. Clear empties the list for everyone viewing it.
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
@@ -266,6 +286,7 @@ From 0.4.0: on first start, CoreDNS copies `extra.domains` into a named list cal
 -   `coredns_noads_blocked_count_total{source}`: The total number of blocked requests. `source` is `lists` for the downloaded lists, or the id of one of your named lists.
 -   `coredns_noads_refused_count_total{qclass,qtype}`: The total number of blocked names queried with a type other than A/AAAA (for example HTTPS, MX or TXT). They get an empty answer (NOERROR with no records); versions up to 0.10.0 refused them, hence the name.
 -   `coredns_noads_last_update_time_seconds`: Unix time of the last successful blocklist load.
+-   `coredns_noads_querylog_dropped_total`: Queries left out of the query log because its writer fell behind.
 
 From the builder's `last-build.json`, read on each scrape (missing if the builder has not run with `-status`):
 

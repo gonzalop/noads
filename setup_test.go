@@ -62,6 +62,21 @@ func TestSetup(t *testing.T) {
 		{true, `noads {
 			unknown
 		}`},
+		{false, `noads {
+			querylog
+		}`},
+		{false, `noads {
+			querylog 7d
+		}`},
+		{false, `noads {
+			querylog 36h
+		}`},
+		{true, `noads {
+			querylog 10m
+		}`},
+		{true, `noads {
+			querylog 7d 8d
+		}`},
 	}
 
 	for _, tt := range tests {

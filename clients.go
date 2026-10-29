@@ -140,3 +140,22 @@ func (na *NoAds) setClients(dir string, s *source, sc *clientScope) error {
 	}
 	return nil
 }
+
+// clientNotes maps the single addresses that client scopes name to their
+// notes, so pages can show "tablet" next to 192.168.1.40.
+func (na *NoAds) clientNotes() map[string]string {
+	notes := map[string]string{}
+	for _, s := range na.src.all() {
+		sc := s.scope.Load()
+		if sc == nil {
+			continue
+		}
+		for _, line := range sc.Clients {
+			addr, note, ok := strings.Cut(line, " # ")
+			if _, seen := notes[addr]; ok && !seen && !strings.Contains(addr, "/") {
+				notes[addr] = note
+			}
+		}
+	}
+	return notes
+}
