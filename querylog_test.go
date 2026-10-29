@@ -673,3 +673,121 @@ func TestQueryLogFileModes(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryLogExclude(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+	na.qlog = newQueryLog(time.Hour)
+	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	logged := func() bool {
+		req := new(dns.Msg).SetQuestion("www.example.", dns.TypeA)
+		na.ServeDNS(context.Background(), dnstest.NewRecorder(&test.ResponseWriter{}), req) // from 10.240.0.1
+		n := len(na.qlog.ch)
+		for len(na.qlog.ch) > 0 {
+			<-na.qlog.ch
+		}
+		return n == 1
+	}
+	sc, _ := parseClients([]string{"192.168.1.50 # guest"}, false)
+	na.qlog.exclude.Store(sc)
+	if !logged() {
+		t.Error("a client not on the list was not logged")
+	}
+	sc, _ = parseClients([]string{"10.240.0.0/16 # guests"}, false)
+	na.qlog.exclude.Store(sc)
+	if logged() {
+		t.Error("a client on the list was logged")
+	}
+	if notes := na.clientNotes(); len(notes) != 0 {
+		t.Errorf("notes %v, want none from a subnet", notes)
+	}
+
+	// Saved and read back after a restart.
+	na.saveSettings(dir)
+	fresh := &NoAds{qlog: newQueryLog(time.Hour)}
+	fresh.loadSettings(dir)
+	if got := fresh.qlog.exclude.Load(); got == nil || len(got.Clients) != 1 || got.Clients[0] != "10.240.0.0/16 # guests" {
+		t.Errorf("after a restart: %+v", got)
+	}
+}
+
+func TestQueryLogDeleteHistory(t *testing.T) {
+	l := startLog(t)
+	old := time.Now().Add(-2 * time.Hour)
+	os.WriteFile(filepath.Join(l.dir, old.UTC().Format(segmentLayout)+segmentExt), []byte("x"), 0o640)
+	os.WriteFile(l.sumPath(old.Truncate(time.Hour)), []byte("{}"), 0o640)
+	os.WriteFile(filepath.Join(l.dir, "sum", "notes.txt"), nil, 0o640) // not ours
+	now := time.Now()
+	for range 3 {
+		l.add(queryEntry{at: now.UnixNano(), name: "before.example."})
+	}
+	if st, _ := l.stats("1h", now); st.Total > 3 {
+		t.Fatalf("total %d", st.Total)
+	}
+
+	if err := l.deleteHistory(); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := l.stats("1h", now); st.Total != 0 {
+		t.Errorf("total %d right after deleting, want 0 (no cached stats)", st.Total)
+	}
+	l.add(queryEntry{at: time.Now().UnixNano(), name: "after.example."})
+	l.stop()
+
+	lines := readSegments(t, l.dir)
+	if len(lines) != 1 || lines[0]["name"] != "after.example" {
+		t.Errorf("lines %v, want only the query after deleting", lines)
+	}
+	sums, _ := filepath.Glob(filepath.Join(l.dir, "sum", "*"))
+	if len(sums) != 2 { // this hour's summary, saved on stop, and notes.txt
+		t.Errorf("summaries %v", sums)
+	}
+	s, _ := l.loadSum(time.Now().Truncate(time.Hour))
+	if s == nil || s.Domains["before.example"] != 0 || s.Domains["after.example"] != 1 {
+		t.Errorf("summary %+v, want only the query after deleting", s)
+	}
+
+	// With the writer stopped, the files are deleted directly.
+	if err := l.deleteHistory(); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(l.dir, "*"+segmentExt)); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+}
+
+func TestUIQueryLogSettings(t *testing.T) {
+	u, h := newTestUI(t)
+	for _, p := range []string{"/api/querylog/exclude", "/api/querylog/delete"} {
+		method := "POST"
+		if strings.HasSuffix(p, "exclude") {
+			method = "PUT"
+		}
+		if w := do(h, method, p, `{"clients":[]}`); w.Code != http.StatusConflict {
+			t.Errorf("%s without querylog: %d, want 409", p, w.Code)
+		}
+	}
+	u.na.qlog = newQueryLog(time.Hour)
+	u.na.qlog.dir = t.TempDir()
+	if w := do(h, "PUT", "/api/querylog/exclude", `{"clients":["not an ip"]}`); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("bad client: %d, want 422", w.Code)
+	}
+	if w := do(h, "PUT", "/api/querylog/exclude", `{"clients":["192.168.1.50 # guest", ""]}`); w.Code != 200 {
+		t.Fatalf("set: %d %s", w.Code, w.Body)
+	}
+	var st statsResponse
+	json.Unmarshal(do(h, "GET", "/api/stats?range=1h", "").Body.Bytes(), &st)
+	if len(st.Exclude) != 1 || st.Exclude[0] != "192.168.1.50 # guest" {
+		t.Errorf("exclude %v", st.Exclude)
+	}
+	if u.na.clientNotes()["192.168.1.50"] != "guest" {
+		t.Error("the note of a client not logged is not shown for its older queries")
+	}
+	do(h, "PUT", "/api/querylog/exclude", `{"clients":["  "]}`)
+	if u.na.qlog.exclude.Load() != nil {
+		t.Error("blank list did not clear it")
+	}
+	if w := do(h, "POST", "/api/querylog/delete", ""); w.Code != 200 {
+		t.Errorf("delete: %d %s", w.Code, w.Body)
+	}
+}

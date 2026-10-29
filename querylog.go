@@ -110,6 +110,10 @@ type queryLog struct {
 	// Turned off or paused from the web UI, and saved in sources.json.
 	off         atomic.Bool  // until turned on again
 	pausedUntil atomic.Int64 // unix nanoseconds; 0 when not paused
+	// exclude are the clients whose queries are not logged; nil for none.
+	exclude atomic.Pointer[clientScope]
+
+	clearCh chan chan error // asks the writer to delete the history
 
 	mu   sync.Mutex // guards cur, quit and done
 	cur  *hourSum   // the hour being counted; nil while stopped
@@ -171,7 +175,7 @@ type cachedStats struct {
 }
 
 func newQueryLog(keep time.Duration) *queryLog {
-	l := &queryLog{ch: make(chan queryEntry, queryLogQueue), cache: map[string]cachedStats{}}
+	l := &queryLog{ch: make(chan queryEntry, queryLogQueue), clearCh: make(chan chan error), cache: map[string]cachedStats{}}
 	l.keep.Store(int64(keep))
 	return l
 }
@@ -183,6 +187,15 @@ func (l *queryLog) logging() bool {
 	}
 	p := l.pausedUntil.Load()
 	return p == 0 || time.Now().UnixNano() >= p
+}
+
+// logs reports whether the queries of client are logged now.
+func (l *queryLog) logs(client netip.Addr) bool {
+	if !l.logging() {
+		return false
+	}
+	sc := l.exclude.Load()
+	return sc == nil || !sc.applies(client)
 }
 
 // pauseEnd returns when the pause ends, or the zero time if not paused.
@@ -262,6 +275,8 @@ func (w *logWriter) run(quit, done chan struct{}) {
 			w.flush()
 		case <-save.C:
 			w.l.saveCur()
+		case done := <-w.l.clearCh:
+			done <- w.clear()
 		case <-quit:
 			for n := len(w.l.ch); n > 0; n-- {
 				w.record(<-w.l.ch)
@@ -274,6 +289,75 @@ func (w *logWriter) run(quit, done chan struct{}) {
 			return
 		}
 	}
+}
+
+// clear deletes the history: the queued queries, the file being written,
+// every other file and the counts of the current hour.
+func (w *logWriter) clear() error {
+	for n := len(w.l.ch); n > 0; n-- {
+		<-w.l.ch
+	}
+	w.closeSegment()
+	err := w.l.removeAll()
+	w.l.mu.Lock()
+	w.l.cur = newHourSum(w.hour)
+	w.l.mu.Unlock()
+	return err
+}
+
+// deleteHistory deletes every logged query and summary. While the writer
+// runs, it does the deleting, so it does not go on writing to a deleted
+// file. Logging goes on afterwards.
+func (l *queryLog) deleteHistory() error {
+	l.life.Lock() // the writer neither starts nor stops meanwhile
+	defer l.life.Unlock()
+	l.mu.Lock()
+	running := l.quit != nil
+	l.mu.Unlock()
+	var err error
+	if running {
+		done := make(chan error)
+		l.clearCh <- done
+		err = <-done
+	} else {
+		err = l.removeAll()
+		l.mu.Lock()
+		if l.cur != nil {
+			l.cur = newHourSum(l.cur.Hour)
+		}
+		l.mu.Unlock()
+	}
+	l.statsMu.Lock()
+	clear(l.cache)
+	l.statsMu.Unlock()
+	return err
+}
+
+// removeAll deletes the log files and the summaries.
+func (l *queryLog) removeAll() error {
+	var errs []error
+	remove := func(path string) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	segs, err := l.segments()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	for _, s := range segs {
+		remove(filepath.Join(l.dir, s.name))
+	}
+	sums, err := os.ReadDir(filepath.Join(l.dir, "sum"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	for _, e := range sums {
+		if _, err := time.Parse(sumLayout+".json", e.Name()); err == nil {
+			remove(filepath.Join(l.dir, "sum", e.Name()))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // startHour makes h the hour being counted, continuing its saved summary
@@ -646,6 +730,8 @@ type statsResponse struct {
 	// Off and PausedUntil say whether logging was stopped from the UI.
 	Off         bool       `json:"off"`
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
+	// Exclude are the clients not logged, as client lines.
+	Exclude []string `json:"exclude"`
 }
 
 // stats sums the hours of range rng ("1h", "24h", "7d" or "30d") up to now.

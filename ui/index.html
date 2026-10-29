@@ -175,6 +175,10 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 .tops td.n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tops td.pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; white-space: nowrap; }
 #log-form select { flex: 0 0 auto; }
+#log-settings h3 { font-size: 14px; margin: 0 0 4px; }
+#log-settings p { margin: 0 0 8px; }
+#log-exclude { min-height: 90px; }
+#log-settings .part + .part { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 #log-table td { padding: 6px 8px; white-space: nowrap; vertical-align: middle; }
 #log-table thead th { position: sticky; top: 0; z-index: 1; background: var(--card); }
 #log-table tbody tr:hover td { background: var(--bg); }
@@ -448,6 +452,24 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         </table>
       </div>
       <div class="row" style="margin-top:8px"><button id="log-more" hidden>Older</button><div id="log-msg" class="msg" style="margin:0"></div></div>
+    </section>
+
+    <section id="log-settings" hidden>
+      <h2>Logging settings</h2>
+      <div class="part">
+        <h3>Don't log these clients</h3>
+        <p class="small muted">Their queries are neither recorded nor counted, for example a guest's phone. One IP address or subnet per line, optionally followed by # and a note.
+          What they asked before stays in the history.</p>
+        <textarea id="log-exclude" spellcheck="false" aria-label="Clients not to log" placeholder="192.168.1.50 # guest phone&#10;192.168.2.0/24"></textarea>
+        <div class="row" style="margin-top:8px"><button class="primary" id="log-exclude-save" disabled>Save</button></div>
+        <div id="log-exclude-msg" class="msg"></div>
+      </div>
+      <div class="part">
+        <h3>Delete history</h3>
+        <p class="small muted">Deletes every logged query and the counts behind the charts. Logging goes on.</p>
+        <button class="danger" id="log-delete">Delete history…</button>
+        <div id="log-delete-msg" class="msg"></div>
+      </div>
     </section>
   </div>
   </div>

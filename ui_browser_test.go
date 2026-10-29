@@ -1048,3 +1048,38 @@ func TestBrowserQueryLogSwitchNotSaved(t *testing.T) {
 	want(t, out, "state", "Logging is paused until")
 	want(t, out, "msg", "Failed: applied, but not saved")
 }
+
+func TestBrowserQueryLogSettings(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`out.hidden = visible("#log-settings");`, "#queries", 3*time.Second)
+	want(t, out, "hidden", "false")
+
+	e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6)
+	out = e.run(`
+    out.shown = visible("#log-settings") + "|" + document.getElementById("log-exclude-save").disabled;
+    const area = document.getElementById("log-exclude");
+    area.value = "nope";
+    area.dispatchEvent(new Event("input"));
+    click("#log-exclude-save");
+    await sleep(300);
+    out.bad = text("#log-exclude-msg");
+    area.value = "192.168.1.2 # phone";
+    area.dispatchEvent(new Event("input"));
+    click("#log-exclude-save");
+    await sleep(400);
+    out.saved = text("#log-exclude-msg") + "|" + area.value + "|" + document.getElementById("log-exclude-save").disabled;
+    click("#log-delete");
+    out.ask = text("#ask-title") + "|" + document.getElementById("ask-ok").className;
+    document.getElementById("ask-form").requestSubmit();
+    await sleep(500);
+    out.deleted = text("#log-delete-msg") + "|" + $$("#log-rows td.name").length + "|" + text("#st-total") + "|" + document.getElementById("ask-dialog").open;
+`, "#queries", 4*time.Second)
+	want(t, out, "shown", "true|true")
+	want(t, out, "bad", "Not saved:", "not an IP address")
+	want(t, out, "saved", "Saved.|192.168.1.2 # phone|true")
+	want(t, out, "ask", "Delete the query history?|danger")
+	want(t, out, "deleted", "History deleted.|0|0|false")
+	if sc := e.na.qlog.exclude.Load(); sc == nil || sc.Clients[0] != "192.168.1.2 # phone" {
+		t.Errorf("exclude on the server: %+v", sc)
+	}
+}

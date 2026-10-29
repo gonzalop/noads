@@ -145,8 +145,14 @@ func (na *NoAds) setClients(dir string, s *source, sc *clientScope) error {
 // notes, so pages can show "tablet" next to 192.168.1.40.
 func (na *NoAds) clientNotes() map[string]string {
 	notes := map[string]string{}
+	scopes := []*clientScope{}
 	for _, s := range na.src.all() {
-		sc := s.scope.Load()
+		scopes = append(scopes, s.scope.Load())
+	}
+	if na.qlog != nil {
+		scopes = append(scopes, na.qlog.exclude.Load()) // older queries may show them
+	}
+	for _, sc := range scopes {
 		if sc == nil {
 			continue
 		}

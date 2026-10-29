@@ -497,6 +497,8 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /api/stats", u.requireAuth(u.handleStats))
 	mux.HandleFunc("GET /api/queries", u.requireAuth(u.handleQueries))
 	mux.HandleFunc("POST /api/querylog", u.requireAuth(u.handleQueryLog))
+	mux.HandleFunc("PUT /api/querylog/exclude", u.requireAuth(u.handleQueryLogExclude))
+	mux.HandleFunc("POST /api/querylog/delete", u.requireAuth(u.handleQueryLogDelete))
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
 }
@@ -1269,11 +1271,73 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 		clients[i] = c
 	}
 	st.TopClients = clients
+	st.Exclude = []string{}
+	if sc := u.na.qlog.exclude.Load(); sc != nil {
+		st.Exclude = sc.Clients
+	}
 	st.Off = u.na.qlog.off.Load()
 	if t := u.na.qlog.pauseEnd(); !t.IsZero() {
 		st.PausedUntil = &t
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// handleQueryLogExclude sets the clients whose queries are not logged:
+// {"clients": [lines of a client list]}; none logs every client.
+func (u *webUI) handleQueryLogExclude(w http.ResponseWriter, r *http.Request) {
+	l := u.na.qlog
+	if l == nil {
+		writeError(w, http.StatusConflict, "the Corefile has no querylog")
+		return
+	}
+	var req struct {
+		Clients []string `json:"clients"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	var sc *clientScope
+	if strings.TrimSpace(strings.Join(req.Clients, "")) != "" {
+		var err error
+		if sc, err = parseClients(req.Clients, false); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	old := l.exclude.Load()
+	l.exclude.Store(sc)
+	if err := u.na.saveSettings(u.dir); err != nil {
+		l.exclude.Store(old)
+		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
+		return
+	}
+	n := 0
+	if sc != nil {
+		n = len(sc.Clients)
+	}
+	log.Infof("Clients not to log set from the web UI (%d clients)", n)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleQueryLogDelete deletes the query history. Logging goes on.
+func (u *webUI) handleQueryLogDelete(w http.ResponseWriter, r *http.Request) {
+	l := u.na.qlog
+	if l == nil {
+		writeError(w, http.StatusConflict, "the Corefile has no querylog")
+		return
+	}
+	err := l.deleteHistory()
+	if err != nil {
+		log.Errorf("Deleting the query history: %v", err)
+		writeError(w, http.StatusInternalServerError, "not all of it was deleted: "+err.Error())
+		return
+	}
+	log.Infof("Query history deleted from the web UI")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // handleQueryLog stops or restarts logging: {"minutes": n} pauses it for

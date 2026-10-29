@@ -256,6 +256,9 @@ type settings struct {
 	// Paused). Forgotten while the Corefile has no querylog.
 	QueryLogOff    bool       `json:"querylog_off,omitempty"`
 	QueryLogPaused *time.Time `json:"querylog_paused,omitempty"`
+	// QueryLogExclude are the clients whose queries are not logged, as
+	// lines of a client list.
+	QueryLogExclude []string `json:"querylog_exclude,omitempty"`
 }
 
 type listInfo struct {
@@ -338,6 +341,13 @@ func (na *NoAds) loadSettings(dir string) {
 			until = t.UnixNano()
 		}
 		l.pausedUntil.Store(until)
+		var sc *clientScope
+		if len(s.QueryLogExclude) > 0 {
+			if sc, err = parseClients(s.QueryLogExclude, false); err != nil {
+				log.Warningf("Ignoring the clients not to log in %s: %v", settingsFile, err)
+			}
+		}
+		l.exclude.Store(sc)
 	}
 
 	if migrate {
@@ -397,6 +407,9 @@ func (na *NoAds) saveSettings(dir string) error {
 		if t := l.pauseEnd(); !t.IsZero() {
 			t = t.UTC()
 			cur.QueryLogPaused = &t
+		}
+		if sc := l.exclude.Load(); sc != nil {
+			cur.QueryLogExclude = sc.Clients
 		}
 	}
 	data, err := json.MarshalIndent(cur, "", "  ")

@@ -1335,9 +1335,51 @@ for (const item of document.querySelectorAll("#log-pause-menu [data-min]")) {
 }
 $("log-resume").addEventListener("click", () => setLogging({}));
 
+// --- logging settings ---
+
+let excludeDirty = false;
+const excludeArea = $("log-exclude");
+
+function renderLogSettings(d) {
+  $("log-settings").hidden = !d.enabled;
+  if (!excludeDirty) excludeArea.value = (d.exclude || []).join("\n");
+}
+
+excludeArea.addEventListener("input", () => {
+  excludeDirty = true;
+  $("log-exclude-save").disabled = false;
+  setMsg($("log-exclude-msg"), "", "");
+});
+
+$("log-exclude-save").addEventListener("click", async () => {
+  const { ok, data } = await api("PUT", "/api/querylog/exclude", { clients: excludeArea.value.split("\n") });
+  if (!ok) return setMsg($("log-exclude-msg"), "bad", "Not saved: " + ((data && data.error) || "unknown error"));
+  excludeDirty = false;
+  $("log-exclude-save").disabled = true;
+  setMsg($("log-exclude-msg"), "ok", "Saved.");
+  statsJSON = ""; // show the list as the server keeps it
+  refreshStats();
+});
+
+$("log-delete").addEventListener("click", () => ask({
+  title: "Delete the query history?",
+  text: "Every logged query and the counts behind the charts are deleted. This cannot be undone.",
+  ok: "Delete history",
+  danger: true,
+  action: async () => {
+    const { ok, data } = await api("POST", "/api/querylog/delete");
+    statsJSON = "";
+    refreshStats();
+    searchLog();
+    if (!ok) return "Failed: " + ((data && data.error) || "unknown error");
+    setMsg($("log-delete-msg"), "ok", "History deleted.");
+  },
+}));
+
 function renderStats() {
   const d = statsData;
   renderLogSwitch(d);
+  renderLogSettings(d);
   $("stats-off").hidden = d.enabled;
   $("stats-body").hidden = !d.enabled;
   $("log-section").hidden = !d.enabled;
