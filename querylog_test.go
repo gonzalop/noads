@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -554,5 +555,120 @@ func TestQueryLogFlushError(t *testing.T) {
 	w.closeSegment()
 	if w.f != nil || w.bw != nil || w.gz != nil {
 		t.Error("closing a broken file left it in the writer")
+	}
+}
+
+func TestQueryLogSwitch(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+	na.qlog = newQueryLog(time.Hour)
+	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	query := func() int {
+		req := new(dns.Msg).SetQuestion("www.example.", dns.TypeA)
+		na.ServeDNS(context.Background(), dnstest.NewRecorder(&test.ResponseWriter{}), req)
+		n := len(na.qlog.ch)
+		for len(na.qlog.ch) > 0 {
+			<-na.qlog.ch
+		}
+		return n
+	}
+	if query() != 1 {
+		t.Fatal("not logged while on")
+	}
+	na.qlog.pausedUntil.Store(time.Now().Add(time.Hour).UnixNano())
+	if query() != 0 {
+		t.Error("logged while paused")
+	}
+	na.qlog.pausedUntil.Store(time.Now().Add(-time.Second).UnixNano())
+	if query() != 1 {
+		t.Error("not logged after the pause ended")
+	}
+	na.qlog.off.Store(true)
+	if query() != 0 {
+		t.Error("logged while off")
+	}
+
+	// Saved in sources.json, and read back by a new instance (a restart).
+	pause := time.Now().Add(time.Hour)
+	na.qlog.pausedUntil.Store(pause.UnixNano())
+	if err := na.saveSettings(dir); err != nil {
+		t.Fatal(err)
+	}
+	fresh := &NoAds{qlog: newQueryLog(time.Hour)}
+	fresh.loadSettings(dir)
+	if !fresh.qlog.off.Load() || fresh.qlog.pausedUntil.Load()/1e9 != pause.Unix() {
+		t.Errorf("after a restart: off %v, paused until %v; want off, %v", fresh.qlog.off.Load(), fresh.qlog.pauseEnd(), pause)
+	}
+
+	// A pause that ended while CoreDNS was down is ignored.
+	na.qlog.off.Store(false)
+	na.qlog.pausedUntil.Store(0)
+	na.saveSettings(dir)
+	data, _ := os.ReadFile(filepath.Join(dir, settingsFile))
+	past := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	os.WriteFile(filepath.Join(dir, settingsFile), []byte(strings.Replace(string(data), "{", `{"querylog_paused": "`+past+`",`, 1)), 0o644)
+	fresh = &NoAds{qlog: newQueryLog(time.Hour)}
+	fresh.loadSettings(dir)
+	if fresh.qlog.pausedUntil.Load() != 0 || fresh.qlog.off.Load() || !fresh.qlog.logging() {
+		t.Errorf("expired pause kept: %v", fresh.qlog.pauseEnd())
+	}
+}
+
+func TestUIQueryLogSwitch(t *testing.T) {
+	u, h := newTestUI(t)
+	if w := do(h, "POST", "/api/querylog", `{"off":true}`); w.Code != http.StatusConflict {
+		t.Errorf("without querylog: %d, want 409", w.Code)
+	}
+	u.na.qlog = newQueryLog(time.Hour)
+	u.na.qlog.dir = t.TempDir()
+	for _, bad := range []string{`{"minutes":-1}`, `{"minutes":100000}`, `{"minutes":5,"off":true}`, `x`} {
+		if w := do(h, "POST", "/api/querylog", bad); w.Code != 400 {
+			t.Errorf("%s: %d, want 400", bad, w.Code)
+		}
+	}
+	stats := func() statsResponse {
+		var st statsResponse
+		json.Unmarshal(do(h, "GET", "/api/stats?range=1h", "").Body.Bytes(), &st)
+		return st
+	}
+	if w := do(h, "POST", "/api/querylog", `{"minutes":30}`); w.Code != 200 {
+		t.Fatalf("pause: %d %s", w.Code, w.Body)
+	}
+	if st := stats(); st.Off || st.PausedUntil == nil || time.Until(*st.PausedUntil) < 29*time.Minute {
+		t.Errorf("after pausing: off %v, paused until %v", st.Off, st.PausedUntil)
+	}
+	do(h, "POST", "/api/querylog", `{"off":true}`)
+	if st := stats(); !st.Off || st.PausedUntil != nil {
+		t.Errorf("after turning off: off %v, paused until %v", st.Off, st.PausedUntil)
+	}
+	data, _ := os.ReadFile(filepath.Join(u.dir, settingsFile))
+	if !strings.Contains(string(data), `"querylog_off": true`) {
+		t.Errorf("not saved: %s", data)
+	}
+	do(h, "POST", "/api/querylog", `{}`)
+	if st := stats(); st.Off || st.PausedUntil != nil || !u.na.qlog.logging() {
+		t.Errorf("after turning on: off %v, paused until %v", st.Off, st.PausedUntil)
+	}
+}
+
+// The log and its summaries are private to CoreDNS and its group.
+func TestQueryLogFileModes(t *testing.T) {
+	l := startLog(t)
+	l.add(queryEntry{at: time.Now().UnixNano(), name: "a."})
+	l.stop()
+	sums, _ := filepath.Glob(filepath.Join(l.dir, "sum", "*.json"))
+	logs, _ := filepath.Glob(filepath.Join(l.dir, "*"+segmentExt))
+	if len(sums) != 1 || len(logs) != 1 {
+		t.Fatalf("files %v %v", sums, logs)
+	}
+	for _, f := range append(sums, logs...) {
+		if fi, _ := os.Stat(f); fi.Mode().Perm() != 0o640 {
+			t.Errorf("%s: mode %v, want 0640", filepath.Base(f), fi.Mode().Perm())
+		}
+	}
+	for _, d := range []string{l.dir, filepath.Join(l.dir, "sum")} {
+		if fi, _ := os.Stat(d); fi.Mode().Perm() != 0o750 {
+			t.Errorf("%s: mode %v, want 0750", d, fi.Mode().Perm())
+		}
 	}
 }

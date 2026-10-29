@@ -496,6 +496,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("POST /api/recent/clear", u.requireAuth(u.handleClearRecent))
 	mux.HandleFunc("GET /api/stats", u.requireAuth(u.handleStats))
 	mux.HandleFunc("GET /api/queries", u.requireAuth(u.handleQueries))
+	mux.HandleFunc("POST /api/querylog", u.requireAuth(u.handleQueryLog))
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
 }
@@ -802,7 +803,9 @@ func validateList(content string) []lineError {
 
 // writeFileAtomic replaces path with data via a flushed temp file and a
 // rename, so no reader sees a half-written file, even after a crash.
-func writeFileAtomic(path string, data []byte) error {
+func writeFileAtomic(path string, data []byte) error { return writeFileAtomicMode(path, data, 0o644) }
+
+func writeFileAtomicMode(path string, data []byte, perm os.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
 	if err != nil {
 		return err
@@ -812,7 +815,7 @@ func writeFileAtomic(path string, data []byte) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0644); err != nil {
+	if err := tmp.Chmod(perm); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -1266,7 +1269,56 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 		clients[i] = c
 	}
 	st.TopClients = clients
+	st.Off = u.na.qlog.off.Load()
+	if t := u.na.qlog.pauseEnd(); !t.IsZero() {
+		st.PausedUntil = &t
+	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// handleQueryLog stops or restarts logging: {"minutes": n} pauses it for
+// n minutes, {"off": true} stops it until it is turned on again, and {}
+// turns it on. Saved in sources.json, so it survives restarts.
+func (u *webUI) handleQueryLog(w http.ResponseWriter, r *http.Request) {
+	l := u.na.qlog
+	if l == nil {
+		writeError(w, http.StatusConflict, "the Corefile has no querylog")
+		return
+	}
+	var req struct {
+		Minutes int  `json:"minutes"`
+		Off     bool `json:"off"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	d := time.Duration(req.Minutes) * time.Minute
+	if d < 0 || d > maxPause || (req.Off && d > 0) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("minutes must be between 0 and %d, and not given with off", int(maxPause.Minutes())))
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var until int64
+	switch {
+	case req.Off:
+		log.Infof("Query log turned off from the web UI")
+	case d > 0:
+		until = time.Now().Add(d).UnixNano()
+		log.Infof("Query log paused from the web UI for %v", d)
+	default:
+		log.Infof("Query log turned on from the web UI")
+	}
+	l.off.Store(req.Off)
+	l.pausedUntil.Store(until)
+	// Like a source pause, it applies even if saving fails.
+	if err := u.na.saveSettings(u.dir); err != nil {
+		writeError(w, http.StatusInternalServerError, "applied, but not saved: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 // handleQueries searches the query log, newest first: ?name= (part of a

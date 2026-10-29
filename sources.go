@@ -251,6 +251,11 @@ type settings struct {
 	// Clients maps a source id to the clients it applies to. Sources
 	// without an entry apply to every client.
 	Clients map[string]*clientScope `json:"clients,omitempty"`
+	// QueryLogOff and QueryLogPaused stop the query log from the web UI:
+	// until turned on again, or until a time (ignored once past, like
+	// Paused). Forgotten while the Corefile has no querylog.
+	QueryLogOff    bool       `json:"querylog_off,omitempty"`
+	QueryLogPaused *time.Time `json:"querylog_paused,omitempty"`
 }
 
 type listInfo struct {
@@ -326,6 +331,14 @@ func (na *NoAds) loadSettings(dir string) {
 		src.scope.Store(scope)
 	}
 	na.updateSchedules(now)
+	if l := na.qlog; l != nil {
+		l.off.Store(s.QueryLogOff)
+		var until int64
+		if t := s.QueryLogPaused; t != nil && t.After(now) {
+			until = t.UnixNano()
+		}
+		l.pausedUntil.Store(until)
+	}
 
 	if migrate {
 		if err := na.saveSettings(dir); err != nil {
@@ -377,6 +390,13 @@ func (na *NoAds) saveSettings(dir string) error {
 		}
 		if sc := s.scope.Load(); sc != nil {
 			cur.Clients[s.id] = sc
+		}
+	}
+	if l := na.qlog; l != nil {
+		cur.QueryLogOff = l.off.Load()
+		if t := l.pauseEnd(); !t.IsZero() {
+			t = t.UTC()
+			cur.QueryLogPaused = &t
 		}
 	}
 	data, err := json.MarshalIndent(cur, "", "  ")

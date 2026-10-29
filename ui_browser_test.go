@@ -995,3 +995,35 @@ func TestBrowserQueryLogOlder(t *testing.T) {
 	want(t, out, "msg", "150 queries, all there are.")
 	want(t, out, "more", "true")
 }
+
+func TestBrowserQueryLogSwitch(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    out.noLog = visible("#log-pause-menu") + "|" + visible("#log-resume");
+`, "#queries", 3*time.Second)
+	want(t, out, "noLog", "false|false")
+
+	e.na.qlog = newQueryLog(time.Hour)
+	e.na.qlog.dir = t.TempDir()
+	out = e.run(`
+    out.on = visible("#log-pause-menu") + "|" + visible("#log-resume") + "|" + visible("#log-state");
+    click("#log-pause-menu .menu-btn");
+    click('#log-pause-menu [data-min="30"]');
+    await sleep(400);
+    out.paused = text("#log-state") + "|" + visible("#log-resume") + "|" + visible("#log-pause-menu");
+    click("#log-resume");
+    await sleep(400);
+    out.resumed = visible("#log-state") + "|" + visible("#log-pause-menu");
+    click("#log-pause-menu .menu-btn");
+    click('#log-pause-menu [data-min="forever"]');
+    await sleep(400);
+    out.off = text("#log-state");
+`, "#queries", 4*time.Second)
+	want(t, out, "on", "true|false|false")
+	want(t, out, "paused", "Logging is paused until", "|true|false")
+	want(t, out, "resumed", "false|true")
+	want(t, out, "off", "Logging is off until you resume it.")
+	if !e.na.qlog.off.Load() {
+		t.Error("not off on the server")
+	}
+}

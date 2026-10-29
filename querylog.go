@@ -107,6 +107,10 @@ type queryLog struct {
 	ch      chan queryEntry
 	dropped atomic.Int64 // since CoreDNS started
 
+	// Turned off or paused from the web UI, and saved in sources.json.
+	off         atomic.Bool  // until turned on again
+	pausedUntil atomic.Int64 // unix nanoseconds; 0 when not paused
+
 	mu   sync.Mutex // guards cur, quit and done
 	cur  *hourSum   // the hour being counted; nil while stopped
 	quit chan struct{}
@@ -170,6 +174,24 @@ func newQueryLog(keep time.Duration) *queryLog {
 	l := &queryLog{ch: make(chan queryEntry, queryLogQueue), cache: map[string]cachedStats{}}
 	l.keep.Store(int64(keep))
 	return l
+}
+
+// logging reports whether queries are logged now.
+func (l *queryLog) logging() bool {
+	if l.off.Load() {
+		return false
+	}
+	p := l.pausedUntil.Load()
+	return p == 0 || time.Now().UnixNano() >= p
+}
+
+// pauseEnd returns when the pause ends, or the zero time if not paused.
+func (l *queryLog) pauseEnd() time.Time {
+	p := l.pausedUntil.Load()
+	if p == 0 || time.Now().UnixNano() >= p {
+		return time.Time{}
+	}
+	return time.Unix(0, p)
 }
 
 // add queues e for the writer, or drops it if the queue is full.
@@ -519,7 +541,7 @@ func (l *queryLog) saveCur() {
 	l.mu.Unlock()
 	data, err := json.Marshal(&s)
 	if err == nil {
-		err = writeFileAtomic(l.sumPath(s.Hour), data)
+		err = writeFileAtomicMode(l.sumPath(s.Hour), data, 0o640)
 	}
 	if err != nil {
 		log.Errorf("Query log: saving summary: %v", err)
@@ -621,6 +643,9 @@ type statsResponse struct {
 	Sources      []countEntry `json:"sources"` // blocked queries per source
 	Dropped      int64        `json:"dropped"` // entries dropped since CoreDNS started
 	Keep         int64        `json:"keep"`    // seconds of history kept
+	// Off and PausedUntil say whether logging was stopped from the UI.
+	Off         bool       `json:"off"`
+	PausedUntil *time.Time `json:"paused_until,omitempty"`
 }
 
 // stats sums the hours of range rng ("1h", "24h", "7d" or "30d") up to now.

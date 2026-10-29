@@ -256,6 +256,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
           <li><code>/var/lib/coredns/noads/allow.domains</code> – Whitelisted domains and wildcards.</li>
           <li><code>/var/lib/coredns/noads/blocklists.json</code> – Subscribed feed URLs.</li>
           <li><code>/var/lib/coredns/noads/rebuild.request</code> – Touched to trigger feed rebuilds.</li>
+          <li><code>/var/lib/coredns/noads/querylog/</code> – With <code>querylog</code> in the Corefile: the query log (an hourly <code>.jsonl.gz</code> file) and per-hour summaries in <code>sum/</code>, readable only by CoreDNS and its group.</li>
           <li><code>/etc/coredns/noads.env</code> – Container environment settings.</li>
         </ul>
       </div>
@@ -398,10 +399,18 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     <section>
       <div class="row" style="justify-content:space-between;margin-bottom:12px">
         <h2 style="margin:0">Queries</h2>
-        <div class="row" id="stats-range" role="group" aria-label="Time range">
-          <button data-range="1h">1 h</button><button data-range="24h">24 h</button><button data-range="7d">7 days</button><button data-range="30d">30 days</button>
+        <div class="row">
+          <div class="menu" id="log-pause-menu" hidden>
+            <button class="menu-btn" aria-haspopup="true">Pause logging ▾</button>
+            <div class="menu-list" hidden><button data-min="5">5 minutes</button><button data-min="30">30 minutes</button><button data-min="60">1 hour</button><button data-min="240">4 hours</button><button data-min="forever">Until I resume</button></div>
+          </div>
+          <button id="log-resume" hidden>Resume logging</button>
+          <div class="row" id="stats-range" role="group" aria-label="Time range">
+            <button data-range="1h">1 h</button><button data-range="24h">24 h</button><button data-range="7d">7 days</button><button data-range="30d">30 days</button>
+          </div>
         </div>
       </div>
+      <p id="log-state" class="msg warn" style="margin:0 0 12px" hidden></p>
       <p id="stats-off" class="small muted" hidden>The query log is off. Add <code>querylog</code> to the <code>noads</code> block of the Corefile to turn it on.</p>
       <div id="stats-body" hidden>
         <div class="tiles">

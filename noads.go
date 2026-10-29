@@ -47,7 +47,7 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	client := dnsClient(w.RemoteAddr())
-	if na.qlog == nil {
+	if na.qlog == nil || !na.qlog.logging() {
 		return na.serve(ctx, w, r, client, nil)
 	}
 	start := time.Now()

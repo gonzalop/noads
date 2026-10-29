@@ -1312,8 +1312,34 @@ for (const b of document.querySelectorAll("#stats-range button")) {
   b.setAttribute("aria-pressed", String(b.dataset.range === statsRange));
 }
 
+function renderLogSwitch(d) {
+  const stopped = d.enabled && (d.off || !!d.paused_until);
+  $("log-pause-menu").hidden = !d.enabled || stopped;
+  $("log-resume").hidden = !stopped;
+  const state = $("log-state");
+  state.hidden = !stopped;
+  if (d.off) state.textContent = "Logging is off until you resume it. Queries meanwhile are not recorded or counted.";
+  else if (d.paused_until) state.textContent = "Logging is paused until " + clock(d.paused_until) + ". Queries meanwhile are not recorded or counted.";
+}
+
+async function setLogging(body) {
+  const { ok, data } = await api("POST", "/api/querylog", body);
+  if (!ok) {
+    const state = $("log-state");
+    state.hidden = false;
+    state.textContent = (data && data.error) || "Could not change logging";
+  }
+  refreshStats();
+}
+
+for (const item of document.querySelectorAll("#log-pause-menu [data-min]")) {
+  item.addEventListener("click", () => setLogging(item.dataset.min === "forever" ? { off: true } : { minutes: Number(item.dataset.min) }));
+}
+$("log-resume").addEventListener("click", () => setLogging({}));
+
 function renderStats() {
   const d = statsData;
+  renderLogSwitch(d);
   $("stats-off").hidden = d.enabled;
   $("stats-body").hidden = !d.enabled;
   $("log-section").hidden = !d.enabled;

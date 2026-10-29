@@ -5,6 +5,7 @@
     noads /var/lib/coredns/noads {
         reload 1m
         ui 0.0.0.0:8053
+        querylog 14d
     }
 
     hosts /etc/coredns/hosts {
