@@ -140,16 +140,16 @@ func sharedQueryLog(dir string) *queryLog {
 	return l
 }
 
-// acquire starts l for an instance, unless another one already did.
-// On a reload the new instance acquires l before the old one releases it,
-// so the writer keeps running.
+// acquire starts l for an instance, unless it is already running. On a
+// reload the new instance acquires l before the old one releases it, so
+// the writer keeps running, and a writer that could not start (say, its
+// directory could not be made) is tried again.
 func (l *queryLog) acquire(keep time.Duration) {
 	l.life.Lock()
 	defer l.life.Unlock()
 	l.keep.Store(int64(keep))
-	if l.refs++; l.refs == 1 {
-		l.start()
-	}
+	l.refs++
+	l.start()
 }
 
 // release stops l when the last instance using it is gone.

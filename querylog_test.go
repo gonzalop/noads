@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -170,13 +171,27 @@ func TestQueryLogWrite(t *testing.T) {
 	}
 }
 
+// newWriter returns a writer counting hour h, without a goroutine, so
+// tests do not depend on the clock.
+func newWriter(t *testing.T, h time.Time) *logWriter {
+	t.Helper()
+	l := newQueryLog(time.Hour)
+	l.dir = t.TempDir()
+	os.Mkdir(filepath.Join(l.dir, "sum"), 0o750)
+	w := &logWriter{l: l}
+	w.startHour(h)
+	return w
+}
+
 func TestQueryLogRotates(t *testing.T) {
-	l := startLog(t)
-	h := time.Now().Truncate(time.Hour)
-	l.add(queryEntry{at: h.Add(-time.Minute).UnixNano(), name: "late.example."}) // queued before the hour changed
-	l.add(queryEntry{at: h.Add(time.Hour + time.Minute).UnixNano(), name: "a.example."})
-	l.add(queryEntry{at: h.Add(time.Hour + 2*time.Minute).UnixNano(), name: "b.example.", result: resBlocked, by: "lists"})
-	l.stop()
+	h := time.Date(2026, 10, 29, 14, 0, 0, 0, time.UTC)
+	w := newWriter(t, h)
+	l := w.l
+	w.record(queryEntry{at: h.Add(-time.Minute).UnixNano(), name: "late.example."}) // queued before the hour changed
+	w.record(queryEntry{at: h.Add(time.Hour + time.Minute).UnixNano(), name: "a.example."})
+	w.record(queryEntry{at: h.Add(time.Hour + 2*time.Minute).UnixNano(), name: "b.example.", result: resBlocked, by: "lists"})
+	w.closeSegment()
+	l.saveCur()
 
 	files, _ := filepath.Glob(filepath.Join(l.dir, "*"+segmentExt))
 	if len(files) != 2 {
@@ -459,4 +474,85 @@ func TestQueryLogWriteErrorWaits(t *testing.T) {
 		t.Error("no file opened after the wait")
 	}
 	w.closeSegment()
+}
+
+// A writer that could not start is tried again when a Corefile reload
+// acquires the log, though the count of instances never drops to zero.
+func TestQueryLogStartRetriedOnAcquire(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "querylog")
+	os.WriteFile(dir, nil, 0o644) // a file where the directory goes
+	l := sharedQueryLog(dir)
+	l.acquire(time.Hour)
+	if l.quit != nil {
+		t.Fatal("writer running without its directory")
+	}
+	os.Remove(dir)
+	l.acquire(time.Hour) // the reload
+	l.release()          // the old instance
+	if l.quit == nil {
+		t.Error("writer not started by the reload")
+	}
+	l.release()
+	if l.quit != nil {
+		t.Error("writer still running after the last release")
+	}
+}
+
+// A summary that cannot be read is skipped: the hour starts over and the
+// stats leave it out.
+func TestQueryLogCorruptSummary(t *testing.T) {
+	h := time.Now().Truncate(time.Hour)
+	w := newWriter(t, h.Add(-time.Hour))
+	w.l.cur.count(h.Add(-30*time.Minute), "a.example", "", false, "")
+	w.l.saveCur()
+	os.WriteFile(w.l.sumPath(h), []byte(`{"minutes": [[`), 0o644)
+
+	w.startHour(h)
+	if w.l.cur.Minutes != [60][2]int64{} || w.l.cur.Domains == nil {
+		t.Errorf("hour after a corrupt summary: %+v, want empty", w.l.cur)
+	}
+	w.l.mu.Lock()
+	w.l.cur = nil // so stats reads the corrupt file
+	w.l.mu.Unlock()
+	if st, ok := w.l.stats("24h", time.Now()); !ok || st.Total != 1 {
+		t.Errorf("stats total %d, want 1 from the readable hour", st.Total)
+	}
+}
+
+func TestQueryLogOpenSameSecond(t *testing.T) {
+	now := time.Now()
+	w := newWriter(t, now.Truncate(time.Hour))
+	base := filepath.Join(w.l.dir, now.UTC().Format(segmentLayout))
+	os.WriteFile(base+segmentExt, nil, 0o640)
+	if !w.open(now) || filepath.Base(w.f.Name()) != filepath.Base(base)+"-1"+segmentExt {
+		t.Fatalf("opened %v, want the -1 file", w.f)
+	}
+	w.closeSegment()
+	for i := 2; i <= 9; i++ {
+		os.WriteFile(fmt.Sprintf("%s-%d%s", base, i, segmentExt), nil, 0o640)
+	}
+	if w.open(now) || w.f != nil || !w.retryAt.After(now) {
+		t.Error("opened a file though every name was taken, or did not wait to retry")
+	}
+}
+
+// A write error on flush drops the file and waits before opening another;
+// closing a broken file leaves the writer clean.
+func TestQueryLogFlushError(t *testing.T) {
+	now := time.Now()
+	w := newWriter(t, now.Truncate(time.Hour))
+	w.record(queryEntry{at: now.UnixNano(), name: "a."})
+	w.f.Close() // the disk goes away
+	w.flush()
+	if w.f != nil || w.bw != nil || w.gz != nil || !w.retryAt.After(now) {
+		t.Errorf("after a failed flush: file %v, retry %v; want none and a wait", w.f, w.retryAt)
+	}
+
+	w.retryAt = time.Time{}
+	w.record(queryEntry{at: now.UnixNano(), name: "b."})
+	w.f.Close()
+	w.closeSegment()
+	if w.f != nil || w.bw != nil || w.gz != nil {
+		t.Error("closing a broken file left it in the writer")
+	}
 }
