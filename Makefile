@@ -70,6 +70,7 @@ dist: coredns
 	@cp contrib/Corefile.example $(DIST_PKG)/
 	@cp contrib/docker/hosts $(DIST_PKG)/hosts.example
 	@cp contrib/noads.env.example $(DIST_PKG)/
+	@cp contrib/README.state.md $(DIST_PKG)/
 	@install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
 	@tar -C $(DIST) -czf $(DIST)/noads-builder-$(VERSION).tar.gz noads-builder-$(VERSION)
 	@rm -rf $(DIST_PKG)

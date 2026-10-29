@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -251,5 +252,49 @@ func TestFromDirBadBinLoadsUserLists(t *testing.T) {
 	}
 	if got := testutil.ToFloat64(reloadTimestamp); got != 42 {
 		t.Errorf("last_update_time_seconds = %v after a failed load, want it unchanged (42)", got)
+	}
+}
+
+func TestEnsureREADME(t *testing.T) {
+	dir := t.TempDir()
+	na := &NoAds{}
+	na.loadSettings(dir)
+
+	readmePath := filepath.Join(dir, readmeFile)
+	data, err := os.ReadFile(readmePath)
+	if err != nil {
+		t.Fatalf("README.md not created: %v", err)
+	}
+
+	content := string(data)
+	required := []string{
+		"baddomains.bin",
+		"lists/",
+		"allow.domains",
+		"sources.json",
+		"rebuild.request",
+		"password",
+		"blocklists.json",
+		"builder.status",
+		"querylog/",
+	}
+	for _, req := range required {
+		if !strings.Contains(content, req) {
+			t.Errorf("README.md missing mention of %q", req)
+		}
+	}
+
+	// Existing README must not be overwritten.
+	custom := "# Custom README\n"
+	if err := os.WriteFile(readmePath, []byte(custom), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ensureREADME(dir)
+	after, err := os.ReadFile(readmePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != custom {
+		t.Errorf("ensureREADME overwrote existing file: got %q, want %q", string(after), custom)
 	}
 }

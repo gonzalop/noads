@@ -20,6 +20,7 @@ import (
 
 // Files in the blocklist directory besides baddomains.bin.
 const (
+	readmeFile   = "README.md"     // state directory layout and documentation
 	allowFile    = "allow.domains" // domains never blocked
 	listsDir     = "lists"         // named block lists, <id>.domains
 	settingsFile = "sources.json"  // named lists, and which sources are off or paused
@@ -278,6 +279,8 @@ const (
 // off or paused. On first use it creates the first named list from
 // extra.domains.
 func (na *NoAds) loadSettings(dir string) {
+	ensureREADME(dir)
+
 	var s settings
 	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
 	if err == nil {
@@ -390,6 +393,60 @@ func migrateExtra(dir string) error {
 	}
 	return nil
 }
+
+// ensureREADME writes a README.md describing the state directory's layout and
+// files if one does not already exist.
+func ensureREADME(dir string) {
+	dst := filepath.Join(dir, readmeFile)
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	_ = os.WriteFile(dst, []byte(stateReadmeContent), 0644)
+}
+
+const stateReadmeContent = `# noads State Directory
+
+This directory contains the runtime state, blocklists, and operational files for the noads CoreDNS ad-blocking plugin.
+
+## Files and Directories
+
+- **baddomains.bin**
+  Compiled binary trie of blocked domains produced by ` + "`noads-builder`" + ` from remote feeds. Provides zero-allocation, high-performance domain matching.
+
+- **lists/**
+  Directory holding custom block lists (` + "`<id>.domains`" + `), formatted with one domain or hosts entry per line.
+  - **lists/blocked.domains**: Default custom block list ("Blocked domains").
+  - **lists/<id>.domains**: Additional custom block lists created via the Web UI or placed manually.
+
+- **allow.domains**
+  Allowlist of domains and subdomains exempt from blocking, one domain per line.
+
+- **sources.json**
+  Configuration state for sources: tracks enabled/disabled status, temporary pause durations, time-based schedules, client scopes (IPs/subnets), query log exclusions, and friendly client aliases.
+
+- **rebuild.request**
+  Trigger file watched by systemd (` + "`noads-builder.path`" + `) or the container entrypoint. Modifying or touching this file (` + "`touch rebuild.request`" + `) triggers an immediate download and rebuild by ` + "`noads-builder`" + `.
+
+- **password**
+  Web UI authentication password file (permissions 0600). When present, Web UI sessions require this password.
+
+- **blocklists.json**
+  Upstream blocklist feed URLs and settings managed via the Web UI Settings tab, read by ` + "`noads-builder`" + `.
+
+- **builder.status**
+  JSON status report written by ` + "`noads-builder`" + ` after each build, detailing download success, rule counts, and compile timestamps.
+
+- **querylog/**
+  Directory containing DNS query logs (when ` + "`querylog`" + ` is configured in Corefile):
+  - **YYYY-MM-DD-HH.json.gz**: Hourly compressed query logs.
+  - **sum**: Compact hourly query statistics aggregated for the Web UI Queries tab.
+
+- **extra.domains**
+  Legacy custom block list. Automatically migrated into ` + "`lists/blocked.domains`" + ` on first startup; retained for backward compatibility.
+
+- **README.md**
+  This reference file describing the directory layout and purpose of each file.
+`
 
 // saveSettings writes the named lists, on/off state and pauses to
 // sources.json. The caller serializes calls.
