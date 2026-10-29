@@ -39,7 +39,7 @@ RUN cd /src/noads/cmd/builder && CGO_ENABLED=0 go build -ldflags="-s -w" -o /bui
 # Configure CoreDNS with noads
 WORKDIR /build/coredns
 RUN go mod edit -replace github.com/gonzalop/noads=/src/noads && \
-    sed -i '/^cache:cache/i noads:github.com/gonzalop/noads' plugin.cfg && \
+    cp /src/noads/contrib/docker/plugin.cfg plugin.cfg && \
     go generate coredns.go && \
     go get github.com/gonzalop/noads && \
     CGO_ENABLED=0 go build -v -ldflags="-s -w" -o /build/coredns-bin

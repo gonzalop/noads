@@ -15,6 +15,7 @@
 
 /dist/
 /cmd/builder/builder
+/coredns*
 /session
 
 # Data for BenchmarkRealData (go run ./cmd/builder from the root)
