@@ -524,6 +524,48 @@ $("login-help-open")?.addEventListener("click", openHelp);
 $("help-close")?.addEventListener("click", () => helpDialog?.close());
 helpDialog?.addEventListener("click", (ev) => { if (ev.target === helpDialog) helpDialog.close(); });
 
+// --- theme (light / dark) ---
+
+const sunIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+const moonIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+function isDark() {
+  const t = document.documentElement.getAttribute("data-theme");
+  if (t === "dark") return true;
+  if (t === "light") return false;
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+}
+
+function updateTheme() {
+  const btn = $("theme-btn");
+  if (!btn) return;
+  const dark = isDark();
+  const override = document.documentElement.getAttribute("data-theme");
+  btn.innerHTML = dark ? sunIcon : moonIcon;
+  btn.title = (dark ? "Switch to light theme" : "Switch to dark theme") +
+    (override ? " · Shift-click for system theme" : "");
+  btn.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+}
+
+$("theme-btn")?.addEventListener("click", (e) => {
+  if (e.shiftKey) {
+    document.documentElement.removeAttribute("data-theme");
+    try { localStorage.removeItem("noads-theme"); } catch (err) {}
+    updateTheme();
+    return;
+  }
+  const next = isDark() ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try { localStorage.setItem("noads-theme", next); } catch (err) {}
+  updateTheme();
+});
+
+window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => {
+  if (!document.documentElement.getAttribute("data-theme")) updateTheme();
+});
+
+updateTheme();
+
 // --- check (dialog) ---
 
 const checkDialog = $("check-dialog");
@@ -1234,11 +1276,6 @@ async function loadRecent() {
   if (data.total_blocked != null && $("recent-total")) {
     $("recent-total").textContent = data.total_blocked.toLocaleString() + " blocked ·";
   }
-  if (!first && currentPage !== "recent" && data.entries.length) {
-    unseen += data.entries.length;
-    $("unseen").textContent = unseen > 99 ? "99+" : String(unseen);
-    $("unseen").hidden = false;
-  }
   if (data.entries.length) {
     // Entries come newest first; walk them oldest first so each one can
     // join the row just above it, starting with the current top row.
@@ -1723,17 +1760,12 @@ $("log-more").addEventListener("click", () => searchLog(true));
 const PAGES = ["config", "recent", "queries"];
 let appStarted = false;
 let currentPage = "config";
-let unseen = 0; // blocks that arrived while Recently blocked was not shown
 
 function showPage(name) {
   if (!PAGES.includes(name)) name = "config";
   currentPage = name;
   for (const t of document.querySelectorAll(".ptab")) t.setAttribute("aria-selected", String(t.dataset.page === name));
   for (const p of document.querySelectorAll(".page")) p.hidden = p.dataset.page !== name;
-  if (name === "recent") {
-    unseen = 0;
-    $("unseen").hidden = true;
-  }
   if (name === "queries" && appStarted) {
     refreshStats();
     if (!logState.loaded) searchLog();

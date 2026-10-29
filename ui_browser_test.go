@@ -405,11 +405,9 @@ func TestBrowserRecent(t *testing.T) {
     await fetch("/test/block?name=ads.example.com&source=lists");
     await fetch("/test/block?name=mine.example&source=blocked");
     await sleep(5500); // next update
-    out.badge = text("#unseen");
     click('.ptab[data-page="recent"]');
     await sleep(200);
     out.hash = location.hash;
-    out.badgeHidden = document.getElementById("unseen").hidden;
     out.total = text("#recent-total");
     out.rows = $$("#recent .link").map((x) => x.textContent).join(",");
     out.sources = $$("#recent td:nth-child(5)").map((x) => x.textContent).join(",");
@@ -430,9 +428,7 @@ func TestBrowserRecent(t *testing.T) {
     await sleep(200);
     out.back = location.hash + "|" + $$(".page").filter((x) => !x.hidden).map((x) => x.dataset.page).join();
 `, "", 12*time.Second)
-	want(t, out, "badge", "2")
 	want(t, out, "hash", "#recent")
-	want(t, out, "badgeHidden", "true")
 	want(t, out, "total", "2 blocked ·")
 	want(t, out, "rows", "mine.example,ads.example.com")
 	want(t, out, "sources", "Blocked domains,Lists")
@@ -1096,4 +1092,19 @@ func TestBrowserQueryLogSettings(t *testing.T) {
 	if al := e.na.aliases.Load(); al == nil || al.names["192.168.1.2"] != "Living Room" {
 		t.Errorf("aliases on the server: %+v", al)
 	}
+}
+
+func TestBrowserThemeToggle(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    click("#theme-btn");
+    out.theme1 = document.documentElement.getAttribute("data-theme") + "|" + localStorage.getItem("noads-theme");
+    click("#theme-btn");
+    out.theme2 = document.documentElement.getAttribute("data-theme") + "|" + localStorage.getItem("noads-theme");
+    document.getElementById("theme-btn").dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
+    out.reset = String(document.documentElement.getAttribute("data-theme")) + "|" + String(localStorage.getItem("noads-theme"));
+`, "", 5*time.Second)
+	want(t, out, "theme1", "dark|dark")
+	want(t, out, "theme2", "light|light")
+	want(t, out, "reset", "null|null")
 }
