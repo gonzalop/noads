@@ -1351,7 +1351,7 @@ $("log-resume").addEventListener("click", () => setLogging({}));
 // --- logging settings ---
 
 let excludeDirty = false, aliasesDirty = false;
-let excludeTimer, aliasesTimer;
+let excludeTimer, aliasesTimer, deleteTimer;
 const excludeArea = $("log-exclude"), aliasesArea = $("log-aliases");
 
 function renderLogSettings(d) {
@@ -1399,20 +1399,26 @@ $("log-aliases-save").addEventListener("click", async () => {
   searchLog();
 });
 
-$("log-delete").addEventListener("click", () => ask({
-  title: "Delete the query history?",
-  text: "Every logged query, the counts behind the charts and the Recently blocked list are deleted. This cannot be undone.",
-  ok: "Delete history",
-  danger: true,
-  action: async () => {
-    const { ok, data } = await api("POST", "/api/querylog/delete");
-    statsJSON = "";
-    refreshStats();
-    searchLog();
-    if (!ok) return "Failed: " + ((data && data.error) || "unknown error");
-    setMsg($("log-delete-msg"), "ok", "History deleted.");
-  },
-}));
+$("log-delete").addEventListener("click", () => {
+  clearTimeout(deleteTimer);
+  setMsg($("log-delete-msg"), "", "");
+  ask({
+    title: "Delete the query history?",
+    text: "Every logged query, the counts behind the charts and the Recently blocked list are deleted. This cannot be undone.",
+    ok: "Delete history",
+    danger: true,
+    action: async () => {
+      const { ok, data } = await api("POST", "/api/querylog/delete");
+      statsJSON = "";
+      refreshStats();
+      searchLog();
+      if (!ok) return "Failed: " + ((data && data.error) || "unknown error");
+      setMsg($("log-delete-msg"), "ok", "History deleted.");
+      clearTimeout(deleteTimer);
+      deleteTimer = setTimeout(() => { if ($("log-delete-msg").textContent === "History deleted.") setMsg($("log-delete-msg"), "", ""); }, 4000);
+    },
+  });
+});
 
 // rangeTitles says how often each range updates, as the server caches it,
 // so nobody waits for a 30-day chart to move every 5 seconds.
