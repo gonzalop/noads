@@ -1,6 +1,6 @@
 module github.com/gonzalop/noads
 
-go 1.26.9
+go 1.27.3
 
 require (
 	github.com/coredns/caddy v1.1.4
