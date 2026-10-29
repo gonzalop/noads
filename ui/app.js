@@ -1466,15 +1466,16 @@ window.addEventListener("resize", () => { if (currentPage === "queries" && stats
 
 // --- query log search ---
 
-const logState = { next: "", seq: 0, loaded: false };
+// query is the last search's, so Older goes on with it even if the
+// filters were edited since.
+const logState = { next: "", query: "", seq: 0, loaded: false };
 
-function logQuery(before) {
+function logQuery() {
   const p = new URLSearchParams();
   const name = $("log-name").value.trim(), client = $("log-client").value.trim(), result = $("log-result").value;
   if (name) p.set("name", name);
   if (client) p.set("client", client);
   if (result) p.set("result", result);
-  if (before) p.set("before", before);
   return p.toString();
 }
 
@@ -1484,7 +1485,9 @@ async function searchLog(more = false) {
   const seq = ++logState.seq;
   const btn = $("log-more");
   btn.disabled = true;
-  const { ok, data } = await api("GET", "/api/queries?" + logQuery(more ? logState.next : ""));
+  const query = more ? logState.query : logQuery();
+  const before = more ? "&before=" + encodeURIComponent(logState.next) : "";
+  const { ok, data } = await api("GET", "/api/queries?" + query + before);
   if (seq !== logState.seq) return;
   btn.disabled = false;
   const msg = $("log-msg");
@@ -1493,6 +1496,7 @@ async function searchLog(more = false) {
     return;
   }
   logState.loaded = true;
+  logState.query = query;
   const rows = $("log-rows");
   if (!more) rows.replaceChildren();
   for (const e of data.entries) rows.append(logRow(e));
@@ -1500,7 +1504,8 @@ async function searchLog(more = false) {
   btn.hidden = !data.next;
   const n = rows.children.length;
   let text = n ? fmt(n) + (n === 1 ? " query" : " queries") : "No queries match";
-  if (data.next) text += ", searched back to " + new Date(data.through).toLocaleString() + ". Older searches further back.";
+  if (data.through) text += ", searched back to " + new Date(data.through).toLocaleString() + ". Older searches further back.";
+  else if (data.next) text += ". Older shows more.";
   else text += n ? ", all there are." : " in the kept history.";
   setMsg(msg, "", text);
 }

@@ -49,9 +49,10 @@ type searchResult struct {
 	Entries []logLine `json:"entries"` // newest first
 	// Next is the cursor for older entries; empty when there are none.
 	Next string `json:"next"`
-	// Through is how far back the search read: the start of the oldest
-	// file it reached. With Next set, older files are still to be read.
-	Through time.Time `json:"through"`
+	// Through is how far back the search read when it stopped at a file
+	// boundary: the start of the last file read. It is unset when the
+	// page filled up inside a file, or when every file was read.
+	Through *time.Time `json:"through,omitempty"`
 }
 
 // segment is a log file, ordered by when it was started.
@@ -154,7 +155,6 @@ func (l *queryLog) search(q searchQuery, deadline time.Time) (searchResult, erro
 			log.Warningf("Query log: %v", err)
 		}
 		res.Entries = append(res.Entries, lines...)
-		res.Through = s.t
 		if more >= 0 {
 			res.Next = s.name + ":" + strconv.Itoa(more)
 			return res, nil
@@ -162,6 +162,7 @@ func (l *queryLog) search(q searchQuery, deadline time.Time) (searchResult, erro
 		limit = -1
 		if i+1 < len(segs) && (len(res.Entries) == searchPage || time.Now().After(deadline)) {
 			res.Next = segs[i+1].name
+			res.Through = &s.t
 			return res, nil
 		}
 	}

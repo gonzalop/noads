@@ -118,8 +118,13 @@ func TestSearchBudget(t *testing.T) {
 		t.Fatalf("%d entries, next %q, err %v; want none and a cursor", len(r.Entries), r.Next, err)
 	}
 	segs, _ := l.segments()
-	if r.Next != segs[1].name || !r.Through.Equal(segs[0].t) {
+	if r.Next != segs[1].name || r.Through == nil || !r.Through.Equal(segs[0].t) {
 		t.Errorf("next %q through %v, want %q through %v", r.Next, r.Through, segs[1].name, segs[0].t)
+	}
+	// A page that fills up inside a file has not read the file's start.
+	r, _ = l.search(searchQuery{}, time.Now().Add(time.Minute))
+	if len(r.Entries) != searchPage || r.Next == "" || r.Through != nil {
+		t.Errorf("full page: %d entries, next %q, through %v; want no through", len(r.Entries), r.Next, r.Through)
 	}
 }
 

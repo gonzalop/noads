@@ -973,3 +973,23 @@ func TestBrowserQueries(t *testing.T) {
 	want(t, out, "stored", "1h")
 	want(t, out, "check", "ads.example.com")
 }
+
+// Older goes on with the last search, not with filters typed since.
+func TestBrowserQueryLogOlder(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	e.na.qlog, _ = writeLog(t, time.Now().Add(-3*time.Hour), 150)
+	out := e.run(`
+    out.first = $$("#log-rows tr").length + "|" + text("#log-msg");
+    document.getElementById("log-name").value = "q14";
+    click("#log-more");
+    await sleep(300);
+    const rows = $$("#log-rows td.name").map((x) => x.textContent);
+    out.after = rows.length + "|" + new Set(rows).size + "|" + rows[100] + "|" + rows[149];
+    out.msg = text("#log-msg");
+    out.more = document.getElementById("log-more").hidden;
+`, "#queries", 4*time.Second)
+	want(t, out, "first", "100|100 queries. Older shows more.")
+	want(t, out, "after", "150|150|q49.example|q0.example")
+	want(t, out, "msg", "150 queries, all there are.")
+	want(t, out, "more", "true")
+}
