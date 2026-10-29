@@ -119,7 +119,8 @@ func (na *NoAds) block(w dns.ResponseWriter, r *dns.Msg, by *source, via string)
 			qw.result = resCNAME
 		}
 	}
-	if na.recent != nil {
+	// Clients not to log are kept out of Recently blocked too.
+	if na.recent != nil && (na.qlog == nil || !na.qlog.excluded(dnsClient(w.RemoteAddr()))) {
 		na.recent.add(name, via, r.Question[0].Qtype, w.RemoteAddr(), by.id)
 	}
 	if na.verbose {

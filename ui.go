@@ -1336,6 +1336,7 @@ func (u *webUI) handleQueryLogDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "not all of it was deleted: "+err.Error())
 		return
 	}
+	u.na.recent.clear() // it shows recent queries too, with their clients
 	log.Infof("Query history deleted from the web UI")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

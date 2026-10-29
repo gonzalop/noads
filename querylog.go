@@ -194,8 +194,13 @@ func (l *queryLog) logs(client netip.Addr) bool {
 	if !l.logging() {
 		return false
 	}
+	return !l.excluded(client)
+}
+
+// excluded reports whether client is on the list of clients not to log.
+func (l *queryLog) excluded(client netip.Addr) bool {
 	sc := l.exclude.Load()
-	return sc == nil || !sc.applies(client)
+	return sc != nil && sc.applies(client)
 }
 
 // pauseEnd returns when the pause ends, or the zero time if not paused.
@@ -353,11 +358,23 @@ func (l *queryLog) removeAll() error {
 		errs = append(errs, err)
 	}
 	for _, e := range sums {
-		if _, err := time.Parse(sumLayout+".json", e.Name()); err == nil {
+		if isSumFile(e.Name()) {
 			remove(filepath.Join(l.dir, "sum", e.Name()))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// isSumFile reports whether name is an hour's summary, or the temporary
+// file writeFileAtomic left behind if power was lost while saving one
+// (".<summary name>-<random>"), which holds the same private counts.
+func isSumFile(name string) bool {
+	name = strings.TrimPrefix(name, ".")
+	if len(name) < len(sumLayout) {
+		return false
+	}
+	_, err := time.Parse(sumLayout, name[:len(sumLayout)])
+	return err == nil && strings.HasPrefix(name[len(sumLayout):], ".json")
 }
 
 // startHour makes h the hour being counted, continuing its saved summary
@@ -679,7 +696,7 @@ func (l *queryLog) cleanup(now time.Time) {
 			return
 		}
 		for _, e := range ents {
-			name := e.Name()
+			name := strings.TrimPrefix(e.Name(), ".") // a summary's leftover temporary file
 			if len(name) < len(layout) {
 				continue
 			}
@@ -687,7 +704,7 @@ func (l *queryLog) cleanup(now time.Time) {
 			if err != nil || !t.Before(cutoff) {
 				continue
 			}
-			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
 				log.Warningf("Query log: %v", err)
 			}
 		}

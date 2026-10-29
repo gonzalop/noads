@@ -459,14 +459,14 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
       <div class="part">
         <h3>Don't log these clients</h3>
         <p class="small muted">Their queries are neither recorded nor counted, for example a guest's phone. One IP address or subnet per line, optionally followed by # and a note.
-          What they asked before stays in the history.</p>
+          They are left out of Recently blocked too. What they asked before stays in the history.</p>
         <textarea id="log-exclude" spellcheck="false" aria-label="Clients not to log" placeholder="192.168.1.50 # guest phone&#10;192.168.2.0/24"></textarea>
         <div class="row" style="margin-top:8px"><button class="primary" id="log-exclude-save" disabled>Save</button></div>
         <div id="log-exclude-msg" class="msg"></div>
       </div>
       <div class="part">
         <h3>Delete history</h3>
-        <p class="small muted">Deletes every logged query and the counts behind the charts. Logging goes on.</p>
+        <p class="small muted">Deletes every logged query, the counts behind the charts and the Recently blocked list. Logging goes on.</p>
         <button class="danger" id="log-delete">Delete history…</button>
         <div id="log-delete-msg" class="msg"></div>
       </div>

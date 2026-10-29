@@ -1363,7 +1363,7 @@ $("log-exclude-save").addEventListener("click", async () => {
 
 $("log-delete").addEventListener("click", () => ask({
   title: "Delete the query history?",
-  text: "Every logged query and the counts behind the charts are deleted. This cannot be undone.",
+  text: "Every logged query, the counts behind the charts and the Recently blocked list are deleted. This cannot be undone.",
   ok: "Delete history",
   danger: true,
   action: async () => {

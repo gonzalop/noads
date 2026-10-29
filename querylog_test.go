@@ -219,6 +219,8 @@ func TestQueryLogCleanup(t *testing.T) {
 		"2026-10-27T11-45-00Z.jsonl.gz":   true,  // may hold queries up to 12:45
 		"2026-10-29T12-00-00Z.jsonl.gz":   true,
 		"sum/2026-10-27T10Z.json":         false,
+		"sum/.2026-10-27T10Z.json-12345":  false, // left by a power cut while saving
+		"sum/.2026-10-27T12Z.json-6789":   true,
 		"sum/2026-10-27T11Z.json":         false,
 		"sum/2026-10-27T12Z.json":         true,
 		"notes.txt":                       true,
@@ -702,6 +704,30 @@ func TestQueryLogExclude(t *testing.T) {
 		t.Errorf("notes %v, want none from a subnet", notes)
 	}
 
+	// Kept out of Recently blocked too, unlike other clients.
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("ads.example\n"), 0o644)
+	na.FromDir(dir)
+	na.recent = newRecentLog(10)
+	block := func() {
+		req := new(dns.Msg).SetQuestion("ads.example.", dns.TypeA)
+		na.ServeDNS(context.Background(), dnstest.NewRecorder(&test.ResponseWriter{}), req)
+	}
+	block()
+	if got, _, _ := na.recent.since(0); len(got) != 0 {
+		t.Errorf("recent %v, want nothing from a client not to log", got)
+	}
+	sc, _ = parseClients([]string{"192.168.1.50"}, false)
+	na.qlog.exclude.Store(sc)
+	block()
+	if got, _, _ := na.recent.since(0); len(got) != 1 {
+		t.Errorf("recent %v, want the query of a logged client", got)
+	}
+	for len(na.qlog.ch) > 0 {
+		<-na.qlog.ch
+	}
+	sc, _ = parseClients([]string{"10.240.0.0/16 # guests"}, false)
+	na.qlog.exclude.Store(sc)
+
 	// Saved and read back after a restart.
 	na.saveSettings(dir)
 	fresh := &NoAds{qlog: newQueryLog(time.Hour)}
@@ -717,6 +743,7 @@ func TestQueryLogDeleteHistory(t *testing.T) {
 	os.WriteFile(filepath.Join(l.dir, old.UTC().Format(segmentLayout)+segmentExt), []byte("x"), 0o640)
 	os.WriteFile(l.sumPath(old.Truncate(time.Hour)), []byte("{}"), 0o640)
 	os.WriteFile(filepath.Join(l.dir, "sum", "notes.txt"), nil, 0o640) // not ours
+	os.WriteFile(filepath.Join(l.dir, "sum", "."+old.UTC().Format(sumLayout)+".json-123"), []byte("{}"), 0o600)
 	now := time.Now()
 	for range 3 {
 		l.add(queryEntry{at: now.UnixNano(), name: "before.example."})
@@ -787,7 +814,11 @@ func TestUIQueryLogSettings(t *testing.T) {
 	if u.na.qlog.exclude.Load() != nil {
 		t.Error("blank list did not clear it")
 	}
+	u.na.recent.add("ads.example.com.", "", dns.TypeA, nil, "lists")
 	if w := do(h, "POST", "/api/querylog/delete", ""); w.Code != 200 {
 		t.Errorf("delete: %d %s", w.Code, w.Body)
+	}
+	if got, _, _ := u.na.recent.since(0); len(got) != 0 {
+		t.Errorf("recent %v after deleting the history, want none", got)
 	}
 }
