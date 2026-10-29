@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -788,12 +789,12 @@ func TestQueryLogDeleteHistory(t *testing.T) {
 
 func TestUIQueryLogSettings(t *testing.T) {
 	u, h := newTestUI(t)
-	for _, p := range []string{"/api/querylog/exclude", "/api/querylog/delete"} {
+	for _, p := range []string{"/api/querylog/exclude", "/api/querylog/aliases", "/api/querylog/delete"} {
 		method := "POST"
-		if strings.HasSuffix(p, "exclude") {
+		if strings.HasSuffix(p, "exclude") || strings.HasSuffix(p, "aliases") {
 			method = "PUT"
 		}
-		if w := do(h, method, p, `{"clients":[]}`); w.Code != http.StatusConflict {
+		if w := do(h, method, p, `{"clients":[],"aliases":[]}`); w.Code != http.StatusConflict {
 			t.Errorf("%s without querylog: %d, want 409", p, w.Code)
 		}
 	}
@@ -817,6 +818,44 @@ func TestUIQueryLogSettings(t *testing.T) {
 	if u.na.qlog.exclude.Load() != nil {
 		t.Error("blank list did not clear it")
 	}
+
+	if w := do(h, "PUT", "/api/querylog/aliases", `{"aliases":["not an ip"]}`); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("bad alias: %d, want 422", w.Code)
+	}
+	if w := do(h, "PUT", "/api/querylog/aliases", `{"aliases":["192.168.1.50 Living room TV", ""]}`); w.Code != 200 {
+		t.Fatalf("set alias: %d %s", w.Code, w.Body)
+	}
+	json.Unmarshal(do(h, "GET", "/api/stats?range=1h", "").Body.Bytes(), &st)
+	if len(st.Aliases) != 1 || st.Aliases[0] != "192.168.1.50 Living room TV" {
+		t.Errorf("aliases %v", st.Aliases)
+	}
+	if u.na.clientAliases()["192.168.1.50"] != "Living room TV" {
+		t.Errorf("clientAliases = %v", u.na.clientAliases())
+	}
+
+	// Verify persistence in sources.json
+	fresh := &NoAds{}
+	fresh.loadSettings(u.dir)
+	if fresh.clientAliases()["192.168.1.50"] != "Living room TV" {
+		t.Errorf("fresh loadSettings did not load alias: %v", fresh.clientAliases())
+	}
+
+	// Verify /api/recent gets alias attached
+	u.na.recent.add("blocked.test.", "", dns.TypeA, &net.UDPAddr{IP: net.ParseIP("192.168.1.50")}, "lists")
+	var recResp struct {
+		Entries []recentEntry `json:"entries"`
+	}
+	json.Unmarshal(do(h, "GET", "/api/recent", "").Body.Bytes(), &recResp)
+	if len(recResp.Entries) != 1 || recResp.Entries[0].Alias != "Living room TV" {
+		t.Errorf("recent entries: %+v", recResp.Entries)
+	}
+
+	// Clearing aliases with blank list
+	do(h, "PUT", "/api/querylog/aliases", `{"aliases":["  "]}`)
+	if u.na.aliases.Load() != nil {
+		t.Error("blank alias list did not clear it")
+	}
+
 	u.na.recent.add("ads.example.com.", "", dns.TypeA, nil, "lists")
 	if w := do(h, "POST", "/api/querylog/delete", ""); w.Code != 200 {
 		t.Errorf("delete: %d %s", w.Code, w.Body)

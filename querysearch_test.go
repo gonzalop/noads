@@ -178,4 +178,13 @@ func TestUIQueries(t *testing.T) {
 	if len(r.Entries) != 1 || r.Entries[0].Name != "q5.example" || r.Entries[0].Note != "tablet" {
 		t.Errorf("entries %+v, want q5.example from the tablet", r.Entries)
 	}
+
+	// Alias allows searching by alias name directly
+	al, _ := parseAliases([]string{"192.168.1.2 tablet"})
+	u.na.aliases.Store(al)
+	r = searchResult{}
+	json.Unmarshal(do(h, "GET", "/api/queries?client=tablet&name=Q5.Example.", "").Body.Bytes(), &r)
+	if len(r.Entries) != 1 || r.Entries[0].Name != "q5.example" {
+		t.Errorf("search by alias name: %+v", r.Entries)
+	}
 }

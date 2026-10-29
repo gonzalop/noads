@@ -22,8 +22,10 @@ type clientScope struct {
 }
 
 const (
-	maxClients    = 256
-	maxClientNote = 60
+	maxClients     = 256
+	maxClientNote  = 60
+	maxAliases     = 256
+	maxClientAlias = 60
 )
 
 // parseClients checks client lines and returns the scope they make.
@@ -164,4 +166,107 @@ func (na *NoAds) clientNotes() map[string]string {
 		}
 	}
 	return notes
+}
+
+// clientAliases returns the map of client IP to alias name, or nil if none.
+func (na *NoAds) clientAliases() map[string]string {
+	al := na.aliases.Load()
+	if al == nil {
+		return nil
+	}
+	res := make(map[string]string, len(al.names))
+	for k, v := range al.names {
+		res[k] = v
+	}
+	return res
+}
+
+// clientAliases maps client IP addresses to user-friendly alias names.
+type clientAliases struct {
+	lines []string          // normalized "IP name" lines for saving and display
+	names map[string]string // ip string -> alias name
+}
+
+// parseAliases parses alias lines. Each line is an IP address followed by
+// an alias name (separated by whitespace, "=", or "#"). Blank and comment
+// lines are ignored.
+func parseAliases(lines []string) (*clientAliases, error) {
+	al := &clientAliases{
+		lines: []string{},
+		names: make(map[string]string),
+	}
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		var addr, name string
+		if before, after, ok := strings.Cut(line, "#"); ok {
+			addr, name = before, after
+		} else if before, after, ok := strings.Cut(line, "="); ok {
+			addr, name = before, after
+		} else {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				addr = fields[0]
+				name = strings.TrimSpace(line[len(fields[0]):])
+			} else {
+				addr = line
+			}
+		}
+		addr = strings.TrimSpace(addr)
+		name = strings.TrimSpace(name)
+		if addr == "" {
+			continue
+		}
+		if name == "" {
+			return nil, fmt.Errorf("%q has an address but no alias name", line)
+		}
+		if strings.Contains(addr, "/") {
+			return nil, fmt.Errorf("%q is a subnet; aliases must be single IP addresses", addr)
+		}
+		ip, err := netip.ParseAddr(addr)
+		if err != nil || ip.Zone() != "" {
+			return nil, fmt.Errorf("%q is not a valid IP address", addr)
+		}
+		ip = ip.Unmap()
+		ipStr := ip.String()
+		if len([]rune(name)) > maxClientAlias {
+			return nil, fmt.Errorf("the alias of %s is longer than %d characters", ipStr, maxClientAlias)
+		}
+		if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return nil, fmt.Errorf("the alias of %s has control characters", ipStr)
+		}
+		if _, exists := al.names[ipStr]; exists {
+			return nil, fmt.Errorf("duplicate alias for %s", ipStr)
+		}
+		al.names[ipStr] = name
+		al.lines = append(al.lines, ipStr+" "+name)
+	}
+	if len(al.names) > maxAliases {
+		return nil, fmt.Errorf("more than %d aliases", maxAliases)
+	}
+	if len(al.names) == 0 {
+		return nil, nil
+	}
+	return al, nil
+}
+
+// clientIP returns the IP address corresponding to an alias name (case-insensitive),
+// or the original string if not found.
+func (na *NoAds) clientIP(query string) string {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return ""
+	}
+	al := na.aliases.Load()
+	if al == nil {
+		return query
+	}
+	for ip, name := range al.names {
+		if strings.EqualFold(name, query) {
+			return ip
+		}
+	}
+	return query
 }

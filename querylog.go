@@ -663,7 +663,8 @@ func topMap(m map[string]int64, n int) map[string]int64 {
 type countEntry struct {
 	Name  string `json:"name"`
 	Count int64  `json:"count"`
-	Note  string `json:"note,omitempty"` // a client's note from the client scopes
+	Alias string `json:"alias,omitempty"` // friendly name configured in client aliases
+	Note  string `json:"note,omitempty"`  // a client's note from the client scopes
 	// Blocked is how many of a client's queries were blocked.
 	Blocked int64 `json:"blocked,omitempty"`
 }
@@ -749,6 +750,8 @@ type statsResponse struct {
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
 	// Exclude are the clients not logged, as client lines.
 	Exclude []string `json:"exclude"`
+	// Aliases are the client aliases, as lines of IP and alias name.
+	Aliases []string `json:"aliases,omitempty"`
 	// Refresh is how often each range's numbers change, in seconds: how
 	// long its answer is cached.
 	Refresh map[string]int64 `json:"refresh"`

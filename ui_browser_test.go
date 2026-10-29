@@ -1058,7 +1058,7 @@ func TestBrowserQueryLogSettings(t *testing.T) {
 
 	e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6)
 	out = e.run(`
-    out.shown = visible("#log-settings") + "|" + document.getElementById("log-exclude-save").disabled;
+    out.shown = visible("#log-settings") + "|" + document.getElementById("log-exclude-save").disabled + "|" + document.getElementById("log-aliases-save").disabled;
     const area = document.getElementById("log-exclude");
     area.value = "nope";
     area.dispatchEvent(new Event("input"));
@@ -1070,18 +1070,30 @@ func TestBrowserQueryLogSettings(t *testing.T) {
     click("#log-exclude-save");
     await sleep(400);
     out.saved = text("#log-exclude-msg") + "|" + area.value + "|" + document.getElementById("log-exclude-save").disabled;
+    const aArea = document.getElementById("log-aliases");
+    aArea.value = "192.168.1.2 Living Room";
+    aArea.dispatchEvent(new Event("input"));
+    click("#log-aliases-save");
+    await sleep(400);
+    out.aliasSaved = text("#log-aliases-msg") + "|" + aArea.value + "|" + document.getElementById("log-aliases-save").disabled;
+    out.aliasTable = $$("#log-rows td.client .link").map(x => x.textContent + ":" + x.title).join("|");
     click("#log-delete");
     out.ask = text("#ask-title") + "|" + document.getElementById("ask-ok").className;
     document.getElementById("ask-form").requestSubmit();
     await sleep(500);
     out.deleted = text("#log-delete-msg") + "|" + $$("#log-rows td.name").length + "|" + text("#st-total") + "|" + document.getElementById("ask-dialog").open;
-`, "#queries", 4*time.Second)
-	want(t, out, "shown", "true|true")
+`, "#queries", 5*time.Second)
+	want(t, out, "shown", "true|true|true")
 	want(t, out, "bad", "Not saved:", "not an IP address")
 	want(t, out, "saved", "Saved.|192.168.1.2 # phone|true")
+	want(t, out, "aliasSaved", "Saved.|192.168.1.2 Living Room|true")
+	want(t, out, "aliasTable", "Living Room:192.168.1.2")
 	want(t, out, "ask", "Delete the query history?|danger")
 	want(t, out, "deleted", "History deleted.|0|0|false")
 	if sc := e.na.qlog.exclude.Load(); sc == nil || sc.Clients[0] != "192.168.1.2 # phone" {
 		t.Errorf("exclude on the server: %+v", sc)
+	}
+	if al := e.na.aliases.Load(); al == nil || al.names["192.168.1.2"] != "Living Room" {
+		t.Errorf("aliases on the server: %+v", al)
 	}
 }

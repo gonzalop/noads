@@ -259,6 +259,9 @@ type settings struct {
 	// QueryLogExclude are the clients whose queries are not logged, as
 	// lines of a client list.
 	QueryLogExclude []string `json:"querylog_exclude,omitempty"`
+	// ClientAliases are the friendly names for client IP addresses, as
+	// lines of "IP name".
+	ClientAliases []string `json:"client_aliases,omitempty"`
 }
 
 type listInfo struct {
@@ -349,6 +352,13 @@ func (na *NoAds) loadSettings(dir string) {
 		}
 		l.exclude.Store(sc)
 	}
+	var al *clientAliases
+	if len(s.ClientAliases) > 0 {
+		if al, err = parseAliases(s.ClientAliases); err != nil {
+			log.Warningf("Ignoring the client aliases in %s: %v", settingsFile, err)
+		}
+	}
+	na.aliases.Store(al)
 
 	if migrate {
 		if err := na.saveSettings(dir); err != nil {
@@ -411,6 +421,9 @@ func (na *NoAds) saveSettings(dir string) error {
 		if sc := l.exclude.Load(); sc != nil {
 			cur.QueryLogExclude = sc.Clients
 		}
+	}
+	if al := na.aliases.Load(); al != nil {
+		cur.ClientAliases = al.lines
 	}
 	data, err := json.MarshalIndent(cur, "", "  ")
 	if err != nil {

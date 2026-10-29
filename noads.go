@@ -36,6 +36,7 @@ type NoAds struct {
 	recent       *recentLog    // recently blocked queries; nil without the UI
 	qlog         *queryLog     // nil without querylog
 	qlogKeep     time.Duration // querylog's keep; 0 without querylog
+	aliases      atomic.Pointer[clientAliases]
 }
 
 // Name implements the plugin.Handler interface.

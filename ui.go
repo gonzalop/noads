@@ -498,6 +498,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /api/queries", u.requireAuth(u.handleQueries))
 	mux.HandleFunc("POST /api/querylog", u.requireAuth(u.handleQueryLog))
 	mux.HandleFunc("PUT /api/querylog/exclude", u.requireAuth(u.handleQueryLogExclude))
+	mux.HandleFunc("PUT /api/querylog/aliases", u.requireAuth(u.handleQueryLogAliases))
 	mux.HandleFunc("POST /api/querylog/delete", u.requireAuth(u.handleQueryLogDelete))
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
@@ -1158,6 +1159,12 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 	entries, last, cleared := u.na.recent.since(after)
+	notes := u.na.clientNotes()
+	aliases := u.na.clientAliases()
+	for i := range entries {
+		entries[i].Note = notes[entries[i].Client]
+		entries[i].Alias = aliases[entries[i].Client]
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance":      strconv.FormatInt(u.startedAt.UnixNano(), 10),
 		"last_id":       last,
@@ -1181,6 +1188,8 @@ type recentEntry struct {
 	Via    string    `json:"via,omitempty"` // CNAME target that was blocked, if any
 	Type   string    `json:"type"`
 	Client string    `json:"client"`
+	Alias  string    `json:"alias,omitempty"`
+	Note   string    `json:"note,omitempty"`
 	Source string    `json:"source"` // id of the source that blocked it
 }
 
@@ -1265,9 +1274,11 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notes := u.na.clientNotes()
+	aliases := u.na.clientAliases()
 	clients := make([]countEntry, len(st.TopClients)) // st is shared with the cache
 	for i, c := range st.TopClients {
 		c.Note = notes[c.Name]
+		c.Alias = aliases[c.Name]
 		clients[i] = c
 	}
 	st.TopClients = clients
@@ -1278,6 +1289,10 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 	st.Exclude = []string{}
 	if sc := u.na.qlog.exclude.Load(); sc != nil {
 		st.Exclude = sc.Clients
+	}
+	st.Aliases = []string{}
+	if al := u.na.aliases.Load(); al != nil {
+		st.Aliases = al.lines
 	}
 	st.Off = u.na.qlog.off.Load()
 	if t := u.na.qlog.pauseEnd(); !t.IsZero() {
@@ -1324,6 +1339,44 @@ func (u *webUI) handleQueryLogExclude(w http.ResponseWriter, r *http.Request) {
 		n = len(sc.Clients)
 	}
 	log.Infof("Clients not to log set from the web UI (%d clients)", n)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleQueryLogAliases sets the client aliases:
+// {"aliases": [lines of IP and alias]}; none clears them.
+func (u *webUI) handleQueryLogAliases(w http.ResponseWriter, r *http.Request) {
+	l := u.na.qlog
+	if l == nil {
+		writeError(w, http.StatusConflict, "the Corefile has no querylog")
+		return
+	}
+	var req struct {
+		Aliases []string `json:"aliases"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	al, err := parseAliases(req.Aliases)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	old := u.na.aliases.Load()
+	u.na.aliases.Store(al)
+	if err := u.na.saveSettings(u.dir); err != nil {
+		u.na.aliases.Store(old)
+		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
+		return
+	}
+	n := 0
+	if al != nil {
+		n = len(al.names)
+	}
+	log.Infof("Client aliases set from the web UI (%d aliases)", n)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -1409,6 +1462,9 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c := strings.TrimSpace(p.Get("client")); c != "" {
+		if ip := u.na.clientIP(c); ip != "" {
+			c = ip
+		}
 		a, err := netip.ParseAddr(c)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("%q is not an IP address", c))
@@ -1430,8 +1486,10 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notes := u.na.clientNotes()
+	aliases := u.na.clientAliases()
 	for i := range res.Entries {
 		res.Entries[i].Note = notes[res.Entries[i].Client]
+		res.Entries[i].Alias = aliases[res.Entries[i].Client]
 	}
 	writeJSON(w, http.StatusOK, res)
 }

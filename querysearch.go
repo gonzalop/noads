@@ -27,7 +27,8 @@ const (
 type logLine struct {
 	Time   time.Time `json:"time"`
 	Client string    `json:"client"`
-	Note   string    `json:"note,omitempty"` // the client's note, added by the UI
+	Alias  string    `json:"alias,omitempty"` // friendly name configured in client aliases
+	Note   string    `json:"note,omitempty"`  // the client's note, added by the UI
 	Name   string    `json:"name"`
 	Type   string    `json:"type"`
 	Rcode  any       `json:"rcode"` // a name, or a number without one

@@ -192,3 +192,91 @@ func TestUIClients(t *testing.T) {
 		t.Error("clearing left a scope")
 	}
 }
+
+func TestParseAliases(t *testing.T) {
+	al, err := parseAliases([]string{
+		" 192.168.1.10 Living room TV ",
+		"# comment line",
+		"",
+		"192.168.1.20 # Bedroom Apple TV",
+		"192.168.1.30 = Office PC",
+		"::ffff:192.168.1.40 Guest Phone",
+		"2001:db8::1 Alice Laptop",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(al.names) != 5 {
+		t.Fatalf("len = %d, want 5", len(al.names))
+	}
+	if al.names["192.168.1.10"] != "Living room TV" ||
+		al.names["192.168.1.20"] != "Bedroom Apple TV" ||
+		al.names["192.168.1.30"] != "Office PC" ||
+		al.names["192.168.1.40"] != "Guest Phone" ||
+		al.names["2001:db8::1"] != "Alice Laptop" {
+		t.Errorf("unexpected names: %+v", al.names)
+	}
+	wantLines := []string{
+		"192.168.1.10 Living room TV",
+		"192.168.1.20 Bedroom Apple TV",
+		"192.168.1.30 Office PC",
+		"192.168.1.40 Guest Phone",
+		"2001:db8::1 Alice Laptop",
+	}
+	if strings.Join(al.lines, "|") != strings.Join(wantLines, "|") {
+		t.Errorf("lines = %v, want %v", al.lines, wantLines)
+	}
+
+	empty, err := parseAliases([]string{"", "  ", "# only comments"})
+	if err != nil || empty != nil {
+		t.Errorf("parseAliases(empty) = (%v, %v), want (nil, nil)", empty, err)
+	}
+
+	for _, bad := range [][]string{
+		{"192.168.1.10"}, // no name
+		{"192.168.1.10 # "},
+		{"192.168.1.10 = "},
+		{"192.168.1.0/24 Subnet"},
+		{"not-an-ip Device"},
+		{"192.168.1.10 " + strings.Repeat("a", maxClientAlias+1)},
+		{"192.168.1.10 invalid\x00char"},
+		{"192.168.1.10 First", "192.168.1.10 Second"}, // duplicate
+	} {
+		if _, err := parseAliases(bad); err == nil {
+			t.Errorf("parseAliases(%q) accepted, want error", bad)
+		}
+	}
+}
+
+func TestClientIPAndNotes(t *testing.T) {
+	na := &NoAds{}
+	al, err := parseAliases([]string{
+		"192.168.1.10 Living room TV",
+		"192.168.1.20 Office PC",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	na.aliases.Store(al)
+
+	if got := na.clientIP("Living room TV"); got != "192.168.1.10" {
+		t.Errorf("clientIP(Living room TV) = %q, want 192.168.1.10", got)
+	}
+	if got := na.clientIP("living room tv"); got != "192.168.1.10" {
+		t.Errorf("clientIP(living room tv) = %q, want 192.168.1.10", got)
+	}
+	if got := na.clientIP("192.168.1.10"); got != "192.168.1.10" {
+		t.Errorf("clientIP(192.168.1.10) = %q, want 192.168.1.10", got)
+	}
+	if got := na.clientIP("Unknown"); got != "Unknown" {
+		t.Errorf("clientIP(Unknown) = %q, want Unknown", got)
+	}
+	if got := na.clientIP(""); got != "" {
+		t.Errorf("clientIP() = %q, want empty", got)
+	}
+
+	aliases := na.clientAliases()
+	if aliases["192.168.1.10"] != "Living room TV" || aliases["192.168.1.20"] != "Office PC" {
+		t.Errorf("clientAliases() = %+v", aliases)
+	}
+}

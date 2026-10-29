@@ -1108,7 +1108,19 @@ function recentRow(e) {
   }
 
   cell("type hide-sm", e.type);
-  cell("client hide-sm", e.client);
+  const clientCell = cell("client hide-sm");
+  if (e.alias) {
+    clientCell.textContent = e.alias;
+    clientCell.title = e.client;
+  } else {
+    clientCell.textContent = e.client;
+    if (e.note) {
+      const n = document.createElement("span");
+      n.className = "muted";
+      n.textContent = " " + e.note;
+      clientCell.append(n);
+    }
+  }
 
   const src = document.createElement("span");
   src.className = e.source === "lists" ? "src" : "src custom";
@@ -1338,12 +1350,13 @@ $("log-resume").addEventListener("click", () => setLogging({}));
 
 // --- logging settings ---
 
-let excludeDirty = false;
-const excludeArea = $("log-exclude");
+let excludeDirty = false, aliasesDirty = false;
+const excludeArea = $("log-exclude"), aliasesArea = $("log-aliases");
 
 function renderLogSettings(d) {
   $("log-settings").hidden = !d.enabled;
   if (!excludeDirty) excludeArea.value = (d.exclude || []).join("\n");
+  if (!aliasesDirty) aliasesArea.value = (d.aliases || []).join("\n");
 }
 
 excludeArea.addEventListener("input", () => {
@@ -1360,6 +1373,23 @@ $("log-exclude-save").addEventListener("click", async () => {
   setMsg($("log-exclude-msg"), "ok", "Saved.");
   statsJSON = ""; // show the list as the server keeps it
   refreshStats();
+});
+
+aliasesArea.addEventListener("input", () => {
+  aliasesDirty = true;
+  $("log-aliases-save").disabled = false;
+  setMsg($("log-aliases-msg"), "", "");
+});
+
+$("log-aliases-save").addEventListener("click", async () => {
+  const { ok, data } = await api("PUT", "/api/querylog/aliases", { aliases: aliasesArea.value.split("\n") });
+  if (!ok) return setMsg($("log-aliases-msg"), "bad", "Not saved: " + ((data && data.error) || "unknown error"));
+  aliasesDirty = false;
+  $("log-aliases-save").disabled = true;
+  setMsg($("log-aliases-msg"), "ok", "Saved.");
+  statsJSON = "";
+  refreshStats();
+  searchLog();
 });
 
 $("log-delete").addEventListener("click", () => ask({
@@ -1432,10 +1462,12 @@ function renderTop(tbody, rows, check, clients = false) {
     } else {
       const a = document.createElement("span");
       a.className = "link";
-      a.textContent = r.name;
+      a.textContent = r.alias || r.name;
       a.addEventListener("click", () => showClientLog(r.name));
       name.append(a);
-      if (r.note) {
+      if (r.alias) {
+        name.title = r.name;
+      } else if (r.note) {
         const n = document.createElement("span");
         n.className = "muted";
         n.textContent = " " + r.note;
@@ -1634,15 +1666,22 @@ function logRow(e) {
   if (e.client) {
     const c = document.createElement("span");
     c.className = "link";
-    c.textContent = e.client;
-    c.title = "Show only this client's queries";
-    c.addEventListener("click", () => showClientLog(e.client));
-    client.append(c);
-    if (e.note) {
-      const n = document.createElement("span");
-      n.className = "muted";
-      n.textContent = " " + e.note;
-      client.append(n);
+    if (e.alias) {
+      c.textContent = e.alias;
+      c.title = e.client;
+      c.addEventListener("click", () => showClientLog(e.client));
+      client.append(c);
+    } else {
+      c.textContent = e.client;
+      c.title = "Show only this client's queries";
+      c.addEventListener("click", () => showClientLog(e.client));
+      client.append(c);
+      if (e.note) {
+        const n = document.createElement("span");
+        n.className = "muted";
+        n.textContent = " " + e.note;
+        client.append(n);
+      }
     }
   }
   const [cls, text] = resultText(e);

@@ -183,7 +183,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 #log-settings h3 { font-size: 14px; margin: 0 0 4px; }
 #log-settings p { margin: 0 0 8px; }
 #log-settings .menu-list { left: 0; right: auto; }
-#log-exclude { min-height: 90px; }
+#log-exclude, #log-aliases { min-height: 90px; }
 #log-settings .part + .part { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 #log-table td { padding: 6px 8px; white-space: nowrap; vertical-align: middle; }
 #log-table thead th { position: sticky; top: 0; z-index: 1; background: var(--card); }
@@ -436,7 +436,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
       <h2>Query log</h2>
       <form id="log-form" class="row" style="margin-bottom:10px">
         <input type="text" id="log-name" placeholder="Domain contains…" aria-label="Domain contains" autocomplete="off" spellcheck="false">
-        <input type="text" id="log-client" placeholder="Client IP" aria-label="Client IP address" autocomplete="off" spellcheck="false" style="flex:0 1 11em;min-width:8em">
+        <input type="text" id="log-client" placeholder="Client IP or alias" aria-label="Client IP address or alias" autocomplete="off" spellcheck="false" style="flex:0 1 12em;min-width:8em">
         <select id="log-result" aria-label="Result">
           <option value="">All results</option><option value="blocked">Blocked</option><option value="forwarded">Resolved</option>
           <option value="allowed">Allowed by allowlist</option><option value="signal">DoH / Private Relay signal</option>
@@ -473,6 +473,13 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <textarea id="log-exclude" spellcheck="false" aria-label="Clients not to log" placeholder="192.168.1.50 # guest phone&#10;192.168.2.0/24"></textarea>
         <div class="row" style="margin-top:8px"><button class="primary" id="log-exclude-save" disabled>Save</button></div>
         <div id="log-exclude-msg" class="msg"></div>
+      </div>
+      <div class="part">
+        <h3>Client aliases</h3>
+        <p class="small muted">Friendly names replace IP addresses in query reports and recently blocked queries; hover to see the IP. One IP address and name per line.</p>
+        <textarea id="log-aliases" spellcheck="false" aria-label="Client aliases" placeholder="192.168.1.10 Living room TV&#10;192.168.1.50 # guest phone"></textarea>
+        <div class="row" style="margin-top:8px"><button class="primary" id="log-aliases-save" disabled>Save</button></div>
+        <div id="log-aliases-msg" class="msg"></div>
       </div>
       <div class="part">
         <h3>Delete history</h3>
