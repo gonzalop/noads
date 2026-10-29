@@ -1351,6 +1351,7 @@ $("log-resume").addEventListener("click", () => setLogging({}));
 // --- logging settings ---
 
 let excludeDirty = false, aliasesDirty = false;
+let excludeTimer, aliasesTimer;
 const excludeArea = $("log-exclude"), aliasesArea = $("log-aliases");
 
 function renderLogSettings(d) {
@@ -1362,6 +1363,7 @@ function renderLogSettings(d) {
 excludeArea.addEventListener("input", () => {
   excludeDirty = true;
   $("log-exclude-save").disabled = false;
+  clearTimeout(excludeTimer);
   setMsg($("log-exclude-msg"), "", "");
 });
 
@@ -1371,6 +1373,8 @@ $("log-exclude-save").addEventListener("click", async () => {
   excludeDirty = false;
   $("log-exclude-save").disabled = true;
   setMsg($("log-exclude-msg"), "ok", "Saved.");
+  clearTimeout(excludeTimer);
+  excludeTimer = setTimeout(() => { if ($("log-exclude-msg").textContent === "Saved.") setMsg($("log-exclude-msg"), "", ""); }, 4000);
   statsJSON = ""; // show the list as the server keeps it
   refreshStats();
 });
@@ -1378,6 +1382,7 @@ $("log-exclude-save").addEventListener("click", async () => {
 aliasesArea.addEventListener("input", () => {
   aliasesDirty = true;
   $("log-aliases-save").disabled = false;
+  clearTimeout(aliasesTimer);
   setMsg($("log-aliases-msg"), "", "");
 });
 
@@ -1387,6 +1392,8 @@ $("log-aliases-save").addEventListener("click", async () => {
   aliasesDirty = false;
   $("log-aliases-save").disabled = true;
   setMsg($("log-aliases-msg"), "ok", "Saved.");
+  clearTimeout(aliasesTimer);
+  aliasesTimer = setTimeout(() => { if ($("log-aliases-msg").textContent === "Saved.") setMsg($("log-aliases-msg"), "", ""); }, 4000);
   statsJSON = "";
   refreshStats();
   searchLog();
