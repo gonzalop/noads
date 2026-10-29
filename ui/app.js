@@ -1318,8 +1318,9 @@ function renderLogSwitch(d) {
   $("log-resume").hidden = !stopped;
   const state = $("log-state");
   state.hidden = !stopped;
-  if (d.off) state.textContent = "Logging is off until you resume it. Queries meanwhile are not recorded or counted.";
-  else if (d.paused_until) state.textContent = "Logging is paused until " + clock(d.paused_until) + ". Queries meanwhile are not recorded or counted.";
+  const tail = " Queries meanwhile are not recorded or counted. Resume it in Logging settings below.";
+  if (d.off) state.textContent = "Logging is off until you resume it." + tail;
+  else if (d.paused_until) state.textContent = "Logging is paused until " + clock(d.paused_until) + "." + tail;
 }
 
 // Errors go to their own line: #log-state shows the switch's state and

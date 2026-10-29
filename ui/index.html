@@ -182,6 +182,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 #log-form select { flex: 0 0 auto; }
 #log-settings h3 { font-size: 14px; margin: 0 0 4px; }
 #log-settings p { margin: 0 0 8px; }
+#log-settings .menu-list { left: 0; right: auto; }
 #log-exclude { min-height: 90px; }
 #log-settings .part + .part { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 #log-table td { padding: 6px 8px; white-space: nowrap; vertical-align: middle; }
@@ -408,19 +409,11 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
     <section>
       <div class="row" style="justify-content:space-between;margin-bottom:12px">
         <h2 style="margin:0">Queries</h2>
-        <div class="row">
-          <div class="menu" id="log-pause-menu" hidden>
-            <button class="menu-btn" aria-haspopup="true">Pause logging ▾</button>
-            <div class="menu-list" hidden><button data-min="5">5 minutes</button><button data-min="30">30 minutes</button><button data-min="60">1 hour</button><button data-min="240">4 hours</button><button data-min="forever">Until I resume</button></div>
-          </div>
-          <button id="log-resume" hidden>Resume logging</button>
-          <div class="row" id="stats-range" role="group" aria-label="Time range">
-            <button data-range="1h" title="Last hour">1 h</button><button data-range="24h" title="Last 24 hours">24 h</button><button data-range="7d" title="Last 7 days">7 days</button><button data-range="30d" title="Last 30 days">30 days</button>
-          </div>
+        <div class="row" id="stats-range" role="group" aria-label="Time range">
+          <button data-range="1h" title="Last hour">1 h</button><button data-range="24h" title="Last 24 hours">24 h</button><button data-range="7d" title="Last 7 days">7 days</button><button data-range="30d" title="Last 30 days">30 days</button>
         </div>
       </div>
       <p id="log-state" class="msg warn" style="margin:0 0 12px" hidden></p>
-      <div id="log-switch-msg" class="msg" style="margin:0 0 12px"></div>
       <p id="stats-off" class="small muted" hidden>The query log is off. Add <code>querylog</code> to the <code>noads</code> block of the Corefile to turn it on.</p>
       <div id="stats-body" hidden>
         <div class="tiles">
@@ -461,6 +454,18 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 
     <section id="log-settings" hidden>
       <h2>Logging settings</h2>
+      <div class="part">
+        <h3>Pause logging</h3>
+        <p class="small muted">Stops recording and counting queries for a while, which leaves a gap in the chart.</p>
+        <div class="row">
+          <div class="menu" id="log-pause-menu" hidden>
+            <button class="menu-btn" aria-haspopup="true">Pause logging ▾</button>
+            <div class="menu-list" hidden><button data-min="5">5 minutes</button><button data-min="30">30 minutes</button><button data-min="60">1 hour</button><button data-min="240">4 hours</button><button data-min="forever">Until I resume</button></div>
+          </div>
+          <button id="log-resume" hidden>Resume logging</button>
+        </div>
+        <div id="log-switch-msg" class="msg"></div>
+      </div>
       <div class="part">
         <h3>Don't log these clients</h3>
         <p class="small muted">Their queries are neither recorded nor counted, for example a guest's phone. One IP address or subnet per line, optionally followed by # and a note.
