@@ -58,14 +58,17 @@ container:
 	@echo "Building container $(CONTAINER_TAG) using $(CONTAINER_CMD)..."
 	$(CONTAINER_CMD) build $(CONTAINER_OPTS) -t $(CONTAINER_TAG) -t $(CONTAINER_IMAGE):latest .
 
-# Tarball with the builder binary, systemd units and install.sh.
+# Tarball with CoreDNS, builder binary, systemd units and install.sh.
 .PHONY: dist
-dist:
+dist: coredns
 	@echo "Packaging $(DIST)/noads-builder-$(VERSION).tar.gz..."
 	@rm -rf $(DIST)
 	@mkdir -p $(DIST_PKG)/bin $(DIST_PKG)/systemd
 	@go build -ldflags "$(LDFLAGS)" -o $(DIST_PKG)/bin/noads-builder ./cmd/builder
-	@cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer contrib/systemd/noads-builder.path contrib/systemd/noads-container.service $(DIST_PKG)/systemd/
+	@cp ./coredns $(DIST_PKG)/bin/coredns
+	@cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer contrib/systemd/noads-builder.path contrib/systemd/noads-container.service contrib/systemd/coredns.service $(DIST_PKG)/systemd/
+	@cp contrib/Corefile.example $(DIST_PKG)/
+	@cp contrib/docker/hosts $(DIST_PKG)/hosts.example
 	@cp contrib/noads.env.example $(DIST_PKG)/
 	@install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
 	@tar -C $(DIST) -czf $(DIST)/noads-builder-$(VERSION).tar.gz noads-builder-$(VERSION)

@@ -72,18 +72,18 @@ Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` 
 -   `last-build.json`: the result of the last build (see `-status`).
 -   `rebuild.request`: touching this file starts a rebuild through `noads-builder.path`, so anything running as `coredns` can request one without root (`touch /var/lib/coredns/noads/rebuild.request`). A request made while a build is running does not start another one.
 
-`make dist` packages the builder binary, both units and an install script into `dist/noads-builder-<version>.tar.gz`. On the target machine:
+`make dist` packages the `coredns` binary, `noads-builder` binary, systemd units, a default `Corefile` and an install script into `dist/noads-builder-<version>.tar.gz`. On the target machine:
 
 ```bash
 tar xzf noads-builder-*.tar.gz && cd noads-builder-*/
 ./install.sh --diff                     # optional: show what would change
-sudo ./install.sh                       # installs binary and units, runs daemon-reload
+sudo ./install.sh                       # installs coredns, builder, units and default Corefile
 sudo systemctl enable --now noads-builder.timer
 sudo systemctl enable --now noads-builder.path   # optional: rebuild on request
 sudo systemctl start noads-builder.service   # optional: build once now
 ```
 
-`install.sh` also starts the timer and path units if they are enabled (enabling alone only starts them at the next boot), and creates an empty `rebuild.request` so the first rebuild request is not missed. It overwrites the units on every run, so put local changes (extra `-url` flags, different paths) in a drop-in with `systemctl edit noads-builder.service` instead of editing the unit (to override `ExecStart`, add an empty `ExecStart=` line before the new one). Combine it with `reload` in the `Corefile` (see below) so CoreDNS picks up the new file without a restart.
+`install.sh` installs both binaries to `/usr/local/bin`, installs `coredns.service` and `noads-builder` units, sets up default `/etc/coredns/Corefile` and `/etc/coredns/hosts` if missing, starts the services, and creates an empty `rebuild.request` so the first rebuild request is not missed. It overwrites the units on every run, so put local changes (extra `-url` flags, different paths) in a drop-in with `systemctl edit noads-builder.service` instead of editing the unit (to override `ExecStart`, add an empty `ExecStart=` line before the new one). Combine it with `reload` in the `Corefile` (see below) so CoreDNS picks up the new file without a restart.
 
 ### Running with Podman or Docker
 

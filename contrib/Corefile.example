@@ -1,0 +1,30 @@
+.:53 {
+    errors
+    reload 1m
+
+    # Prometheus metrics on 127.0.0.1 (unauthenticated)
+    prometheus 127.0.0.1:9153
+
+    # Custom local records
+    hosts /etc/coredns/hosts {
+        fallthrough
+    }
+
+    # noads ad-blocking with web UI on port 8053 and 14-day query log
+    noads /var/lib/coredns/noads {
+        reload 1m
+        ui 0.0.0.0:8053
+        querylog 14d
+    }
+
+    # Upstream DNS: secure DNS-over-TLS (Cloudflare & Quad9)
+    forward . tls://1.1.1.2 tls://1.0.0.2 tls://9.9.9.9 {
+        tls_servername cloudflare-dns.com
+        health_check 5s
+    }
+
+    # Cache answers (noads runs before cache, so blocked queries are not cached)
+    cache 3600 {
+        serve_stale
+    }
+}

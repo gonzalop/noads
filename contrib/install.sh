@@ -5,6 +5,16 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN=/usr/local/bin/noads-builder
 BUILDER_SRC="$DIR/bin/noads-builder"
 [ ! -f "$BUILDER_SRC" ] && [ -f "$DIR/../bin/noads-builder" ] && BUILDER_SRC="$DIR/../bin/noads-builder"
+[ ! -f "$BUILDER_SRC" ] && [ -f "$DIR/cmd/builder/builder" ] && BUILDER_SRC="$DIR/cmd/builder/builder"
+[ ! -f "$BUILDER_SRC" ] && [ -f "$DIR/../cmd/builder/builder" ] && BUILDER_SRC="$DIR/../cmd/builder/builder"
+
+COREDNS_BIN=/usr/local/bin/coredns
+COREDNS_SRC="$DIR/bin/coredns"
+[ ! -f "$COREDNS_SRC" ] && [ -f "$DIR/coredns" ] && COREDNS_SRC="$DIR/coredns"
+[ ! -f "$COREDNS_SRC" ] && [ -f "$DIR/../coredns" ] && COREDNS_SRC="$DIR/../coredns"
+
+COREFILE=/etc/coredns/Corefile
+HOSTS_FILE=/etc/coredns/hosts
 UNITS=/etc/systemd/system
 STATE=/var/lib/coredns/noads
 ENV_FILE=/etc/coredns/noads.env
@@ -246,20 +256,62 @@ if [ "$IS_DIFF" -eq 1 ]; then
 		if [ "$CURRENT_MODE" = "container" ]; then
 			echo "• Switching to bare-metal will stop and disable noads-container.service"
 		fi
+		# CoreDNS binary
+		if [ -x "$COREDNS_BIN" ]; then
+			cur=$("$COREDNS_BIN" -version 2>/dev/null || echo "unknown")
+			if [ -f "$COREDNS_SRC" ]; then
+				new=$("$COREDNS_SRC" -version 2>/dev/null || echo "unknown")
+				if cmp -s "$COREDNS_BIN" "$COREDNS_SRC"; then
+					echo "✓ Binary $COREDNS_BIN is up to date ($cur)"
+				else
+					echo "• Binary $COREDNS_BIN: installed=$cur -> incoming=$new"
+				fi
+			else
+				echo "✓ Binary $COREDNS_BIN exists ($cur)"
+			fi
+		elif [ -f "$COREDNS_SRC" ]; then
+			echo "+ Binary $COREDNS_BIN will be installed from $COREDNS_SRC"
+		else
+			echo "⚠ Binary $COREDNS_BIN does not exist and $COREDNS_SRC not found"
+		fi
+
+		# noads-builder binary
 		if [ -x "$BIN" ]; then
 			cur=$("$BIN" -version 2>/dev/null || echo "unknown")
-			new=$("$BUILDER_SRC" -version 2>/dev/null || echo "unknown")
-			if cmp -s "$BIN" "$BUILDER_SRC"; then
-				echo "✓ Binary $BIN is up to date ($cur)"
+			if [ -f "$BUILDER_SRC" ]; then
+				new=$("$BUILDER_SRC" -version 2>/dev/null || echo "unknown")
+				if cmp -s "$BIN" "$BUILDER_SRC"; then
+					echo "✓ Binary $BIN is up to date ($cur)"
+				else
+					echo "• Binary $BIN: installed=$cur -> incoming=$new"
+				fi
 			else
-				echo "• Binary $BIN: installed=$cur -> incoming=$new"
+				echo "✓ Binary $BIN exists ($cur)"
 			fi
+		elif [ -f "$BUILDER_SRC" ]; then
+			echo "+ Binary $BIN will be installed from $BUILDER_SRC"
 		else
-			echo "+ Binary $BIN does not exist"
+			echo "⚠ Binary $BIN does not exist and $BUILDER_SRC not found"
+		fi
+
+		coredns_unit_src="$DIR/systemd/coredns.service"
+		[ ! -f "$coredns_unit_src" ] && coredns_unit_src="$DIR/../contrib/systemd/coredns.service"
+		if [ -f "$coredns_unit_src" ]; then
+			diff_file "$UNITS/coredns.service" "$coredns_unit_src" "CoreDNS service"
 		fi
 		diff_file "$UNITS/noads-builder.service" "$DIR/systemd/noads-builder.service" "Systemd service"
 		diff_file "$UNITS/noads-builder.timer" "$DIR/systemd/noads-builder.timer" "Systemd timer"
 		diff_file "$UNITS/noads-builder.path" "$DIR/systemd/noads-builder.path" "Systemd path unit"
+		if [ -f "$COREFILE" ]; then
+			echo "✓ Configuration file $COREFILE exists"
+		else
+			echo "+ Configuration file $COREFILE will be created"
+		fi
+		if [ -f "$HOSTS_FILE" ]; then
+			echo "✓ Custom records file $HOSTS_FILE exists"
+		else
+			echo "+ Custom records file $HOSTS_FILE will be created"
+		fi
 		if [ -f "$PW_FILE" ]; then
 			echo "✓ Web UI password file $PW_FILE exists"
 		else
@@ -367,17 +419,64 @@ if [ "$CURRENT_MODE" = "container" ]; then
 	echo "✓ Stopped and disabled noads-container.service"
 fi
 
-# 1. Binary
-if [ ! -f "$BUILDER_SRC" ]; then
+# 1. Binaries
+install -d -m 0755 /usr/local/bin
+
+if [ -f "$COREDNS_SRC" ]; then
+	install -m 0755 "$COREDNS_SRC" "$COREDNS_BIN"
+	echo "✓ Installed $COREDNS_BIN"
+elif [ -x "$COREDNS_BIN" ]; then
+	echo "✓ Using existing $COREDNS_BIN ($("$COREDNS_BIN" -version 2>/dev/null || echo 'unknown'))"
+else
+	echo "⚠  CoreDNS binary not found at $COREDNS_SRC or $COREDNS_BIN"
+	echo "   Run 'make coredns' to build it."
+fi
+
+if [ -f "$BUILDER_SRC" ]; then
+	install -m 0755 "$BUILDER_SRC" "$BIN"
+	echo "✓ Installed $BIN"
+elif [ -x "$BIN" ]; then
+	echo "✓ Using existing $BIN"
+else
 	echo "Error: noads-builder binary not found at $BUILDER_SRC" >&2
-	echo "Build it first with 'make builder' before installing." >&2
+	echo "Build it first with 'make builder' or 'make dist' before installing." >&2
 	exit 1
 fi
-install -d -m 0755 /usr/local/bin
-install -m 0755 "$BUILDER_SRC" "$BIN"
-echo "✓ Installed $BIN"
 
-# 2. State directory and Web UI password
+# 2. System user and Configuration files
+if ! id coredns >/dev/null 2>&1; then
+	if command -v useradd >/dev/null 2>&1; then
+		useradd -r -s /usr/sbin/nologin -d "$STATE" -c "CoreDNS DNS server" coredns 2>/dev/null || true
+	elif command -v adduser >/dev/null 2>&1; then
+		adduser -S -D -H -h "$STATE" -s /sbin/nologin coredns 2>/dev/null || true
+	fi
+fi
+
+install -d -m 0755 /etc/coredns
+if [ ! -f "$COREFILE" ]; then
+	cf_src="$DIR/Corefile.example"
+	[ ! -f "$cf_src" ] && cf_src="$DIR/../contrib/Corefile.example"
+	[ ! -f "$cf_src" ] && cf_src="$DIR/contrib/Corefile.example"
+	if [ -f "$cf_src" ]; then
+		install -m 0644 "$cf_src" "$COREFILE"
+		echo "✓ Installed default $COREFILE"
+	fi
+else
+	echo "✓ Kept existing $COREFILE"
+fi
+
+if [ ! -f "$HOSTS_FILE" ]; then
+	hf_src="$DIR/hosts.example"
+	[ ! -f "$hf_src" ] && hf_src="$DIR/hosts"
+	[ ! -f "$hf_src" ] && hf_src="$DIR/../contrib/docker/hosts"
+	[ ! -f "$hf_src" ] && hf_src="$DIR/contrib/docker/hosts"
+	if [ -f "$hf_src" ]; then
+		install -m 0644 "$hf_src" "$HOSTS_FILE"
+		echo "✓ Installed default $HOSTS_FILE"
+	fi
+fi
+
+# 3. State directory and Web UI password
 if id coredns >/dev/null 2>&1; then
 	install -d -m 0755 -o coredns -g coredns "$STATE" "$STATE/lists"
 	# The container runs as its own user (uid 10053); hand its files back.
@@ -406,16 +505,26 @@ if [ ! -e "$STATE/rebuild.request" ]; then
 	echo "✓ Created $STATE/rebuild.request"
 fi
 
-# 3. Units
+# 4. Units
 install -d -m 0755 "$UNITS"
+coredns_unit_src="$DIR/systemd/coredns.service"
+[ ! -f "$coredns_unit_src" ] && coredns_unit_src="$DIR/../contrib/systemd/coredns.service"
+if [ -f "$coredns_unit_src" ]; then
+	install -m 0644 "$coredns_unit_src" "$UNITS/coredns.service"
+	echo "✓ Installed $UNITS/coredns.service"
+fi
 install -m 0644 "$DIR/systemd/noads-builder.service" "$UNITS/noads-builder.service"
 install -m 0644 "$DIR/systemd/noads-builder.timer" "$UNITS/noads-builder.timer"
 install -m 0644 "$DIR/systemd/noads-builder.path" "$UNITS/noads-builder.path"
 echo "✓ Installed $UNITS/noads-builder.service, .timer and .path"
 
-# 4. Reload and start units
+# 5. Reload and start units
 if command -v systemctl >/dev/null 2>&1; then
 	systemctl daemon-reload
+	if [ -f "$UNITS/coredns.service" ] || systemctl list-unit-files coredns.service 2>/dev/null | grep -q "coredns.service"; then
+		systemctl enable --now coredns.service 2>/dev/null || true
+		echo "✓ Enabled and started coredns.service"
+	fi
 	if systemctl is-enabled --quiet noads-builder.timer 2>/dev/null; then
 		systemctl start noads-builder.timer
 		echo "✓ noads-builder.timer is enabled and running"
@@ -429,12 +538,6 @@ if command -v systemctl >/dev/null 2>&1; then
 	else
 		systemctl enable --now noads-builder.path
 		echo "✓ Enabled and started noads-builder.path"
-	fi
-
-	# Restart or start host coredns if present
-	if systemctl list-unit-files coredns.service 2>/dev/null | grep -q "coredns.service"; then
-		systemctl enable --now coredns.service 2>/dev/null || true
-		echo "✓ Ensured coredns.service is enabled and running"
 	fi
 fi
 
