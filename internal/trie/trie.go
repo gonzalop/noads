@@ -97,6 +97,10 @@ func (t *Trie) Search(domain string) bool {
 		}
 		labelLen := uint8(labelLenInt)
 		label := domain[labelStart:labelEnd]
+		label0 := label[0]
+		if label0 >= 'A' && label0 <= 'Z' {
+			label0 |= 0x20
+		}
 
 		// Inlined Children: the end is the next node's first child.
 		first, end := nodes[currIdx].FirstChildIdx(), numNodes
@@ -107,15 +111,77 @@ func (t *Trie) Search(domain string) bool {
 			return inBlocked
 		}
 
-		// Binary search through children
-		left, right := uint32(0), end-first-1
+		childCount := end - first
 		found := false
+
+		// Single child fast-path
+		if childCount == 1 {
+			child := &nodes[first]
+			childLabelLen := child.LabelLen()
+			if childLabelLen == labelLen {
+				childOff := child.LabelOffset()
+				childLabel := labels[childOff : childOff+uint32(childLabelLen)]
+				match := true
+				for i := uint8(0); i < labelLen; i++ {
+					ca := label[i]
+					if ca >= 'A' && ca <= 'Z' {
+						ca |= 0x20
+					}
+					if ca != childLabel[i] {
+						match = false
+						break
+					}
+				}
+				if match {
+					flags := child.Flags()
+					last := labelStart == 0
+					if inBlocked {
+						if flags == FlagBlocked|FlagBlockSubdomains {
+							return false // allowed with all subdomains
+						}
+						if last {
+							return flags&FlagBlocked == 0 // 01: allowed
+						}
+					} else {
+						if last {
+							return flags&FlagBlocked != 0
+						}
+						if flags&FlagBlockSubdomains != 0 {
+							inBlocked = true
+						}
+					}
+					currIdx = first
+					pos = labelStart - 1
+					continue
+				}
+			}
+			return inBlocked
+		}
+
+		// Binary search through children
+		left, right := uint32(0), childCount-1
 
 		for left <= right {
 			mid := (left + right) >> 1
 			childIdx := first + mid
 			child := &nodes[childIdx]
 
+			childOff := child.LabelOffset()
+			childLabel0 := labels[childOff]
+
+			if label0 < childLabel0 {
+				if mid == 0 {
+					break
+				}
+				right = mid - 1
+				continue
+			}
+			if label0 > childLabel0 {
+				left = mid + 1
+				continue
+			}
+
+			// First character matches: compare full labels
 			childLabelLen := child.LabelLen()
 			minLen := childLabelLen
 			if labelLen < minLen {
@@ -123,11 +189,9 @@ func (t *Trie) Search(domain string) bool {
 			}
 
 			cmp := 0
-			// Use sub-slice for potential bounds-check elimination
-			childOff := child.LabelOffset()
 			childLabel := labels[childOff : childOff+uint32(childLabelLen)]
 
-			for i := uint8(0); i < minLen; i++ {
+			for i := uint8(1); i < minLen; i++ {
 				ca := label[i]
 				// ASCII-only fast lowercase
 				if ca >= 'A' && ca <= 'Z' {

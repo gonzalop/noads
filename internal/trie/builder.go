@@ -74,7 +74,16 @@ func ValidDomain(domain string) error {
 // splitDomain validates domain and returns its labels and whether it is a
 // "*." wildcard.
 func splitDomain(domain string) ([]string, bool, error) {
-	domain = strings.ToLower(domain)
+	hasUpper := false
+	for i := 0; i < len(domain); i++ {
+		if domain[i] >= 'A' && domain[i] <= 'Z' {
+			hasUpper = true
+			break
+		}
+	}
+	if hasUpper {
+		domain = strings.ToLower(domain)
+	}
 	domain = strings.TrimSuffix(domain, ".")
 	if domain == "" {
 		return nil, false, fmt.Errorf("empty domain")
@@ -90,23 +99,37 @@ func splitDomain(domain string) ([]string, bool, error) {
 		domain = domain[2:]
 	}
 
-	labels := strings.Split(domain, ".")
-	// Validate label lengths (DNS limit is 63)
-	for _, l := range labels {
+	numLabels := 1
+	for i := 0; i < len(domain); i++ {
+		if domain[i] == '.' {
+			numLabels++
+		}
+	}
+	labels := make([]string, 0, numLabels)
+	pos := 0
+	for pos < len(domain) {
+		nextDot := strings.IndexByte(domain[pos:], '.')
+		var l string
+		if nextDot < 0 {
+			l = domain[pos:]
+			pos = len(domain)
+		} else {
+			l = domain[pos : pos+nextDot]
+			pos += nextDot + 1
+		}
 		if len(l) > 63 {
 			return nil, false, fmt.Errorf("label %q too long (%d > 63)", l, len(l))
 		}
 		if len(l) == 0 {
 			return nil, false, fmt.Errorf("empty label in domain %q", domain)
 		}
-		// Host names use letters, digits and "-"; "_" appears in service
-		// names. Anything else is not a domain (HTML, URLs, junk).
 		for i := 0; i < len(l); i++ {
 			c := l[i]
 			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
 				return nil, false, fmt.Errorf("invalid character %q in domain %q", c, domain)
 			}
 		}
+		labels = append(labels, l)
 	}
 	return labels, wildcard, nil
 }
@@ -144,18 +167,26 @@ func (b *Builder) node(domain string) (*builderNode, bool, error) {
 // so that each node's children are contiguous and directly follow the
 // previous node's (see Node). It consumes the builder: call it only once.
 func (b *Builder) Build() *Trie {
+	totalNodes := 1 // index 0 is dummy root
 	for label, child := range b.root.children {
-		if !b.resolve(child, false) {
+		keep, count := b.resolve(child, false)
+		if !keep {
 			delete(b.root.children, label)
+		} else {
+			totalNodes += count
 		}
 	}
 
+	labelCap := b.labelBytes
+	if labelCap > maxLabelBytes {
+		labelCap = maxLabelBytes
+	}
 	t := &Trie{
-		Nodes:     []Node{{}}, // Index 0 is dummy root
-		Labels:    []byte{},
+		Nodes:     make([]Node, 1, totalNodes),
+		Labels:    make([]byte, 0, labelCap),
 		BuildTime: time.Now().Unix(),
 	}
-	b.pack(t)
+	b.pack(t, totalNodes)
 	return t
 }
 
@@ -172,19 +203,19 @@ func (b *Builder) Build() *Trie {
 // Outside a blocked subtree, 10 was never written before allowlists, so old
 // readers treat a new trie as if the allowlist were empty. Nodes that end up
 // with no meaning are removed, which also drops redundant entries below a
-// wildcard. It reports whether bn must be kept.
-func (b *Builder) resolve(bn *builderNode, inBlocked bool) bool {
+// wildcard. It reports whether bn must be kept and how many nodes are in its subtree.
+func (b *Builder) resolve(bn *builderNode, inBlocked bool) (bool, int) {
 	f := bn.flags
 	childInBlocked := inBlocked
 	var out uint8
 	switch {
 	case f&allowSubtree != 0:
 		if !inBlocked {
-			return false // nothing at or below bn is blocked
+			return false, 0 // nothing at or below bn is blocked
 		}
 		bn.flags = FlagBlocked | FlagBlockSubdomains
 		bn.children = nil
-		return true
+		return true, 1
 	case inBlocked:
 		if f&allowSelf != 0 {
 			out = FlagBlocked
@@ -198,22 +229,30 @@ func (b *Builder) resolve(bn *builderNode, inBlocked bool) bool {
 			childInBlocked = true
 		}
 	}
+	childCount := 0
 	for label, child := range bn.children {
-		if !b.resolve(child, childInBlocked) {
+		keep, c := b.resolve(child, childInBlocked)
+		if !keep {
 			delete(bn.children, label)
+		} else {
+			childCount += c
 		}
 	}
 	bn.flags = out
-	return out != 0 || len(bn.children) > 0
+	if out != 0 || len(bn.children) > 0 {
+		return true, 1 + childCount
+	}
+	return false, 0
 }
 
 // pack fills t breadth first: queue[i] is the builder node for t.Nodes[i],
 // so appending a node's children to both keeps them in step. Children are
 // sorted for binary search, and identical labels share their bytes in
 // t.Labels.
-func (b *Builder) pack(t *Trie) {
-	queue := []*builderNode{b.root}
-	labelOffsets := make(map[string]uint32)
+func (b *Builder) pack(t *Trie, totalNodes int) {
+	queue := make([]*builderNode, 1, totalNodes)
+	queue[0] = b.root
+	labelOffsets := make(map[string]uint32, totalNodes)
 	var labels []string
 	for i := 0; i < len(queue); i++ {
 		bn := queue[i]
