@@ -434,6 +434,8 @@ type hourSum struct {
 	Domains map[string]int64 `json:"domains"`
 	Blocked map[string]int64 `json:"blocked"`
 	Clients map[string]int64 `json:"clients"`
+	// ClientsBlocked counts the blocked queries of the clients in Clients.
+	ClientsBlocked map[string]int64 `json:"clients_blocked"`
 }
 
 func newHourSum(h time.Time) *hourSum {
@@ -443,7 +445,7 @@ func newHourSum(h time.Time) *hourSum {
 }
 
 func (s *hourSum) init() {
-	for _, m := range []*map[string]int64{&s.Sources, &s.Domains, &s.Blocked, &s.Clients} {
+	for _, m := range []*map[string]int64{&s.Sources, &s.Domains, &s.Blocked, &s.Clients, &s.ClientsBlocked} {
 		if *m == nil {
 			*m = map[string]int64{}
 		}
@@ -461,6 +463,9 @@ func (s *hourSum) count(t time.Time, name, client string, blocked bool, by strin
 		s.Minutes[m][1]++
 		bump(s.Blocked, name)
 		bump(s.Sources, by)
+		if _, ok := s.Clients[client]; ok {
+			s.ClientsBlocked[client]++
+		}
 	}
 }
 
@@ -505,6 +510,12 @@ func (l *queryLog) saveCur() {
 		Blocked: topMap(l.cur.Blocked, sumKeepTop),
 		Clients: topMap(l.cur.Clients, sumKeepTop),
 	}
+	s.ClientsBlocked = make(map[string]int64, len(s.Clients))
+	for c := range s.Clients {
+		if n := l.cur.ClientsBlocked[c]; n > 0 {
+			s.ClientsBlocked[c] = n
+		}
+	}
 	l.mu.Unlock()
 	data, err := json.Marshal(&s)
 	if err == nil {
@@ -530,6 +541,8 @@ type countEntry struct {
 	Name  string `json:"name"`
 	Count int64  `json:"count"`
 	Note  string `json:"note,omitempty"` // a client's note from the client scopes
+	// Blocked is how many of a client's queries were blocked.
+	Blocked int64 `json:"blocked,omitempty"`
 }
 
 // top returns the n largest counts, largest first, ties by name.
@@ -649,7 +662,7 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 			resp.Queries[i] += c[0]
 			resp.Blocked[i] += c[1]
 		}
-		for _, p := range [][2]map[string]int64{{acc.Domains, s.Domains}, {acc.Blocked, s.Blocked}, {acc.Clients, s.Clients}, {acc.Sources, s.Sources}} {
+		for _, p := range [][2]map[string]int64{{acc.Domains, s.Domains}, {acc.Blocked, s.Blocked}, {acc.Clients, s.Clients}, {acc.ClientsBlocked, s.ClientsBlocked}, {acc.Sources, s.Sources}} {
 			for k, v := range p[1] {
 				p[0][k] += v
 			}
@@ -676,6 +689,9 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 	resp.TopDomains = top(acc.Domains, statsTop)
 	resp.TopBlocked = top(acc.Blocked, statsTop)
 	resp.TopClients = top(acc.Clients, statsTop)
+	for i := range resp.TopClients {
+		resp.TopClients[i].Blocked = acc.ClientsBlocked[resp.TopClients[i].Name]
+	}
 	resp.Sources = top(acc.Sources, statsTop)
 	resp.Dropped = l.dropped.Load()
 	l.cache[rng] = cachedStats{at: now, resp: resp}

@@ -173,6 +173,19 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 .tops td { padding: 4px 6px; }
 .tops td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tops td.n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.tops td.pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; white-space: nowrap; }
+#log-form select { flex: 0 0 auto; }
+#log-table td { padding: 6px 8px; white-space: nowrap; vertical-align: middle; }
+#log-table thead th { position: sticky; top: 0; z-index: 1; background: var(--card); }
+#log-table tbody tr:hover td { background: var(--bg); }
+#log-table td.time, #log-table td.type, #log-table td.ms { color: var(--muted); font-variant-numeric: tabular-nums; }
+#log-table td.type, #log-table td.ms { font-size: 12px; }
+#log-table td.ms { text-align: right; }
+#log-table td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+#log-table td.client { font-variant-numeric: tabular-nums; }
+#log-table .res { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: var(--line); color: var(--muted); }
+#log-table .res.blocked { background: var(--bad-bg); color: var(--bad); }
+#log-table .res.allowed { background: var(--ok-bg); color: var(--ok); }
 .scroll { max-height: 520px; overflow: auto; overflow-anchor: none; /* app.js keeps the view in place */ }
 @media (max-width: 560px) { .hide-sm { display: none; } header > .row { width: 100%; } }
 </style>
@@ -401,10 +414,30 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <div class="tops">
           <div><h3>Top domains</h3><table><tbody id="st-domains"></tbody></table></div>
           <div><h3>Top blocked</h3><table><tbody id="st-top-blocked"></tbody></table></div>
-          <div><h3>Top clients</h3><table><tbody id="st-clients"></tbody></table></div>
+          <div><h3>Top clients <span style="font-weight:normal">(click to see their queries)</span></h3><table><tbody id="st-clients"></tbody></table></div>
         </div>
         <p id="st-note" class="small muted" style="margin:12px 0 0"></p>
       </div>
+    </section>
+
+    <section id="log-section" hidden>
+      <h2>Query log</h2>
+      <form id="log-form" class="row" style="margin-bottom:10px">
+        <input type="text" id="log-name" placeholder="Domain contains…" aria-label="Domain contains" autocomplete="off" spellcheck="false">
+        <input type="text" id="log-client" placeholder="Client IP" aria-label="Client IP address" autocomplete="off" spellcheck="false" style="flex:0 1 11em;min-width:8em">
+        <select id="log-result" aria-label="Result">
+          <option value="">All results</option><option value="blocked">Blocked</option><option value="forwarded">Resolved</option>
+          <option value="allowed">Allowed by allowlist</option><option value="signal">DoH / Private Relay signal</option>
+        </select>
+        <button class="primary" type="submit">Search</button>
+      </form>
+      <div class="scroll">
+        <table id="log-table">
+          <thead><tr><th>Time</th><th>Domain <span class="small muted" style="font-weight:normal">(click to check)</span></th><th class="hide-sm">Type</th><th class="hide-sm">Client</th><th>Result</th><th class="hide-sm">ms</th></tr></thead>
+          <tbody id="log-rows"></tbody>
+        </table>
+      </div>
+      <div class="row" style="margin-top:8px"><button id="log-more" hidden>Older</button><div id="log-msg" class="msg" style="margin:0"></div></div>
     </section>
   </div>
   </div>

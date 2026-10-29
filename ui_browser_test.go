@@ -903,8 +903,7 @@ func TestBrowserQueries(t *testing.T) {
 `, "", 3*time.Second)
 	want(t, out, "off", "false|true")
 
-	e.na.qlog = newQueryLog(24 * time.Hour)
-	e.na.qlog.dir = t.TempDir()
+	e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6) // q0-q5 from 192.168.1.1 and .2
 	now := time.Now()
 	s := newHourSum(now.Truncate(time.Hour))
 	for range 30 {
@@ -914,7 +913,7 @@ func TestBrowserQueries(t *testing.T) {
 		s.count(now, "ads.example.com", "192.0.2.8", true, "lists")
 	}
 	e.na.qlog.cur = s
-	sc, _ := parseClients([]string{"192.0.2.7 # tablet"}, false)
+	sc, _ := parseClients([]string{"192.0.2.7 # tablet", "192.168.1.2 # phone"}, false)
 	e.na.src.get(firstListID).scope.Store(sc)
 	out = e.run(`
     out.tiles = $$(".tile .v").map((x) => x.textContent).join("|");
@@ -922,6 +921,24 @@ func TestBrowserQueries(t *testing.T) {
     out.domains = $$("#st-domains td.name").map((x) => x.textContent).join(",");
     out.blocked = text("#st-top-blocked td.name");
     out.clients = $$("#st-clients td.name").map((x) => x.textContent).join(",");
+    out.pct = $$("#st-clients td.pct").map((x) => x.textContent).join(",");
+    out.log = $$("#log-rows td.name").map((x) => x.textContent).join(",");
+    out.logMsg = text("#log-msg");
+    out.logFirst = $$("#log-rows tr:first-child td").map((x) => x.textContent).slice(2).join("|");
+    $$("#log-rows td.client .link").find((x) => x.textContent === "192.168.1.2").click();
+    await sleep(300);
+    out.byClient = document.getElementById("log-client").value + "|" + $$("#log-rows td.name").map((x) => x.textContent).join(",");
+    document.getElementById("log-result").value = "blocked";
+    document.getElementById("log-result").dispatchEvent(new Event("change"));
+    await sleep(300);
+    out.blockedRows = $$("#log-rows td.name").map((x) => x.textContent).join(",") + "|" + text("#log-rows .res.blocked");
+    document.getElementById("log-client").value = "tablet";
+    document.getElementById("log-form").requestSubmit();
+    await sleep(300);
+    out.badClient = text("#log-msg");
+    $$("#st-clients .link")[0].click();
+    await sleep(300);
+    out.topClient = document.getElementById("log-client").value + "|" + document.getElementById("log-result").value + "|" + $$("#log-rows tr").length;
     out.label = document.getElementById("st-chart").getAttribute("aria-label");
     const svg = document.querySelector("#st-chart svg");
     const r = svg.getBoundingClientRect();
@@ -941,6 +958,14 @@ func TestBrowserQueries(t *testing.T) {
 	want(t, out, "domains", "www.example,ads.example.com")
 	want(t, out, "blocked", "ads.example.com")
 	want(t, out, "clients", "192.0.2.7 tablet,192.0.2.8")
+	want(t, out, "pct", "0 % blocked,100 % blocked")
+	want(t, out, "log", "q5.example,q4.example,q3.example,q2.example,q1.example,q0.example")
+	want(t, out, "logMsg", "6 queries, all there are.")
+	want(t, out, "logFirst", "A|192.168.1.2 phone|Resolved|0.0")
+	want(t, out, "byClient", "192.168.1.2|q5.example,q3.example,q1.example")
+	want(t, out, "blockedRows", "q3.example|Blocked · Lists")
+	want(t, out, "badClient", `"tablet" is not an IP address`)
+	want(t, out, "topClient", "192.0.2.7||0")
 	want(t, out, "label", "Queries per 15 min: 40 in total, 10 blocked")
 	want(t, out, "tip", "40 queries · 10 blocked (25.0 %)")
 	want(t, out, "pressed", "1h")

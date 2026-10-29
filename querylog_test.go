@@ -153,7 +153,7 @@ func TestQueryLogWrite(t *testing.T) {
 	if s.Minutes[m] != [2]int64{4, 2} {
 		t.Errorf("minute %d = %v, want 4 queries, 2 blocked", m, s.Minutes[m])
 	}
-	if s.Clients["192.168.1.40"] != 2 || s.Blocked["ads.example"] != 1 || s.Sources["social"] != 1 || s.Domains["www.example"] != 1 {
+	if s.Clients["192.168.1.40"] != 2 || s.ClientsBlocked["192.168.1.40"] != 1 || s.Blocked["ads.example"] != 1 || s.Sources["social"] != 1 || s.Domains["www.example"] != 1 {
 		t.Errorf("summary %+v", s)
 	}
 
@@ -278,6 +278,9 @@ func TestQueryLogStats(t *testing.T) {
 	}
 	if len(st.TopDomains) != 3 || st.TopDomains[0] != (countEntry{Name: "a.example", Count: 8}) {
 		t.Errorf("top domains %v", st.TopDomains)
+	}
+	if len(st.TopClients) != 2 || st.TopClients[1] != (countEntry{Name: "192.168.1.41", Count: 2, Blocked: 1}) {
+		t.Errorf("top clients %v, want .41 with 1 of 2 blocked", st.TopClients)
 	}
 	if len(st.Sources) != 1 || st.Sources[0].Name != "lists" {
 		t.Errorf("sources %v", st.Sources)

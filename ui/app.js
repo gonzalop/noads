@@ -1316,20 +1316,21 @@ function renderStats() {
   const d = statsData;
   $("stats-off").hidden = d.enabled;
   $("stats-body").hidden = !d.enabled;
+  $("log-section").hidden = !d.enabled;
   if (!d.enabled) return;
   $("st-total").textContent = fmt(d.total);
   $("st-blocked").textContent = fmt(d.total_blocked);
   $("st-share").textContent = d.total ? (100 * d.total_blocked / d.total).toFixed(1) + " %" : "–";
   renderTop($("st-domains"), d.top_domains, true);
   renderTop($("st-top-blocked"), d.top_blocked, true);
-  renderTop($("st-clients"), d.top_clients, false);
+  renderTop($("st-clients"), d.top_clients, false, true);
   let note = "Top lists count whole hours. History is kept for " + span(d.keep) + ".";
   if (d.dropped) note += " " + fmt(d.dropped) + " queries were left out of the log since CoreDNS started, because its writer fell behind.";
   $("st-note").textContent = note;
   renderChart();
 }
 
-function renderTop(tbody, rows, check) {
+function renderTop(tbody, rows, check, clients = false) {
   tbody.replaceChildren();
   if (!rows || !rows.length) {
     const td = document.createElement("td");
@@ -1351,7 +1352,11 @@ function renderTop(tbody, rows, check) {
       a.addEventListener("click", () => checkDomain(r.name));
       name.append(a);
     } else {
-      name.textContent = r.name;
+      const a = document.createElement("span");
+      a.className = "link";
+      a.textContent = r.name;
+      a.addEventListener("click", () => showClientLog(r.name));
+      name.append(a);
       if (r.note) {
         const n = document.createElement("span");
         n.className = "muted";
@@ -1364,6 +1369,12 @@ function renderTop(tbody, rows, check) {
     n.className = "n";
     n.textContent = fmt(r.count);
     tr.append(name, n);
+    if (clients) {
+      const pct = document.createElement("td");
+      pct.className = "pct";
+      pct.textContent = (r.count ? (100 * (r.blocked || 0) / r.count).toFixed(0) : 0) + " % blocked";
+      tr.append(pct);
+    }
     tbody.append(tr);
   }
 }
@@ -1453,6 +1464,124 @@ function renderChart() {
 
 window.addEventListener("resize", () => { if (currentPage === "queries" && statsData) renderChart(); });
 
+// --- query log search ---
+
+const logState = { next: "", seq: 0, loaded: false };
+
+function logQuery(before) {
+  const p = new URLSearchParams();
+  const name = $("log-name").value.trim(), client = $("log-client").value.trim(), result = $("log-result").value;
+  if (name) p.set("name", name);
+  if (client) p.set("client", client);
+  if (result) p.set("result", result);
+  if (before) p.set("before", before);
+  return p.toString();
+}
+
+// searchLog loads the newest matching queries, or with more the next
+// older page. A newer search wins over one still running.
+async function searchLog(more = false) {
+  const seq = ++logState.seq;
+  const btn = $("log-more");
+  btn.disabled = true;
+  const { ok, data } = await api("GET", "/api/queries?" + logQuery(more ? logState.next : ""));
+  if (seq !== logState.seq) return;
+  btn.disabled = false;
+  const msg = $("log-msg");
+  if (!ok || !data) {
+    setMsg(msg, "bad", (data && data.error) || "Search failed");
+    return;
+  }
+  logState.loaded = true;
+  const rows = $("log-rows");
+  if (!more) rows.replaceChildren();
+  for (const e of data.entries) rows.append(logRow(e));
+  logState.next = data.next;
+  btn.hidden = !data.next;
+  const n = rows.children.length;
+  let text = n ? fmt(n) + (n === 1 ? " query" : " queries") : "No queries match";
+  if (data.next) text += ", searched back to " + new Date(data.through).toLocaleString() + ". Older searches further back.";
+  else text += n ? ", all there are." : " in the kept history.";
+  setMsg(msg, "", text);
+}
+
+function logTime(iso) {
+  const t = new Date(iso);
+  const time = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  if (t.toDateString() === new Date().toDateString()) return time;
+  return t.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
+}
+
+function resultText(e) {
+  switch (e.result) {
+    case "blocked": return ["blocked", "Blocked · " + sourceLabel(e.source)];
+    case "cname": return ["blocked", "Blocked (CNAME) · " + sourceLabel(e.source)];
+    case "allowed": return ["allowed", "Allowed"];
+    case "signal": return ["", "NXDOMAIN (signal)"];
+  }
+  return ["", e.rcode === "NOERROR" ? "Resolved" : String(e.rcode)];
+}
+
+function logRow(e) {
+  const tr = document.createElement("tr");
+  const td = (cls, text) => {
+    const c = document.createElement("td");
+    c.className = cls;
+    if (text !== undefined) c.textContent = text;
+    tr.append(c);
+    return c;
+  };
+  td("time", logTime(e.time)).title = new Date(e.time).toLocaleString();
+  const name = td("name");
+  name.title = e.name + (e.via ? " via CNAME " + e.via : "");
+  const a = document.createElement("span");
+  a.className = "link";
+  a.textContent = e.name;
+  a.addEventListener("click", () => checkDomain(e.name, e.client));
+  name.append(a);
+  if (e.via) {
+    const v = document.createElement("span");
+    v.className = "small muted";
+    v.textContent = " via " + e.via;
+    name.append(v);
+  }
+  td("type hide-sm", e.type);
+  const client = td("client hide-sm");
+  if (e.client) {
+    const c = document.createElement("span");
+    c.className = "link";
+    c.textContent = e.client;
+    c.title = "Show only this client's queries";
+    c.addEventListener("click", () => showClientLog(e.client));
+    client.append(c);
+    if (e.note) {
+      const n = document.createElement("span");
+      n.className = "muted";
+      n.textContent = " " + e.note;
+      client.append(n);
+    }
+  }
+  const [cls, text] = resultText(e);
+  const res = document.createElement("span");
+  res.className = "res " + cls;
+  res.textContent = text;
+  td("result").append(res);
+  td("ms hide-sm", e.ms.toFixed(1));
+  return tr;
+}
+
+function showClientLog(client) {
+  $("log-client").value = client;
+  $("log-name").value = "";
+  $("log-result").value = "";
+  searchLog();
+  $("log-section").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+$("log-form").addEventListener("submit", (e) => { e.preventDefault(); searchLog(); });
+$("log-result").addEventListener("change", () => searchLog());
+$("log-more").addEventListener("click", () => searchLog(true));
+
 // --- pages (Config | Recently blocked | Queries) ---
 
 const PAGES = ["config", "recent", "queries"];
@@ -1469,7 +1598,10 @@ function showPage(name) {
     unseen = 0;
     $("unseen").hidden = true;
   }
-  if (name === "queries" && appStarted) refreshStats();
+  if (name === "queries" && appStarted) {
+    refreshStats();
+    if (!logState.loaded) searchLog();
+  }
   try { localStorage.setItem("noads-page", name); } catch (e) { /* storage unavailable */ }
 }
 
@@ -1587,7 +1719,10 @@ function startApp() {
   loadBlocklists();
   // Status first, so recent rows can show source names.
   refreshStatus().finally(refreshRecent);
-  if (currentPage === "queries") refreshStats();
+  if (currentPage === "queries") {
+    refreshStats();
+    searchLog();
+  }
   setInterval(tick, 5000);
 }
 

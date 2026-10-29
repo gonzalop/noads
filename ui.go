@@ -495,6 +495,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /api/recent", u.requireAuth(u.handleRecent))
 	mux.HandleFunc("POST /api/recent/clear", u.requireAuth(u.handleClearRecent))
 	mux.HandleFunc("GET /api/stats", u.requireAuth(u.handleStats))
+	mux.HandleFunc("GET /api/queries", u.requireAuth(u.handleQueries))
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
 }
@@ -1266,6 +1267,52 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 	st.TopClients = clients
 	writeJSON(w, http.StatusOK, st)
+}
+
+// handleQueries searches the query log, newest first: ?name= (part of a
+// domain), ?client= (an IP address), ?result= (blocked, forwarded, allowed
+// or signal) and ?before= (the next cursor of a previous response).
+func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
+	if u.na.qlog == nil {
+		writeJSON(w, http.StatusOK, searchResult{Entries: []logLine{}})
+		return
+	}
+	p := r.URL.Query()
+	q := searchQuery{
+		Name:   strings.ToLower(strings.TrimSuffix(strings.TrimSpace(p.Get("name")), ".")),
+		Result: p.Get("result"),
+		Before: p.Get("before"),
+	}
+	if len(q.Name) > 255 {
+		writeError(w, http.StatusBadRequest, "name is too long")
+		return
+	}
+	if c := strings.TrimSpace(p.Get("client")); c != "" {
+		a, err := netip.ParseAddr(c)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("%q is not an IP address", c))
+			return
+		}
+		q.Client = a.Unmap().WithZone("").String()
+	}
+	if !searchResults[q.Result] {
+		writeError(w, http.StatusBadRequest, "result must be blocked, forwarded, allowed or signal")
+		return
+	}
+	res, err := u.na.qlog.search(q, time.Now().Add(searchBudget))
+	if errors.Is(err, errBadCursor) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	notes := u.na.clientNotes()
+	for i := range res.Entries {
+		res.Entries[i].Note = notes[res.Entries[i].Client]
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // --- helpers ---
