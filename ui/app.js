@@ -1322,13 +1322,11 @@ function renderLogSwitch(d) {
   else if (d.paused_until) state.textContent = "Logging is paused until " + clock(d.paused_until) + ". Queries meanwhile are not recorded or counted.";
 }
 
+// Errors go to their own line: #log-state shows the switch's state and
+// is redrawn, which would hide an "applied, but not saved".
 async function setLogging(body) {
   const { ok, data } = await api("POST", "/api/querylog", body);
-  if (!ok) {
-    const state = $("log-state");
-    state.hidden = false;
-    state.textContent = (data && data.error) || "Could not change logging";
-  }
+  setMsg($("log-switch-msg"), ok ? "" : "bad", ok ? "" : "Failed: " + ((data && data.error) || "could not change logging"));
   refreshStats();
 }
 

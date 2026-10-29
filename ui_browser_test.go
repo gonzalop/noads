@@ -1027,3 +1027,24 @@ func TestBrowserQueryLogSwitch(t *testing.T) {
 		t.Error("not off on the server")
 	}
 }
+
+// A pause that applied but was not saved keeps its warning on screen.
+func TestBrowserQueryLogSwitchNotSaved(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	e.na.qlog = newQueryLog(time.Hour)
+	e.na.qlog.dir = t.TempDir()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to read-only directories")
+	}
+	os.Chmod(e.dir, 0o500) // sources.json cannot be saved
+	t.Cleanup(func() { os.Chmod(e.dir, 0o750) })
+	out := e.run(`
+    click("#log-pause-menu .menu-btn");
+    click('#log-pause-menu [data-min="30"]');
+    await sleep(600);
+    out.state = text("#log-state");
+    out.msg = text("#log-switch-msg");
+`, "#queries", 3*time.Second)
+	want(t, out, "state", "Logging is paused until")
+	want(t, out, "msg", "Failed: applied, but not saved")
+}

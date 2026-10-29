@@ -661,14 +661,15 @@ func TestQueryLogFileModes(t *testing.T) {
 	if len(sums) != 1 || len(logs) != 1 {
 		t.Fatalf("files %v %v", sums, logs)
 	}
+	// Others get no access; the umask may take away more.
 	for _, f := range append(sums, logs...) {
-		if fi, _ := os.Stat(f); fi.Mode().Perm() != 0o640 {
-			t.Errorf("%s: mode %v, want 0640", filepath.Base(f), fi.Mode().Perm())
+		if fi, _ := os.Stat(f); fi.Mode().Perm()&0o007 != 0 || fi.Mode().Perm()&^0o640 != 0 {
+			t.Errorf("%s: mode %v, want at most 0640", filepath.Base(f), fi.Mode().Perm())
 		}
 	}
 	for _, d := range []string{l.dir, filepath.Join(l.dir, "sum")} {
-		if fi, _ := os.Stat(d); fi.Mode().Perm() != 0o750 {
-			t.Errorf("%s: mode %v, want 0750", d, fi.Mode().Perm())
+		if fi, _ := os.Stat(d); fi.Mode().Perm()&0o007 != 0 || fi.Mode().Perm()&^0o750 != 0 {
+			t.Errorf("%s: mode %v, want at most 0750", d, fi.Mode().Perm())
 		}
 	}
 }
