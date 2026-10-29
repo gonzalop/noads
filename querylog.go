@@ -749,6 +749,9 @@ type statsResponse struct {
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
 	// Exclude are the clients not logged, as client lines.
 	Exclude []string `json:"exclude"`
+	// Refresh is how often each range's numbers change, in seconds: how
+	// long its answer is cached.
+	Refresh map[string]int64 `json:"refresh"`
 }
 
 // stats sums the hours of range rng ("1h", "24h", "7d" or "30d") up to now.

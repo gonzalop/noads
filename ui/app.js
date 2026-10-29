@@ -1376,8 +1376,19 @@ $("log-delete").addEventListener("click", () => ask({
   },
 }));
 
+// rangeTitles says how often each range updates, as the server caches it,
+// so nobody waits for a 30-day chart to move every 5 seconds.
+function rangeTitles(refresh) {
+  for (const b of document.querySelectorAll("#stats-range button")) {
+    if (!b.dataset.label) b.dataset.label = b.title;
+    const s = refresh && refresh[b.dataset.range];
+    b.title = b.dataset.label + (s ? ". Updates every " + span(s) : "");
+  }
+}
+
 function renderStats() {
   const d = statsData;
+  rangeTitles(d.refresh);
   renderLogSwitch(d);
   renderLogSettings(d);
   $("stats-off").hidden = d.enabled;

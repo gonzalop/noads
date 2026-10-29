@@ -949,6 +949,7 @@ func TestBrowserQueries(t *testing.T) {
     click('#stats-range [data-range="1h"]');
     await sleep(300);
     out.pressed = $$('#stats-range [aria-pressed="true"]').map((x) => x.dataset.range).join();
+    out.titles = $$("#stats-range button").map((x) => x.title).join("|");
     out.buckets = document.getElementById("st-chart").getAttribute("aria-label");
     out.stored = localStorage.getItem("noads-range");
     click("#st-top-blocked .link");
@@ -971,6 +972,7 @@ func TestBrowserQueries(t *testing.T) {
 	want(t, out, "label", "Queries per 15 min: 40 in total, 10 blocked")
 	want(t, out, "tip", "40 queries · 10 blocked (25.0 %)")
 	want(t, out, "pressed", "1h")
+	want(t, out, "titles", "Last hour. Updates every 10 s|Last 24 hours. Updates every 30 s|Last 7 days. Updates every 5 min|Last 30 days. Updates every 15 min")
 	want(t, out, "buckets", "Queries per 1 min")
 	want(t, out, "stored", "1h")
 	want(t, out, "check", "ads.example.com")

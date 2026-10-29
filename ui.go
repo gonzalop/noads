@@ -1271,6 +1271,10 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 		clients[i] = c
 	}
 	st.TopClients = clients
+	st.Refresh = make(map[string]int64, len(statsRanges))
+	for name, r := range statsRanges {
+		st.Refresh[name] = int64(r.ttl / time.Second)
+	}
 	st.Exclude = []string{}
 	if sc := u.na.qlog.exclude.Load(); sc != nil {
 		st.Exclude = sc.Clients

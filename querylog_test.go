@@ -345,6 +345,9 @@ func TestUIStats(t *testing.T) {
 	if !st.Enabled || st.Total != 1 || len(st.TopClients) != 1 || st.TopClients[0].Note != "tablet" {
 		t.Errorf("stats %+v", st)
 	}
+	if st.Refresh["1h"] != 10 || st.Refresh["30d"] != 900 || len(st.Refresh) != len(statsRanges) {
+		t.Errorf("refresh %v, want each range's cache time", st.Refresh)
+	}
 }
 
 func TestParseKeep(t *testing.T) {
