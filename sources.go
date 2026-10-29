@@ -174,6 +174,7 @@ func (na *NoAds) blockedBy(name string, client netip.Addr) *source {
 // allowed reports whether the allowlist is on, applies to client and has
 // name. An allowed name is never blocked, not even through its CNAME chain.
 func (na *NoAds) allowed(name string, client netip.Addr) bool {
+	na.src.init()
 	a := na.src.allow
 	tr := a.tr.Load()
 	return tr != nil && a.active() && a.appliesTo(client) && tr.Search(name)

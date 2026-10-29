@@ -383,4 +383,11 @@ func TestServeDNSSignalNames(t *testing.T) {
 			t.Errorf("%s: got %v, want NXDOMAIN", tc.name, rec.Msg)
 		}
 	}
+
+	req := &dns.Msg{}
+	req.SetQuestion("use-application-dns.net.", dns.TypeA)
+	rec := dnstest.NewRecorder(&test.ResponseWriter{})
+	if code, err := (&NoAds{}).ServeDNS(context.Background(), rec, req); err != nil || code != dns.RcodeNameError {
+		t.Errorf("zero NoAds: code %d, err %v; want %d", code, err, dns.RcodeNameError)
+	}
 }
