@@ -1,28 +1,37 @@
 [Unit]
 Description=CoreDNS DNS server with noads
 Documentation=https://coredns.io
-After=network.target
+After=network-online.target
+Wants=network-online.target
 Conflicts=noads-container.service
 
 [Service]
 Type=simple
 User=coredns
 Group=coredns
-LimitNOFILE=8192
+WorkingDirectory=/var/lib/coredns/noads
+
+# Performance & resource limits
+LimitNOFILE=1048576
+LimitNPROC=512
+
+# Port 53 binding without root
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+
+# Execution & reload
 ExecStart=/usr/local/bin/coredns -conf /etc/coredns/Corefile
 ExecReload=/bin/kill -SIGUSR1 $MAINPID
 Restart=on-failure
 RestartSec=5s
 
-# Capability to bind port 53 without root privileges
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-NoNewPrivileges=true
-
-# Hardening
-ProtectSystem=full
+# Hardening / Isolation
+ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+ReadWritePaths=/var/lib/coredns/noads
+ReadOnlyPaths=/etc/coredns
 
 [Install]
 WantedBy=multi-user.target
