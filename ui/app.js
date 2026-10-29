@@ -1283,6 +1283,7 @@ const RANGES = ["1h", "24h", "7d", "30d"];
 let statsRange = "24h";
 try { if (RANGES.includes(localStorage.getItem("noads-range"))) statsRange = localStorage.getItem("noads-range"); } catch (e) { /* storage unavailable */ }
 let statsData = null;
+let statsJSON = ""; // statsData as received, to skip redraws that change nothing
 let statsSeq = 0;
 
 const fmt = (n) => n.toLocaleString();
@@ -1291,6 +1292,10 @@ async function refreshStats() {
   const seq = ++statsSeq;
   const { ok, data } = await api("GET", "/api/stats?range=" + statsRange);
   if (seq !== statsSeq || !ok || !data) return; // a newer request, or keep what is shown
+  // Redrawing would remove the tooltip being read, so only redraw changes.
+  const json = JSON.stringify(data);
+  if (json === statsJSON) return;
+  statsJSON = json;
   statsData = data;
   renderStats();
 }

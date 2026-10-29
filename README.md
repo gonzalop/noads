@@ -203,7 +203,7 @@ With `querylog`, every query `noads` sees is written as a JSON line to a gzip fi
 
 The log is made for slow disks and small machines: answering a query only adds it to a queue, and a background writer compresses it and writes to disk every 5 seconds, without `fsync` (a crash loses the last few seconds). If the writer falls behind, queries are left out of the log rather than slowed down, and `coredns_noads_querylog_dropped_total` counts them. Since `noads` runs before `cache`, cached answers are logged too.
 
-The log records which device asked for which name, so treat `<dir>/querylog` as private: its files are only readable by the CoreDNS user and its group. Use `querylog` in one server block only, as with `ui`.
+The log records which device asked for which name, so treat `<dir>/querylog` as private: its files are only readable by the CoreDNS user and its group. Server blocks with the same directory share one log (with the `keep` of the last one read), and a Corefile reload keeps writing it without a gap.
 
 ### Your own lists
 

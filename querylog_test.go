@@ -149,7 +149,7 @@ func TestQueryLogWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := now.Minute()
+	m := now.Sub(now.Truncate(time.Hour)) / time.Minute // hours are UTC-aligned
 	if s.Minutes[m] != [2]int64{4, 2} {
 		t.Errorf("minute %d = %v, want 4 queries, 2 blocked", m, s.Minutes[m])
 	}
@@ -392,4 +392,68 @@ func BenchmarkQueryLogRecord(b *testing.B) {
 			w.flush()
 		}
 	}
+}
+
+// A Corefile reload starts the new instance before the old one stops: the
+// writer must keep running through it, and stop with the last instance.
+func TestQueryLogSharedAcrossReload(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "querylog")
+	old := sharedQueryLog(dir)
+	old.acquire(time.Hour)
+	l := sharedQueryLog(dir)
+	if l != old {
+		t.Fatal("the new instance got another log for the same directory")
+	}
+	l.acquire(2 * time.Hour)
+	old.release()
+	if l.quit == nil {
+		t.Fatal("writer stopped while the new instance uses it")
+	}
+	if got := time.Duration(l.keep.Load()); got != 2*time.Hour {
+		t.Errorf("keep %v, want the new instance's 2h", got)
+	}
+	l.add(queryEntry{at: time.Now().UnixNano(), name: "after-reload.example."})
+	l.release()
+	if l.quit != nil {
+		t.Error("writer still running after the last instance released it")
+	}
+	if lines := readSegments(t, dir); len(lines) != 1 || lines[0]["name"] != "after-reload.example" {
+		t.Errorf("lines %v, want the query answered after the reload", lines)
+	}
+}
+
+// A file that cannot be written must not log an error per query: the
+// writer waits a minute before trying again, and keeps counting.
+func TestQueryLogWriteErrorWaits(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to read-only directories")
+	}
+	l := newQueryLog(time.Hour)
+	l.dir = t.TempDir()
+	os.Mkdir(filepath.Join(l.dir, "sum"), 0o750)
+	w := &logWriter{l: l}
+	now := time.Now()
+	w.startHour(now.Truncate(time.Hour))
+	os.Chmod(l.dir, 0o500)
+	t.Cleanup(func() { os.Chmod(l.dir, 0o750) })
+
+	w.record(queryEntry{at: now.UnixNano(), name: "a."})
+	retry := w.retryAt
+	if w.gz != nil || retry.Sub(now) < 50*time.Second {
+		t.Fatalf("after a failed open: file %v, retry in %v; want none and about a minute", w.gz != nil, retry.Sub(now))
+	}
+	w.record(queryEntry{at: now.UnixNano(), name: "b."})
+	if w.retryAt != retry {
+		t.Error("tried to open a file again before the minute was up")
+	}
+	if got := l.cur.Minutes[now.Sub(w.hour)/time.Minute][0]; got != 2 {
+		t.Errorf("counted %d queries, want 2 though none was written", got)
+	}
+
+	os.Chmod(l.dir, 0o750)
+	w.record(queryEntry{at: retry.Add(time.Second).UnixNano(), name: "c."})
+	if w.gz == nil {
+		t.Error("no file opened after the wait")
+	}
+	w.closeSegment()
 }

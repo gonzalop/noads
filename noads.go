@@ -32,9 +32,10 @@ type NoAds struct {
 	totalBlocked atomic.Int64 // total requests blocked across all sources
 	uiAddr       string       // listen address of the web UI; empty disables it
 	reloadEvery  time.Duration
-	lastCheck    atomic.Int64 // unix nanoseconds of the last reload check
-	recent       *recentLog   // recently blocked queries; nil without the UI
-	qlog         *queryLog    // nil without querylog
+	lastCheck    atomic.Int64  // unix nanoseconds of the last reload check
+	recent       *recentLog    // recently blocked queries; nil without the UI
+	qlog         *queryLog     // nil without querylog
+	qlogKeep     time.Duration // querylog's keep; 0 without querylog
 }
 
 // Name implements the plugin.Handler interface.

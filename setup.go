@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coredns/caddy"
@@ -91,15 +92,20 @@ func setup(c *caddy.Controller) error {
 		})
 	}
 
-	if l := na.qlog; l != nil {
-		l.dir = filepath.Join(dir, "querylog")
-		// Like the UI: on a Corefile reload the old writer stops before the
-		// new one starts, so they never write the same hour's summary.
-		stops = append(stops, func() { l.stop() })
-		c.OnStartup(l.start)
-		c.OnRestart(l.stop)
-		c.OnFinalShutdown(l.stop)
-		c.OnRestartFailed(l.start)
+	if keep := na.qlogKeep; keep > 0 {
+		l := sharedQueryLog(filepath.Join(dir, "querylog"))
+		na.qlog = l
+		var acquired atomic.Bool
+		c.OnStartup(func() error {
+			l.acquire(keep)
+			acquired.Store(true)
+			return nil
+		})
+		stops = append(stops, func() {
+			if acquired.Load() {
+				l.release()
+			}
+		})
 	}
 
 	if na.uiAddr != "" {
@@ -235,7 +241,7 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 			if c.NextArg() {
 				return c.ArgErr()
 			}
-			na.qlog = newQueryLog(keep)
+			na.qlogKeep = keep
 		default:
 			return c.Errf("unknown property '%s'", c.Val())
 		}

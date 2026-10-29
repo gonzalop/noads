@@ -102,8 +102,8 @@ func (qw *queryWriter) Write(b []byte) (int, error) {
 }
 
 type queryLog struct {
-	dir     string // <data dir>/querylog
-	keep    time.Duration
+	dir     string       // <data dir>/querylog
+	keep    atomic.Int64 // how long files are kept; from the newest Corefile
 	ch      chan queryEntry
 	dropped atomic.Int64 // since CoreDNS started
 
@@ -112,8 +112,53 @@ type queryLog struct {
 	quit chan struct{}
 	done chan struct{}
 
+	life sync.Mutex // serializes acquire and release
+	refs int        // instances using the log, guarded by life
+
 	statsMu sync.Mutex // one stats computation at a time, and cache
 	cache   map[string]cachedStats
+}
+
+// queryLogs holds one query log per directory. Instances share it, so a
+// Corefile reload hands the queue and the writer to the new instance
+// instead of stopping them (queries answered meanwhile would be lost), and
+// server blocks using the same directory write one log.
+var queryLogs = struct {
+	sync.Mutex
+	m map[string]*queryLog
+}{m: map[string]*queryLog{}}
+
+func sharedQueryLog(dir string) *queryLog {
+	queryLogs.Lock()
+	defer queryLogs.Unlock()
+	l := queryLogs.m[dir]
+	if l == nil {
+		l = newQueryLog(defaultQueryLogKeep)
+		l.dir = dir
+		queryLogs.m[dir] = l
+	}
+	return l
+}
+
+// acquire starts l for an instance, unless another one already did.
+// On a reload the new instance acquires l before the old one releases it,
+// so the writer keeps running.
+func (l *queryLog) acquire(keep time.Duration) {
+	l.life.Lock()
+	defer l.life.Unlock()
+	l.keep.Store(int64(keep))
+	if l.refs++; l.refs == 1 {
+		l.start()
+	}
+}
+
+// release stops l when the last instance using it is gone.
+func (l *queryLog) release() {
+	l.life.Lock()
+	defer l.life.Unlock()
+	if l.refs--; l.refs == 0 {
+		l.stop()
+	}
 }
 
 type cachedStats struct {
@@ -122,7 +167,9 @@ type cachedStats struct {
 }
 
 func newQueryLog(keep time.Duration) *queryLog {
-	return &queryLog{keep: keep, ch: make(chan queryEntry, queryLogQueue), cache: map[string]cachedStats{}}
+	l := &queryLog{ch: make(chan queryEntry, queryLogQueue), cache: map[string]cachedStats{}}
+	l.keep.Store(int64(keep))
+	return l
 }
 
 // add queues e for the writer, or drops it if the queue is full.
@@ -506,7 +553,7 @@ func top(m map[string]int64, n int) []countEntry {
 // cleanup deletes files older than keep. A file holds up to an hour from
 // the time in its name.
 func (l *queryLog) cleanup(now time.Time) {
-	cutoff := now.Add(-l.keep - time.Hour)
+	cutoff := now.Add(-time.Duration(l.keep.Load()) - time.Hour)
 	remove := func(dir, layout string) {
 		ents, err := os.ReadDir(dir)
 		if err != nil {
@@ -539,8 +586,11 @@ type statsRange struct {
 var statsRanges = map[string]statsRange{
 	"1h":  {time.Hour, time.Minute, 10 * time.Second},
 	"24h": {24 * time.Hour, 15 * time.Minute, 30 * time.Second},
-	"7d":  {7 * 24 * time.Hour, 2 * time.Hour, time.Minute},
-	"30d": {30 * 24 * time.Hour, 12 * time.Hour, time.Minute},
+	// Rebuilding the long ranges reads up to 720 summaries (about a second
+	// and 20 MB of garbage on a small board), and their bars are hours
+	// wide, so they are kept longer.
+	"7d":  {7 * 24 * time.Hour, 2 * time.Hour, 5 * time.Minute},
+	"30d": {30 * 24 * time.Hour, 12 * time.Hour, 15 * time.Minute},
 }
 
 type statsResponse struct {
@@ -586,7 +636,7 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 		Step:    int64(r.step / time.Second),
 		Queries: make([]int64, n),
 		Blocked: make([]int64, n),
-		Keep:    int64(l.keep / time.Second),
+		Keep:    l.keep.Load() / int64(time.Second),
 	}
 	acc := newHourSum(time.Time{})
 	add := func(s *hourSum) {
