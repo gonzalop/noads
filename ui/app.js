@@ -1438,7 +1438,8 @@ function renderTop(tbody, rows, check, clients = false) {
     if (clients) {
       const pct = document.createElement("td");
       pct.className = "pct";
-      pct.textContent = (r.count ? (100 * (r.blocked || 0) / r.count).toFixed(0) : 0) + " % blocked";
+      pct.textContent = (r.count ? (100 * (r.blocked || 0) / r.count).toFixed(0) : 0) + " %";
+      pct.title = fmt(r.blocked || 0) + " of its queries were blocked";
       tr.append(pct);
     }
     tbody.append(tr);

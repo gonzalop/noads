@@ -960,7 +960,7 @@ func TestBrowserQueries(t *testing.T) {
 	want(t, out, "domains", "www.example,ads.example.com")
 	want(t, out, "blocked", "ads.example.com")
 	want(t, out, "clients", "192.0.2.7 tablet,192.0.2.8")
-	want(t, out, "pct", "0 % blocked,100 % blocked")
+	want(t, out, "pct", "0 %,100 %")
 	want(t, out, "log", "q5.example,q4.example,q3.example,q2.example,q1.example,q0.example")
 	want(t, out, "logMsg", "6 queries, all there are.")
 	want(t, out, "logFirst", "A|192.168.1.2 phone|Resolved|0.0")

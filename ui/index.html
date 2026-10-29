@@ -168,9 +168,14 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 .chart .hover { fill: var(--fg); opacity: .06; }
 .chart .tip { position: absolute; top: 0; pointer-events: none; padding: 6px 9px; border-radius: 6px; font-size: 12px; white-space: nowrap;
   background: var(--card); border: 1px solid var(--line); box-shadow: 0 4px 14px rgb(0 0 0 / .12); }
-.tops { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 16px; }
+.tops { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-top: 16px; }
 .tops h3 { font-size: 13px; margin: 0 0 4px; color: var(--muted); }
-.tops td { padding: 4px 6px; }
+.tops td, .tops th { padding: 4px 6px; }
+.tops th { font-size: 12px; font-weight: normal; }
+.tops th.n { text-align: right; }
+/* A whole IPv4 address always shows (15 monospace characters); a note
+   after it is cut short instead. */
+#st-clients td.name { min-width: calc(15ch + 12px); }
 .tops td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tops td.n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tops td.pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -426,9 +431,9 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
         <div class="legend"><span><span class="swatch" style="background:var(--series-1)"></span>Resolved</span><span><span class="swatch" style="background:var(--series-2)"></span>Blocked</span></div>
         <div class="chart" id="st-chart" role="img"></div>
         <div class="tops">
-          <div><h3>Top domains</h3><table><tbody id="st-domains"></tbody></table></div>
-          <div><h3>Top blocked</h3><table><tbody id="st-top-blocked"></tbody></table></div>
-          <div><h3>Top clients <span style="font-weight:normal">(click to see their queries)</span></h3><table><tbody id="st-clients"></tbody></table></div>
+          <div><h3>Top domains</h3><table><thead><tr><th>Domain</th><th class="n">Queries</th></tr></thead><tbody id="st-domains"></tbody></table></div>
+          <div><h3>Top blocked</h3><table><thead><tr><th>Domain</th><th class="n">Blocked</th></tr></thead><tbody id="st-top-blocked"></tbody></table></div>
+          <div><h3>Top clients <span style="font-weight:normal">(click to see their queries)</span></h3><table><thead><tr><th>Client</th><th class="n">Queries</th><th class="n">Blocked</th></tr></thead><tbody id="st-clients"></tbody></table></div>
         </div>
         <p id="st-note" class="small muted" style="margin:12px 0 0"></p>
       </div>
