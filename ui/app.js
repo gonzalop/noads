@@ -712,6 +712,7 @@ function syncEditors(s) {
 async function loadList(ed) {
   const { ok, data } = await api("GET", "/api/lists/" + ed.name);
   if (!ok) return setMsg(ed.msg, "bad", "Could not load: " + (data && data.error));
+  setMsg(ed.msg, "", "");
   ed.version = data.version;
   ed.saved = data.content;
   ed.area.value = data.content;
@@ -815,6 +816,7 @@ function blMarkDirty() {
 async function loadBlocklists() {
   const { ok, data } = await api("GET", "/api/blocklists");
   if (!ok) return setMsg($("bl-msg"), "bad", "Could not load: " + (data && data.error));
+  setMsg($("bl-msg"), "", "");
   bl.lists = data.lists;
   bl.saved = JSON.stringify(data.lists);
   bl.version = data.version;
@@ -1767,6 +1769,7 @@ function showPage(name) {
   for (const t of document.querySelectorAll(".ptab")) t.setAttribute("aria-selected", String(t.dataset.page === name));
   for (const p of document.querySelectorAll(".page")) p.hidden = p.dataset.page !== name;
   if (name === "queries" && appStarted) {
+    if (statsData) renderChart();
     refreshStats();
     if (!logState.loaded) searchLog();
   }
@@ -1812,6 +1815,7 @@ if (loginDialog) {
 }
 
 function showLogin() {
+  authRequired = true;
   authenticated = false;
   $("logout-btn").hidden = true;
   $("app-view").hidden = true;
@@ -1878,20 +1882,19 @@ function startApp() {
   $("app-view").hidden = false;
   $("header-controls").hidden = false;
   $("logout-btn").hidden = !authRequired;
-  if (appStarted) {
-    refreshStatus().finally(refreshRecent);
-    return;
-  }
-  appStarted = true;
-  Object.values(editors).forEach(loadList);
-  loadBlocklists();
+  for (const ed of Object.values(editors)) if (!ed.version) loadList(ed);
+  if (!bl.version) loadBlocklists();
   // Status first, so recent rows can show source names.
   refreshStatus().finally(refreshRecent);
   if (currentPage === "queries") {
+    if (statsData) renderChart();
     refreshStats();
-    searchLog();
+    if (!logState.loaded) searchLog();
   }
-  setInterval(tick, 5000);
+  if (!appStarted) {
+    appStarted = true;
+    setInterval(tick, 5000);
+  }
 }
 
 checkAuth().then((authed) => {

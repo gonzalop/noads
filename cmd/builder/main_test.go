@@ -151,6 +151,21 @@ func TestFetchWithCacheTimeout(t *testing.T) {
 	}
 }
 
+func TestFetchWithCacheSizeLimit(t *testing.T) {
+	old := maxListBytes
+	maxListBytes = 16
+	defer func() { maxListBytes = old }()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("0123456789abcdefX")) // 17 bytes > maxListBytes
+	}))
+	defer srv.Close()
+
+	if _, _, err := fetchWithCache(srv.URL, t.TempDir()); err == nil {
+		t.Fatal("expected error for response exceeding maxListBytes")
+	}
+}
+
 func TestBuildWritesStatus(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "0.0.0.0 ads.example.com\n0.0.0.0 tracker.example.com\n")

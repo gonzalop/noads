@@ -58,6 +58,7 @@ func TestReadFromCorrupt(t *testing.T) {
 		{"truncated labels", func(b []byte) []byte { return b[:len(b)-1] }},
 		{"label offset past end", func(b []byte) []byte { setLabelOffset(b, 1, labels+1); return b }},
 		{"label runs past end", func(b []byte) []byte { setLabelOffset(b, 1, labels); return b }},
+		{"empty child label", func(b []byte) []byte { u32(b, node(1, 1), labels<<6); return b }},
 		{"first child past end", func(b []byte) []byte { setFirst(b, nodes-1, nodes+1); return b }},
 		{"children out of order", func(b []byte) []byte { setFirst(b, 1, nodes); return b }},
 		{"children before parent", func(b []byte) []byte { setFirst(b, 1, 1); return b }},

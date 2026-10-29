@@ -92,8 +92,8 @@ func (t *Trie) Search(domain string) bool {
 		labelStart++
 
 		labelLenInt := labelEnd - labelStart
-		if labelLenInt > 63 {
-			return inBlocked // No label > 63 can be in the Trie
+		if labelLenInt == 0 || labelLenInt > 63 {
+			return inBlocked // No empty label or label > 63 can be in the Trie
 		}
 		labelLen := uint8(labelLenInt)
 		label := domain[labelStart:labelEnd]
@@ -253,7 +253,7 @@ func (t *Trie) Search(domain string) bool {
 		pos = labelStart - 1
 	}
 
-	return false
+	return inBlocked
 }
 
 type countingWriter struct {
@@ -346,6 +346,9 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 	prevFirst := uint32(1)
 	for i, node := range t.Nodes {
 		off, labelLen := node.LabelOffset(), uint32(node.LabelLen())
+		if i > 0 && labelLen == 0 {
+			return cr.n, fmt.Errorf("node %d has empty label", i)
+		}
 		if off > numLabels || off+labelLen > numLabels {
 			return cr.n, fmt.Errorf("node %d label range [%d, %d) out of bounds [0, %d)", i, off, off+labelLen, numLabels)
 		}

@@ -85,10 +85,6 @@ func splitDomain(domain string) ([]string, bool, error) {
 		domain = strings.ToLower(domain)
 	}
 	domain = strings.TrimSuffix(domain, ".")
-	if domain == "" {
-		return nil, false, fmt.Errorf("empty domain")
-	}
-
 	if len(domain) > 253 {
 		return nil, false, fmt.Errorf("domain too long (%d > 253)", len(domain))
 	}
@@ -97,6 +93,9 @@ func splitDomain(domain string) ([]string, bool, error) {
 	if strings.HasPrefix(domain, "*.") {
 		wildcard = true
 		domain = domain[2:]
+	}
+	if domain == "" || strings.HasSuffix(domain, ".") {
+		return nil, false, fmt.Errorf("empty label in domain %q", domain)
 	}
 
 	numLabels := 1

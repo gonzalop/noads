@@ -269,10 +269,18 @@ func syncDir(dir string) {
 	}
 }
 
-// readerTo lets writeAtomic stream from a reader.
+var maxListBytes int64 = 50 << 20 // 50 MB, matching ui_blocklists.go maxCheckSize
+
+// readerTo lets writeAtomic stream from a reader up to maxListBytes.
 type readerTo struct{ io.Reader }
 
-func (r readerTo) WriteTo(w io.Writer) (int64, error) { return io.Copy(w, r.Reader) }
+func (r readerTo) WriteTo(w io.Writer) (int64, error) {
+	n, err := io.Copy(w, io.LimitReader(r.Reader, maxListBytes+1))
+	if err == nil && n > maxListBytes {
+		return n, fmt.Errorf("list exceeds %d MB limit", maxListBytes>>20)
+	}
+	return n, err
+}
 
 // httpClient bounds each download (connect, headers and body) to 30s.
 var httpClient = &http.Client{Timeout: 30 * time.Second}

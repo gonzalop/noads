@@ -45,6 +45,11 @@ func TestInvalidDomains(t *testing.T) {
 	}{
 		{"", true},
 		{".", true},
+		{"..", true},
+		{"*.", true},
+		{"*..", true},
+		{"a..", true},
+		{".example.com", true},
 		{"a..b", true},
 		{"verylonglabel" + strings.Repeat("a", 60), true},
 		{strings.Repeat("a.", 126) + "com", true},  // 126 * 2 + 3 = 255
@@ -208,9 +213,15 @@ func TestSearchLabelLengthLimit(t *testing.T) {
 		l63 + ".exact.org.": true, // a 63-byte label is a normal entry
 		l64 + ".exact.org.": false,
 		l64 + ".com.":       false,
+		"..":                false,
+		"...":               false,
+		".wild.com.":        true,
+		"a..wild.com.":      true,
+		".exact.org.":       false,
+		"a..exact.org.":     false,
 	} {
 		if got := tr.Search(d); got != want {
-			t.Errorf("Search(%d-byte label + %q) = %v, want %v", strings.IndexByte(d, '.'), d[strings.IndexByte(d, '.'):], got, want)
+			t.Errorf("Search(%q) = %v, want %v", d, got, want)
 		}
 	}
 }
