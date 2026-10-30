@@ -553,8 +553,10 @@ echo "✓ Installed $UNITS/noads-builder.service, .timer and .path"
 if command -v systemctl >/dev/null 2>&1; then
 	systemctl daemon-reload
 	if [ -f "$UNITS/coredns.service" ] || systemctl list-unit-files coredns.service 2>/dev/null | grep -q "coredns.service"; then
-		systemctl enable --now coredns.service 2>/dev/null || true
-		echo "✓ Enabled and started coredns.service"
+		systemctl enable coredns.service 2>/dev/null || true
+		echo "✓ Enabled coredns.service"
+		echo "ℹ  Did not restart coredns.service. To do so when ready, run:"
+		echo "   systemctl restart coredns.service"
 	fi
 	if systemctl is-enabled --quiet noads-builder.timer 2>/dev/null; then
 		systemctl start noads-builder.timer
