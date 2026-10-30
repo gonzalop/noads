@@ -81,10 +81,10 @@ func newBrowserEnv(t *testing.T, setup func(e *browserEnv)) *browserEnv {
 	mux.HandleFunc("/test/reload", func(w http.ResponseWriter, r *http.Request) { e.na.FromDir(e.dir) })
 	mux.HandleFunc("/test/block", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if s := e.na.src.get(q.Get("source")); s != nil {
+		if s := e.na.reg().get(q.Get("source")); s != nil {
 			s.blocked.Add(1)
 		}
-		e.na.totalBlocked.Add(1)
+		e.na.reg().totalBlocked.Add(1)
 		via := q.Get("via")
 		if via != "" {
 			via = dns.Fqdn(via)
@@ -912,7 +912,7 @@ func TestBrowserQueries(t *testing.T) {
 	}
 	e.na.qlog.cur = s
 	sc, _ := parseClients([]string{"192.0.2.7 # tablet", "192.168.1.2 # phone"}, false)
-	e.na.src.get(firstListID).scope.Store(sc)
+	e.na.reg().get(firstListID).scope.Store(sc)
 	out = e.run(`
     out.tiles = $$(".tile .v").map((x) => x.textContent).join("|");
     out.bars = $$("#st-chart rect[fill]").length;
@@ -1089,7 +1089,7 @@ func TestBrowserQueryLogSettings(t *testing.T) {
 	if sc := e.na.qlog.exclude.Load(); sc == nil || sc.Clients[0] != "192.168.1.2 # phone" {
 		t.Errorf("exclude on the server: %+v", sc)
 	}
-	if al := e.na.aliases.Load(); al == nil || al.names["192.168.1.2"] != "Living Room" {
+	if al := e.na.reg().aliases.Load(); al == nil || al.names["192.168.1.2"] != "Living Room" {
 		t.Errorf("aliases on the server: %+v", al)
 	}
 }

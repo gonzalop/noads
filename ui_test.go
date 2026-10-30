@@ -35,7 +35,7 @@ func newTestUI(t *testing.T) (*webUI, http.Handler) {
 }
 
 // blockedFile is the file of the first named list.
-func blockedFile(u *webUI) string { return listPath(u.dir, u.na.src.get(firstListID)) }
+func blockedFile(u *webUI) string { return listPath(u.dir, u.na.reg().get(firstListID)) }
 
 // srcInfo finds a source in a status response.
 func srcInfo(st statusResponse, id string) sourceInfo {
@@ -367,14 +367,14 @@ func TestUISources(t *testing.T) {
 	if !saved.src.allow.active() {
 		t.Error("resuming did not clear the saved pause")
 	}
-	if !u.na.src.allow.active() {
+	if !u.na.reg().allow.active() {
 		t.Error("allow still paused after resume all")
 	}
 
 	// Resume all also brings back sources paused until resumed.
-	u.na.src.downloaded.disabled.Store(true)
+	u.na.reg().downloaded.disabled.Store(true)
 	do(h, http.MethodPost, "/api/pause", `{"minutes":0}`)
-	if !u.na.src.downloaded.active() {
+	if !u.na.reg().downloaded.active() {
 		t.Error("resume all left a disabled source off")
 	}
 
@@ -569,7 +569,7 @@ func TestUINamedLists(t *testing.T) {
 func TestUIStaleSourceAfterIDReuse(t *testing.T) {
 	u, h := newTestUI(t)
 	created := decode[sourceInfo](t, do(h, http.MethodPost, "/api/sources", `{"name":"Temp"}`))
-	stale := u.na.src.get(created.ID)
+	stale := u.na.reg().get(created.ID)
 	if w := do(h, http.MethodDelete, "/api/sources/"+created.ID, ""); w.Code != http.StatusOK {
 		t.Fatalf("delete: %d %s", w.Code, w.Body)
 	}
@@ -584,7 +584,7 @@ func TestUIStaleSourceAfterIDReuse(t *testing.T) {
 	if ok || w.Code != http.StatusNotFound {
 		t.Errorf("current(stale) = %v, code %d; want false, 404", ok, w.Code)
 	}
-	if _, err := os.Stat(listPath(u.dir, u.na.src.get(again.ID))); err != nil {
+	if _, err := os.Stat(listPath(u.dir, u.na.reg().get(again.ID))); err != nil {
 		t.Errorf("new list's file: %v", err)
 	}
 }

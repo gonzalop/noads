@@ -336,7 +336,7 @@ func TestUIStats(t *testing.T) {
 	u.na.qlog.cur = newHourSum(now.Truncate(time.Hour))
 	u.na.qlog.cur.count(now, "a.example", "192.168.1.40", false, "")
 	sc, _ := parseClients([]string{"192.168.1.40 # tablet", "10.0.0.0/8 # lan"}, false)
-	u.na.src.get(firstListID).scope.Store(sc)
+	u.na.reg().get(firstListID).scope.Store(sc)
 
 	if w := do(h, "GET", "/api/stats?range=2h", ""); w.Code != 400 {
 		t.Errorf("range 2h: %d, want 400", w.Code)
@@ -852,7 +852,7 @@ func TestUIQueryLogSettings(t *testing.T) {
 
 	// Clearing aliases with blank list
 	do(h, "PUT", "/api/querylog/aliases", `{"aliases":["  "]}`)
-	if u.na.aliases.Load() != nil {
+	if u.na.reg().aliases.Load() != nil {
 		t.Error("blank alias list did not clear it")
 	}
 

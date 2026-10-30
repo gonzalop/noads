@@ -223,7 +223,7 @@ Besides the downloaded lists, CoreDNS reads your own lists from the blocklist di
 -   Named block lists, in `lists/<id>.domains`: domains to block. You can have several ("Blocked domains", "Social Media", "Games", …), created, renamed and deleted from the web interface; their names are kept in `sources.json`. The first one, "Blocked domains", is created automatically.
 -   `allow.domains`: domains never to block. An allowed domain wins over the downloaded lists and every named list; `*.example.com` allows `example.com` and all its subdomains, and an exact entry such as `cdn.example.com` is honored even if a list blocks `*.example.com`.
 
-Edits take effect at the next `reload` check, without a rebuild. Each source (the downloaded lists, every named list, `allow.domains`) can be paused, disabled, scheduled or limited to some clients from the web interface; all of it is saved in `sources.json`, so it survives restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored.
+Edits take effect at the next `reload` check, without a rebuild. Each source (the downloaded lists, every named list, `allow.domains`) can be paused, disabled, scheduled or limited to some clients from the web interface; all of it is saved in `sources.json`, so it survives restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored. Server blocks with the same directory share all of this, so a change made from the web interface applies to every one of them.
 
 ### Web interface
 

@@ -108,6 +108,33 @@ type sources struct {
 	list       atomic.Pointer[[]*source] // downloaded, named lists, allow
 	downloaded *source
 	allow      *source
+
+	loadMu sync.Mutex // serializes loads from the directory
+	stamp  string     // dirStamp of the last load, guarded by loadMu
+
+	loadedAt     atomic.Int64 // unix time of the last load
+	totalBlocked atomic.Int64 // requests blocked across all sources
+	aliases      atomic.Pointer[clientAliases]
+}
+
+// registries holds the sources of each directory.
+var registries = struct {
+	sync.Mutex
+	m map[string]*sources
+}{m: map[string]*sources{}}
+
+// sharedSources returns the sources of the instances using dir. Server
+// blocks with the same directory share them, so what the web UI changes
+// applies to all of them, and a Corefile reload keeps them.
+func sharedSources(dir string) *sources {
+	registries.Lock()
+	defer registries.Unlock()
+	r := registries.m[dir]
+	if r == nil {
+		r = &sources{}
+		registries.m[dir] = r
+	}
+	return r
 }
 
 func (r *sources) init() {
@@ -156,7 +183,7 @@ func (r *sources) setNamed(named []*source) {
 // path short.
 func (na *NoAds) blockedBy(name string, client netip.Addr) *source {
 	var by *source
-	for _, s := range na.src.all() {
+	for _, s := range na.reg().all() {
 		if s.kind == kindAllow || !s.active() || !s.appliesTo(client) {
 			continue
 		}
@@ -174,8 +201,8 @@ func (na *NoAds) blockedBy(name string, client netip.Addr) *source {
 // allowed reports whether the allowlist is on, applies to client and has
 // name. An allowed name is never blocked, not even through its CNAME chain.
 func (na *NoAds) allowed(name string, client netip.Addr) bool {
-	na.src.init()
-	a := na.src.allow
+	na.reg().init()
+	a := na.reg().allow
 	tr := a.tr.Load()
 	return tr != nil && a.active() && a.appliesTo(client) && tr.Search(name)
 }
@@ -195,7 +222,7 @@ func listPath(dir string, s *source) string { return filepath.Join(dir, listRel(
 // the previous list is kept and false is returned so the load is retried.
 func (na *NoAds) loadUserLists(dir string) bool {
 	ok := true
-	for _, s := range na.src.all() {
+	for _, s := range na.reg().all() {
 		if s.kind == kindDownloaded {
 			continue
 		}
@@ -310,28 +337,35 @@ func (na *NoAds) loadSettings(dir string) {
 		}
 	}
 
+	// Lists already loaded (by another server block, or before a Corefile
+	// reload) are updated in place, keeping their trie and counts.
 	var named []*source
 	for _, l := range *s.Lists {
-		named = append(named, newSource(l.ID, l.Name, kindList))
+		src := na.reg().get(l.ID)
+		if src == nil || src.kind != kindList {
+			src = newSource(l.ID, l.Name, kindList)
+		} else {
+			src.name.Store(&l.Name)
+		}
+		named = append(named, src)
 	}
-	na.src.setNamed(named)
+	na.reg().setNamed(named)
 
 	now := time.Now()
-	for _, src := range na.src.all() {
+	for _, src := range na.reg().all() {
 		src.disabled.Store(slices.Contains(s.Disabled, src.id))
 		var until int64
 		if t, ok := s.Paused[src.id]; ok && t.After(now) {
 			until = t.UnixNano()
 		}
 		src.pausedUntil.Store(until)
+		var sched []window
 		if ws, ok := s.Schedules[src.id]; ok {
-			ws, err := validateSchedule(ws)
-			if err != nil {
+			if sched, err = validateSchedule(ws); err != nil {
 				log.Warningf("Ignoring the schedule of %q in %s: %v", src.Name(), settingsFile, err)
-			} else {
-				src.sched.Store(&ws)
 			}
 		}
+		src.sched.Store(&sched)
 		var scope *clientScope
 		if c := s.Clients[src.id]; c != nil {
 			if scope, err = parseClients(c.Clients, c.Except); err != nil {
@@ -362,7 +396,7 @@ func (na *NoAds) loadSettings(dir string) {
 			log.Warningf("Ignoring the client aliases in %s: %v", settingsFile, err)
 		}
 	}
-	na.aliases.Store(al)
+	na.reg().aliases.Store(al)
 
 	if migrate {
 		if err := na.saveSettings(dir); err != nil {
@@ -453,7 +487,7 @@ This directory contains the runtime state, blocklists, and operational files for
 // sources.json. The caller serializes calls.
 func (na *NoAds) saveSettings(dir string) error {
 	cur := settings{Disabled: []string{}, Paused: map[string]time.Time{}, Lists: &[]listInfo{}, Schedules: map[string][]window{}, Clients: map[string]*clientScope{}}
-	for _, s := range na.src.all() {
+	for _, s := range na.reg().all() {
 		if s.disabled.Load() {
 			cur.Disabled = append(cur.Disabled, s.id)
 		}
@@ -480,7 +514,7 @@ func (na *NoAds) saveSettings(dir string) error {
 			cur.QueryLogExclude = sc.Clients
 		}
 	}
-	if al := na.aliases.Load(); al != nil {
+	if al := na.reg().aliases.Load(); al != nil {
 		cur.ClientAliases = al.lines
 	}
 	data, err := json.MarshalIndent(cur, "", "  ")
@@ -504,7 +538,7 @@ func (na *NoAds) checkListName(name, except string) (string, error) {
 	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return "", errors.New("the name has control characters")
 	}
-	for _, s := range na.src.all() {
+	for _, s := range na.reg().all() {
 		if s.id != except && strings.EqualFold(s.Name(), name) {
 			return "", fmt.Errorf("there is already a list called %q", s.Name())
 		}
@@ -534,7 +568,7 @@ func (na *NoAds) newListID(name string) string {
 		base = "list"
 	}
 	id := base
-	for n := 2; id == idDownloaded || id == idAllow || na.src.get(id) != nil; n++ {
+	for n := 2; id == idDownloaded || id == idAllow || na.reg().get(id) != nil; n++ {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
 	return id
@@ -556,10 +590,10 @@ func (na *NoAds) createList(dir, name string) (*source, error) {
 	}
 	s.tr.Store(trie.NewBuilder().Build())
 
-	old := na.src.named()
-	na.src.setNamed(append(slices.Clone(old), s))
+	old := na.reg().named()
+	na.reg().setNamed(append(slices.Clone(old), s))
 	if err := na.saveSettings(dir); err != nil {
-		na.src.setNamed(old)
+		na.reg().setNamed(old)
 		os.Remove(path)
 		return nil, err
 	}
@@ -584,10 +618,10 @@ func (na *NoAds) renameList(dir string, s *source, name string) error {
 // deleteList removes a named list and its file. The caller serializes
 // calls.
 func (na *NoAds) deleteList(dir string, s *source) error {
-	old := na.src.named()
-	na.src.setNamed(slices.DeleteFunc(slices.Clone(old), func(x *source) bool { return x == s }))
+	old := na.reg().named()
+	na.reg().setNamed(slices.DeleteFunc(slices.Clone(old), func(x *source) bool { return x == s }))
 	if err := na.saveSettings(dir); err != nil {
-		na.src.setNamed(old)
+		na.reg().setNamed(old)
 		return err
 	}
 	if err := os.Remove(listPath(dir, s)); err != nil && !errors.Is(err, os.ErrNotExist) {

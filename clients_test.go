@@ -109,7 +109,7 @@ func TestClientsBlockAndPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeList(t, dir, kids, "*.social.example\n")
-	writeList(t, dir, na.src.allow, "ok.social.example\n")
+	writeList(t, dir, na.reg().allow, "ok.social.example\n")
 	na.FromDir(dir)
 
 	only, _ := parseClients([]string{"192.168.1.40 # tablet"}, false)
@@ -125,7 +125,7 @@ func TestClientsBlockAndPersist(t *testing.T) {
 
 	// The allowlist only for another client: the tablet still gets the block.
 	adults, _ := parseClients([]string{"192.168.1.10"}, false)
-	if err := na.setClients(dir, na.src.allow, adults); err != nil {
+	if err := na.setClients(dir, na.reg().allow, adults); err != nil {
 		t.Fatal(err)
 	}
 	if !query(t, na, "ok.social.example.", "192.168.1.40") {
@@ -188,7 +188,7 @@ func TestUIClients(t *testing.T) {
 	if w := do(h, http.MethodPut, "/api/sources/lists/clients", `{"except":true,"clients":[]}`); w.Code != http.StatusOK {
 		t.Fatalf("clear: %d %s", w.Code, w.Body)
 	}
-	if u.na.src.downloaded.scope.Load() != nil {
+	if u.na.reg().downloaded.scope.Load() != nil {
 		t.Error("clearing left a scope")
 	}
 }
@@ -257,7 +257,7 @@ func TestClientIPAndNotes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	na.aliases.Store(al)
+	na.reg().aliases.Store(al)
 
 	if got := na.clientIP("Living room TV"); got != "192.168.1.10" {
 		t.Errorf("clientIP(Living room TV) = %q, want 192.168.1.10", got)

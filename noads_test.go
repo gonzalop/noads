@@ -275,13 +275,13 @@ func TestReloadBadBinKeepsLoadedLists(t *testing.T) {
 
 // setDownloaded and downloaded set and read the downloaded lists' trie.
 func setDownloaded(na *NoAds, tr *trie.Trie) {
-	na.src.init()
-	na.src.downloaded.tr.Store(tr)
+	na.reg().init()
+	na.reg().downloaded.tr.Store(tr)
 }
 
 func downloaded(na *NoAds) *trie.Trie {
-	na.src.init()
-	return na.src.downloaded.tr.Load()
+	na.reg().init()
+	return na.reg().downloaded.tr.Load()
 }
 
 // cnameUpstream answers every query with a CNAME chain to target and an

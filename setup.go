@@ -28,6 +28,7 @@ func setup(c *caddy.Controller) error {
 	if err != nil {
 		return err
 	}
+	na.src = sharedSources(dir)
 
 	// stop ends everything this instance starts: its goroutines and UI.
 	var stops []func()

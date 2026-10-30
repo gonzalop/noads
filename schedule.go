@@ -146,7 +146,7 @@ func nextChange(ws []window, t time.Time) time.Time {
 // updateSchedules sets which sources are outside their schedule at t. It
 // runs once a minute, so lookups only read a flag.
 func (na *NoAds) updateSchedules(t time.Time) {
-	for _, s := range na.src.all() {
+	for _, s := range na.reg().all() {
 		ws := s.schedule()
 		off := !scheduledOn(ws, t)
 		if s.schedOff.Swap(off) != off {

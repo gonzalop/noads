@@ -614,15 +614,15 @@ type statusResponse struct {
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	zone, _ := now.Zone()
-	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.totalBlocked.Load()}
-	for _, s := range u.na.src.all() {
+	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.reg().totalBlocked.Load()}
+	for _, s := range u.na.reg().all() {
 		resp.Sources = append(resp.Sources, infoOf(s))
 	}
-	if ts := u.na.loadedAt.Load(); ts != 0 {
+	if ts := u.na.reg().loadedAt.Load(); ts != 0 {
 		t := time.Unix(ts, 0).UTC()
 		resp.Blocklist.LoadedAt = &t
 	}
-	if tr := u.na.src.downloaded.tr.Load(); tr != nil {
+	if tr := u.na.reg().downloaded.tr.Load(); tr != nil {
 		resp.Blocklist.Nodes = len(tr.Nodes)
 		if tr.BuildTime != 0 {
 			t := time.Unix(tr.BuildTime, 0).UTC()
@@ -702,7 +702,7 @@ func version(content string) string {
 // listFile returns the file, relative to the blocklist directory, of the
 // editable list named in the URL: "allow" or a named list's id.
 func (u *webUI) listFile(w http.ResponseWriter, r *http.Request) (string, bool) {
-	s := u.na.src.get(r.PathValue("list"))
+	s := u.na.reg().get(r.PathValue("list"))
 	if s == nil || s.kind == kindDownloaded {
 		writeError(w, http.StatusNotFound, "unknown list")
 		return "", false
@@ -881,14 +881,14 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 	}
 	var targets []*source
 	if req.Source != "" {
-		s := u.na.src.get(req.Source)
+		s := u.na.reg().get(req.Source)
 		if s == nil {
 			writeError(w, http.StatusBadRequest, "unknown source")
 			return
 		}
 		targets = []*source{s}
 	} else {
-		for _, s := range u.na.src.all() {
+		for _, s := range u.na.reg().all() {
 			if s.kind != kindAllow || d == 0 {
 				targets = append(targets, s)
 			}
@@ -944,7 +944,7 @@ func (u *webUI) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 // handleSource turns a source on or off and, for named lists, renames it.
 // On/off is saved, so it survives restarts.
 func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
-	s := u.na.src.get(r.PathValue("source"))
+	s := u.na.reg().get(r.PathValue("source"))
 	if s == nil {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return
@@ -991,7 +991,7 @@ func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 // handleSchedule sets the windows when a source is active; none means
 // always.
 func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
-	s := u.na.src.get(r.PathValue("source"))
+	s := u.na.reg().get(r.PathValue("source"))
 	if s == nil {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return
@@ -1021,7 +1021,7 @@ func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
 // handleClients sets the clients a source applies to. No clients means
 // every client.
 func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
-	s := u.na.src.get(r.PathValue("source"))
+	s := u.na.reg().get(r.PathValue("source"))
 	if s == nil {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return
@@ -1064,7 +1064,7 @@ func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
 // source with its id. Another request may have deleted it, and a new list
 // may have taken its id. The caller holds u.mu.
 func (u *webUI) current(w http.ResponseWriter, s *source) bool {
-	if u.na.src.get(s.id) != s {
+	if u.na.reg().get(s.id) != s {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return false
 	}
@@ -1073,7 +1073,7 @@ func (u *webUI) current(w http.ResponseWriter, s *source) bool {
 
 // handleDeleteSource deletes a named list and its file.
 func (u *webUI) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
-	s := u.na.src.get(r.PathValue("source"))
+	s := u.na.reg().get(r.PathValue("source"))
 	if s == nil || s.kind != kindList {
 		writeError(w, http.StatusNotFound, "unknown list")
 		return
@@ -1135,7 +1135,7 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 	if by := u.na.blockedBy(fqdn, client); by != nil {
 		resp.Blocked, resp.By = true, by.id
 	}
-	for _, s := range u.na.src.all() {
+	for _, s := range u.na.reg().all() {
 		resp.Applies[s.id] = s.appliesTo(client)
 		if tr := s.tr.Load(); tr != nil {
 			resp.Loaded[s.id] = tr.Search(fqdn)
@@ -1171,7 +1171,7 @@ func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 		"clear_id":      cleared,
 		"size":          len(u.na.recent.buf),
 		"entries":       entries,
-		"total_blocked": u.na.totalBlocked.Load(),
+		"total_blocked": u.na.reg().totalBlocked.Load(),
 	})
 }
 
@@ -1291,7 +1291,7 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 		st.Exclude = sc.Clients
 	}
 	st.Aliases = []string{}
-	if al := u.na.aliases.Load(); al != nil {
+	if al := u.na.reg().aliases.Load(); al != nil {
 		st.Aliases = al.lines
 	}
 	st.Off = u.na.qlog.off.Load()
@@ -1365,10 +1365,10 @@ func (u *webUI) handleQueryLogAliases(w http.ResponseWriter, r *http.Request) {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	old := u.na.aliases.Load()
-	u.na.aliases.Store(al)
+	old := u.na.reg().aliases.Load()
+	u.na.reg().aliases.Store(al)
 	if err := u.na.saveSettings(u.dir); err != nil {
-		u.na.aliases.Store(old)
+		u.na.reg().aliases.Store(old)
 		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
 		return
 	}

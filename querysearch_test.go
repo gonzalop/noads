@@ -166,7 +166,7 @@ func TestUIQueries(t *testing.T) {
 	}
 	u.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6)
 	sc, _ := parseClients([]string{"192.168.1.2 # tablet"}, false)
-	u.na.src.get(firstListID).scope.Store(sc)
+	u.na.reg().get(firstListID).scope.Store(sc)
 
 	for _, bad := range []string{"client=tablet", "result=nope", "before=x"} {
 		if w := do(h, "GET", "/api/queries?"+bad, ""); w.Code != 400 {
@@ -181,7 +181,7 @@ func TestUIQueries(t *testing.T) {
 
 	// Alias allows searching by alias name directly
 	al, _ := parseAliases([]string{"192.168.1.2 tablet"})
-	u.na.aliases.Store(al)
+	u.na.reg().aliases.Store(al)
 	r = searchResult{}
 	json.Unmarshal(do(h, "GET", "/api/queries?client=tablet&name=Q5.Example.", "").Body.Bytes(), &r)
 	if len(r.Entries) != 1 || r.Entries[0].Name != "q5.example" {

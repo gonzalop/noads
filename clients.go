@@ -148,7 +148,7 @@ func (na *NoAds) setClients(dir string, s *source, sc *clientScope) error {
 func (na *NoAds) clientNotes() map[string]string {
 	notes := map[string]string{}
 	scopes := []*clientScope{}
-	for _, s := range na.src.all() {
+	for _, s := range na.reg().all() {
 		scopes = append(scopes, s.scope.Load())
 	}
 	if na.qlog != nil {
@@ -170,7 +170,7 @@ func (na *NoAds) clientNotes() map[string]string {
 
 // clientAliases returns the map of client IP to alias name, or nil if none.
 func (na *NoAds) clientAliases() map[string]string {
-	al := na.aliases.Load()
+	al := na.reg().aliases.Load()
 	if al == nil {
 		return nil
 	}
@@ -259,7 +259,7 @@ func (na *NoAds) clientIP(query string) string {
 	if query == "" {
 		return ""
 	}
-	al := na.aliases.Load()
+	al := na.reg().aliases.Load()
 	if al == nil {
 		return query
 	}

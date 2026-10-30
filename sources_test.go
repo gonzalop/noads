@@ -1,6 +1,7 @@
 package noads
 
 import (
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -60,17 +61,17 @@ func TestBlockedBySources(t *testing.T) {
 
 	// Comments are skipped and hosts-file lines give one entry per domain.
 	for id, want := range map[string]int64{idDownloaded: 4, firstListID: 1, "social-media": 1, idAllow: 2} {
-		if got := na.src.get(id).entries.Load(); got != want {
+		if got := na.reg().get(id).entries.Load(); got != want {
 			t.Errorf("%s entries = %d, want %d", id, got, want)
 		}
 	}
 
 	// Allowlist off: its exemptions stop applying.
-	na.src.allow.disabled.Store(true)
+	na.reg().allow.disabled.Store(true)
 	if got := idOf(na.blockedBy("cdn.wild.example.", netip.Addr{})); got != idDownloaded {
 		t.Errorf("allow off: got %q", got)
 	}
-	na.src.allow.disabled.Store(false)
+	na.reg().allow.disabled.Store(false)
 
 	// Pausing a named list only affects its entries.
 	social.pausedUntil.Store(time.Now().Add(time.Minute).UnixNano())
@@ -90,7 +91,7 @@ func TestUserListsReload(t *testing.T) {
 	if na.isBlocked("mine.example.") {
 		t.Fatal("blocked before the list has it")
 	}
-	if err := os.WriteFile(listPath(dir, na.src.get(firstListID)), []byte("mine.example\n"), 0644); err != nil {
+	if err := os.WriteFile(listPath(dir, na.reg().get(firstListID)), []byte("mine.example\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if err := na.ReloadIfChanged(dir); err != nil {
@@ -108,13 +109,13 @@ func TestMigrateExtra(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, settingsFile), []byte(`{"disabled":["block"],"paused":{"allow":"2100-01-01T00:00:00Z"}}`), 0644)
 
 	na := newTestNoAds(t, dir)
-	first := na.src.get(firstListID)
+	first := na.reg().get(firstListID)
 	if first == nil || first.Name() != firstListName {
-		t.Fatalf("no %q list after migration: %+v", firstListName, na.src.named())
+		t.Fatalf("no %q list after migration: %+v", firstListName, na.reg().named())
 	}
-	if !first.disabled.Load() || na.src.allow.pauseEnd().IsZero() {
+	if !first.disabled.Load() || na.reg().allow.pauseEnd().IsZero() {
 		data, _ := os.ReadFile(filepath.Join(dir, settingsFile))
-		t.Errorf("on/off and pause state were not carried over: disabled=%v pause=%v\n%s", first.disabled.Load(), na.src.allow.pauseEnd(), data)
+		t.Errorf("on/off and pause state were not carried over: disabled=%v pause=%v\n%s", first.disabled.Load(), na.reg().allow.pauseEnd(), data)
 	}
 	first.disabled.Store(false)
 	if !na.isBlocked("old.example.") {
@@ -125,7 +126,7 @@ func TestMigrateExtra(t *testing.T) {
 	// edited first list is not overwritten again from extra.domains.
 	os.WriteFile(listPath(dir, first), []byte("new.example\n"), 0644)
 	na = newTestNoAds(t, dir)
-	if na.isBlocked("old.example.") || len(na.src.named()) != 1 {
+	if na.isBlocked("old.example.") || len(na.reg().named()) != 1 {
 		t.Error("migration ran twice")
 	}
 }
@@ -177,7 +178,7 @@ func TestListLifecycle(t *testing.T) {
 	if err := na.deleteList(dir, s); err != nil {
 		t.Fatal(err)
 	}
-	if na.src.get(s.id) != nil {
+	if na.reg().get(s.id) != nil {
 		t.Error("deleted list still registered")
 	}
 	if _, err := os.Stat(listPath(dir, s)); !os.IsNotExist(err) {
@@ -189,7 +190,7 @@ func TestLoadSettingsBadFile(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, settingsFile), []byte("not json"), 0644)
 	na := newTestNoAds(t, dir)
-	for _, s := range na.src.all() {
+	for _, s := range na.reg().all() {
 		if !s.active() {
 			t.Errorf("source %s off after a bad %s", s.id, settingsFile)
 		}
@@ -199,8 +200,8 @@ func TestLoadSettingsBadFile(t *testing.T) {
 func TestSettingsKeepPauses(t *testing.T) {
 	dir := t.TempDir()
 	na := newTestNoAds(t, dir)
-	na.src.allow.pausedUntil.Store(time.Now().Add(time.Hour).UnixNano())
-	na.src.downloaded.disabled.Store(true)
+	na.reg().allow.pausedUntil.Store(time.Now().Add(time.Hour).UnixNano())
+	na.reg().downloaded.disabled.Store(true)
 	if err := na.saveSettings(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -296,5 +297,49 @@ func TestEnsureREADME(t *testing.T) {
 	}
 	if string(after) != custom {
 		t.Errorf("ensureREADME overwrote existing file: got %q, want %q", string(after), custom)
+	}
+}
+
+// Server blocks with the same directory share their sources: what the web
+// UI of one changes applies to the others, and loading settings again (a
+// second block starting, or a Corefile reload) keeps the loaded lists.
+func TestSourcesSharedAcrossInstances(t *testing.T) {
+	dir := t.TempDir()
+	newInstance := func() *NoAds {
+		na := &NoAds{src: sharedSources(dir)}
+		na.loadSettings(dir)
+		if err := na.FromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		return na
+	}
+	a := newInstance()
+	u := newWebUI(a, dir)
+	h := u.handler()
+	w := do(h, http.MethodPost, "/api/sources", `{"name":"Social"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	os.WriteFile(filepath.Join(dir, listsDir, "social.domains"), []byte("social.example\n"), 0644)
+	if err := a.ReloadIfChanged(dir); err != nil {
+		t.Fatal(err)
+	}
+	b := newInstance()
+	if !b.isBlocked("social.example.") {
+		t.Fatal("the second instance does not block the new list")
+	}
+	if !a.isBlocked("social.example.") {
+		t.Fatal("loading settings again dropped the loaded list")
+	}
+
+	if w := do(h, http.MethodPost, "/api/pause", `{"minutes":5}`); w.Code != http.StatusOK {
+		t.Fatalf("pause: %d %s", w.Code, w.Body)
+	}
+	if b.isBlocked("social.example.") {
+		t.Error("a pause from the first instance's UI does not reach the second")
+	}
+
+	if other := sharedSources(t.TempDir()); other == a.reg() {
+		t.Error("different directories share sources")
 	}
 }

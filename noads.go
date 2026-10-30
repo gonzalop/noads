@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,20 +24,30 @@ var log = clog.NewWithPlugin("noads")
 
 type NoAds struct {
 	next    plugin.Handler
-	src     sources // downloaded lists, named block lists, allowlist
-	ttl     uint32  // TTL of blocked A/AAAA answers, in seconds
+	ttl     uint32 // TTL of blocked A/AAAA answers, in seconds
 	verbose bool
-	stamp   string // dirStamp of the last load, used by ReloadIfChanged
 
-	loadedAt     atomic.Int64 // unix time of the last successful load
-	totalBlocked atomic.Int64 // total requests blocked across all sources
-	uiAddr       string       // listen address of the web UI; empty disables it
-	reloadEvery  time.Duration
-	lastCheck    atomic.Int64  // unix nanoseconds of the last reload check
-	recent       *recentLog    // recently blocked queries; nil without the UI
-	qlog         *queryLog     // nil without querylog
-	qlogKeep     time.Duration // querylog's keep; 0 without querylog
-	aliases      atomic.Pointer[clientAliases]
+	// src is shared by the instances using the same directory (see
+	// sharedSources); use reg, which makes one for a zero NoAds.
+	src     *sources
+	srcOnce sync.Once
+
+	uiAddr      string // listen address of the web UI; empty disables it
+	reloadEvery time.Duration
+	lastCheck   atomic.Int64  // unix nanoseconds of the last reload check
+	recent      *recentLog    // recently blocked queries; nil without the UI
+	qlog        *queryLog     // nil without querylog
+	qlogKeep    time.Duration // querylog's keep; 0 without querylog
+}
+
+// reg returns the sources na uses.
+func (na *NoAds) reg() *sources {
+	na.srcOnce.Do(func() {
+		if na.src == nil {
+			na.src = &sources{}
+		}
+	})
+	return na.src
 }
 
 // Name implements the plugin.Handler interface.
@@ -113,7 +124,7 @@ func (na *NoAds) block(w dns.ResponseWriter, r *dns.Msg, by *source, via string)
 	name := r.Question[0].Name
 	blockedRequests.WithLabelValues(by.id).Inc()
 	by.blocked.Add(1)
-	na.totalBlocked.Add(1)
+	na.reg().totalBlocked.Add(1)
 	if qw, ok := w.(*queryWriter); ok {
 		qw.result, qw.by, qw.via = resBlocked, by.id, via
 		if via != "" {
@@ -205,12 +216,16 @@ func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 
 // ReloadIfChanged reloads the blocklists only if baddomains.bin, a .txt
 // file, allow.domains or a named list was added, removed or modified since
-// the last load.
+// the last load. Instances sharing the sources share the stamp, so a
+// change is loaded once.
 func (na *NoAds) ReloadIfChanged(dir string) error {
-	if dirStamp(dir) == na.stamp {
+	r := na.reg()
+	r.loadMu.Lock()
+	defer r.loadMu.Unlock()
+	if dirStamp(dir) == r.stamp {
 		return nil
 	}
-	return na.FromDir(dir)
+	return na.fromDir(dir)
 }
 
 // dirStamp summarizes the name, size and mtime of the files FromDir reads.
@@ -241,19 +256,28 @@ func dirStamp(dir string) string {
 
 // FromDir loads the downloaded lists and the user's lists from dir.
 func (na *NoAds) FromDir(dir string) error {
+	r := na.reg()
+	r.loadMu.Lock()
+	defer r.loadMu.Unlock()
+	return na.fromDir(dir)
+}
+
+// fromDir is FromDir with the sources' loadMu held.
+func (na *NoAds) fromDir(dir string) error {
+	r := na.reg()
 	// Take the stamp before reading, so a change made while loading is
 	// picked up on the next reload.
-	na.stamp = dirStamp(dir)
+	r.stamp = dirStamp(dir)
 	// Load both even if the first fails, so a bad baddomains.bin does not
 	// also drop the user's lists and allowlist.
 	dl := na.loadDownloaded(dir)
 	ul := na.loadUserLists(dir)
 	ok := dl && ul
 	if !ok {
-		na.stamp = "" // retry on the next reload
+		r.stamp = "" // retry on the next reload
 	}
 	t := time.Now()
-	na.loadedAt.Store(t.Unix())
+	na.reg().loadedAt.Store(t.Unix())
 	if ok {
 		reloadTimestamp.Set(float64(t.Unix()))
 	}
@@ -271,9 +295,9 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 		defer f.Close()
 		tr := &trie.Trie{}
 		if _, err := tr.ReadFrom(f); err == nil {
-			na.src.init()
-			na.src.downloaded.tr.Store(tr)
-			na.src.downloaded.entries.Store(int64(tr.Entries()))
+			na.reg().init()
+			na.reg().downloaded.tr.Store(tr)
+			na.reg().downloaded.entries.Store(int64(tr.Entries()))
 			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 			return true
 		}
@@ -284,7 +308,7 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 		ok = false
 	}
 
-	if !ok && na.src.downloaded != nil && na.src.downloaded.tr.Load() != nil {
+	if !ok && na.reg().downloaded != nil && na.reg().downloaded.tr.Load() != nil {
 		log.Warningf("Keeping the downloaded lists already loaded")
 		return false
 	}
@@ -293,9 +317,9 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 	builder := trie.NewBuilder()
 	loadDirToBuilder(dir, builder)
 	tr := builder.Build()
-	na.src.init()
-	na.src.downloaded.tr.Store(tr)
-	na.src.downloaded.entries.Store(int64(tr.Entries()))
+	na.reg().init()
+	na.reg().downloaded.tr.Store(tr)
+	na.reg().downloaded.entries.Store(int64(tr.Entries()))
 	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
 	return ok
 }
