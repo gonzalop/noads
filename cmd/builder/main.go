@@ -25,7 +25,7 @@ var version = "dev"
 func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	outFile := flag.String("o", "baddomains.bin", "output file")
-	// The noads plugin reads extra.domains and allow.domains itself, so it
+	// The noads plugin reads custom block lists and allow.domains itself, so it
 	// can turn them on and off. These flags bake them into the output
 	// instead, for other uses of the file.
 	extraPath := flag.String("extra", "", "file with extra domains to block (default: none)")

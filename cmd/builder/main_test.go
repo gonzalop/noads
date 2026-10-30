@@ -175,7 +175,7 @@ func TestBuildWritesStatus(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	extra := filepath.Join(dir, "extra.domains")
+	extra := filepath.Join(dir, "extra.txt")
 	if err := os.WriteFile(extra, []byte("mine.example.org\n"), 0644); err != nil {
 		t.Fatal(err)
 	}

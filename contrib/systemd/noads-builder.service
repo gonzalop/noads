@@ -16,7 +16,7 @@ ExecStart=/usr/local/bin/noads-builder \
     -cache /var/cache/noads \
     -status /var/lib/coredns/noads/last-build.json \
     -lists /var/lib/coredns/noads/blocklists.json
-# extra.domains and allow.domains are read by CoreDNS directly, so they are
+# Custom block lists and allow.domains are read by CoreDNS directly, so they are
 # not passed here.
 # The lists to download are managed from the web UI, which saves them in
 # blocklists.json. Until that file exists, the built-in defaults are used,

@@ -297,8 +297,7 @@ const (
 )
 
 // loadSettings reads sources.json: the named lists, and which sources are
-// off or paused. On first use it creates the first named list from
-// extra.domains.
+// off or paused. On first use it creates the first named list.
 func (na *NoAds) loadSettings(dir string) {
 	ensureREADME(dir)
 
@@ -468,9 +467,6 @@ This directory contains the runtime state, blocklists, and operational files for
   Directory containing DNS query logs (when ` + "`querylog`" + ` is configured in Corefile):
   - **YYYY-MM-DDTHH-MM-SSZ.jsonl.gz**: Compressed query logs, one JSON line per query and one file per hour, named by the UTC time of its first query.
   - **sum/YYYY-MM-DDTHHZ.json**: Hourly query statistics for the Web UI Queries tab.
-
-- **extra.domains**
-  Legacy custom block list. Automatically migrated into ` + "`lists/blocked.domains`" + ` on first startup; retained for backward compatibility.
 
 - **README.md**
   This reference file describing the directory layout and purpose of each file.

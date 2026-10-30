@@ -67,7 +67,6 @@ Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` 
 -   `baddomains.bin`: the compiled downloaded lists.
 -   `lists/<id>.domains`, `allow.domains`: your own lists, read by CoreDNS (see [Your own lists](#your-own-lists)).
 -   `sources.json`: the named lists, which sources are disabled or paused (and until when), their schedules and the clients they apply to.
--   `extra.domains`: the single block list of older versions. On first start it is copied into the "Blocked domains" list and no longer read. (Even older installs kept it in `/etc/coredns/noads`; `install.sh` copies it over once.)
 -   `blocklists.json`: the lists to download, edited from the web UI (see `-lists`).
 -   `last-build.json`: the result of the last build (see `-status`).
 -   `rebuild.request`: touching this file starts a rebuild through `noads-builder.path`, so anything running as `coredns` can request one without root (`touch /var/lib/coredns/noads/rebuild.request`). A request made while a build is running does not start another one.
@@ -281,14 +280,6 @@ Example:
     forward . 1.1.1.1
 }
 ```
-
-## Upgrading
-
-From 0.4.0: on first start, CoreDNS copies `extra.domains` into a named list called "Blocked domains" (`lists/blocked.domains`) and keeps its on/off and pause state. `extra.domains` is left in place but no longer read.
-
-### From 0.3.0
-
-0.3.0 compiled `extra.domains` and `allow.domains` into `baddomains.bin`. Now CoreDNS reads them itself and the units no longer pass them to the builder. Install the new units and rebuild once (`sudo systemctl start noads-builder.service`), or entries from your lists stay in `baddomains.bin` until the next weekly build and cannot be paused or turned off.
 
 ## Metrics
 

@@ -19,27 +19,7 @@ UNITS=/etc/systemd/system
 STATE=/var/lib/coredns/noads
 ENV_FILE=/etc/coredns/noads.env
 PW_FILE="$STATE/password"
-README_FILE="$STATE/README.md"
 OLD_PW_FILE=/etc/coredns/noads_password
-OLD_EXTRA=/etc/coredns/noads/extra.domains
-
-install_readme_if_needed() {
-	if [ -f "$README_FILE" ]; then
-		echo "✓ State directory README exists: $README_FILE"
-		return 0
-	fi
-	readme_src="$DIR/README.state.md"
-	[ ! -f "$readme_src" ] && readme_src="$DIR/../contrib/README.state.md"
-	[ ! -f "$readme_src" ] && readme_src="$DIR/contrib/README.state.md"
-	if [ -f "$readme_src" ]; then
-		if id coredns >/dev/null 2>&1; then
-			install -m 0644 -o coredns -g coredns "$readme_src" "$README_FILE"
-		else
-			install -m 0644 "$readme_src" "$README_FILE"
-		fi
-		echo "✓ Installed $README_FILE"
-	fi
-}
 
 generate_password_if_needed() {
 	# Copied, not moved: a LoadCredential= drop-in may still point at the
@@ -268,11 +248,6 @@ if [ "$IS_DIFF" -eq 1 ]; then
 		else
 			echo "+ Web UI password file $PW_FILE will be generated"
 		fi
-		if [ -f "$README_FILE" ]; then
-			echo "✓ State directory README $README_FILE exists"
-		else
-			echo "+ State directory README $README_FILE will be created"
-		fi
 		if [ "$CONTAINER_IMAGE_FOUND" -eq 0 ]; then
 			echo "⚠ Image 'noads:latest' not found; run 'make container' first"
 		fi
@@ -340,11 +315,6 @@ if [ "$IS_DIFF" -eq 1 ]; then
 			echo "✓ Web UI password file $PW_FILE exists"
 		else
 			echo "+ Web UI password file $PW_FILE will be generated"
-		fi
-		if [ -f "$README_FILE" ]; then
-			echo "✓ State directory README $README_FILE exists"
-		else
-			echo "+ State directory README $README_FILE will be created"
 		fi
 	fi
 	exit 0
@@ -517,15 +487,7 @@ else
 fi
 echo "✓ Created $STATE and $STATE/lists"
 generate_password_if_needed
-install_readme_if_needed
-
-if [ -f "$OLD_EXTRA" ] && [ ! -e "$STATE/extra.domains" ]; then
-	cp -p "$OLD_EXTRA" "$STATE/extra.domains"
-	if id coredns >/dev/null 2>&1; then
-		chown coredns:coredns "$STATE/extra.domains"
-	fi
-	echo "✓ Copied $OLD_EXTRA to $STATE/extra.domains"
-fi
+rm -f "$STATE/README.md"
 
 if [ ! -e "$STATE/rebuild.request" ]; then
 	if id coredns >/dev/null 2>&1; then
