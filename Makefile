@@ -45,7 +45,7 @@ coredns:
 	cp "$(CURDIR)/$(COREDNS_PLUGIN_CFG)" plugin.cfg && \
 	go generate coredns.go && \
 	go get github.com/gonzalop/noads && \
-	CGO_ENABLED=0 go build -ldflags="-s -w" -o "$(CURDIR)/coredns" && \
+	CGO_ENABLED=0 go build -ldflags="-s -w -X github.com/gonzalop/noads.Version=$(VERSION)" -o "$(CURDIR)/coredns" && \
 	echo "CoreDNS built at $(CURDIR)/coredns"
 
 CONTAINER_CMD ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null || echo podman)
@@ -56,7 +56,7 @@ CONTAINER_OPTS ?=
 .PHONY: container
 container:
 	@echo "Building container $(CONTAINER_TAG) using $(CONTAINER_CMD)..."
-	$(CONTAINER_CMD) build $(CONTAINER_OPTS) -t $(CONTAINER_TAG) -t $(CONTAINER_IMAGE):latest .
+	$(CONTAINER_CMD) build $(CONTAINER_OPTS) --build-arg VERSION=$(VERSION) -t $(CONTAINER_TAG) -t $(CONTAINER_IMAGE):latest .
 
 # Tarball with CoreDNS, builder binary, systemd units and install.sh.
 .PHONY: dist
