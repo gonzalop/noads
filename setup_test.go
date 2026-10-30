@@ -1,7 +1,11 @@
 package noads
 
 import (
+	"fmt"
+	"path/filepath"
+	"reflect"
 	"testing"
+	"unsafe"
 
 	"github.com/coredns/caddy"
 )
@@ -130,4 +134,89 @@ func TestSetupTTL(t *testing.T) {
 			t.Errorf("%q: na.ttl = %d, want %d", tt.input, na.ttl, tt.wantTTL)
 		}
 	}
+}
+
+func caddyInstance(c *caddy.Controller) *caddy.Instance {
+	field := reflect.ValueOf(c).Elem().FieldByName("instance")
+	return reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Interface().(*caddy.Instance)
+}
+
+func TestSetupLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	input := fmt.Sprintf("noads %s {\n reload 100ms\n querylog 24h\n ui 127.0.0.1:0\n}", dir)
+
+	// Instance 1: initial startup
+	c1 := caddy.NewTestController("dns", input)
+	if err := setup(c1); err != nil {
+		t.Fatalf("setup c1 failed: %v", err)
+	}
+	inst1 := caddyInstance(c1)
+	for _, fn := range inst1.OnStartup {
+		if err := fn(); err != nil {
+			t.Fatalf("inst1 OnStartup failed: %v", err)
+		}
+	}
+
+	ql := sharedQueryLog(filepath.Join(dir, "querylog"))
+	ql.life.Lock()
+	if ql.refs != 1 {
+		t.Errorf("querylog refs = %d, want 1", ql.refs)
+	}
+	ql.life.Unlock()
+
+	// Reload begins: inst1 runs OnRestart (stops UI, resets reloading)
+	for _, fn := range inst1.OnRestart {
+		if err := fn(); err != nil {
+			t.Fatalf("inst1 OnRestart failed: %v", err)
+		}
+	}
+
+	// Instance 2: starts up during reload
+	c2 := caddy.NewTestController("dns", input)
+	if err := setup(c2); err != nil {
+		t.Fatalf("setup c2 failed: %v", err)
+	}
+	inst2 := caddyInstance(c2)
+	for _, fn := range inst2.OnStartup {
+		if err := fn(); err != nil {
+			t.Fatalf("inst2 OnStartup failed: %v", err)
+		}
+	}
+
+	ql.life.Lock()
+	if ql.refs != 2 {
+		t.Errorf("querylog refs during reload = %d, want 2", ql.refs)
+	}
+	ql.life.Unlock()
+
+	// Reload fails: inst1 runs OnRestartFailed (stops inst2, restarts inst1 UI)
+	for _, fn := range inst1.OnRestartFailed {
+		if err := fn(); err != nil {
+			t.Fatalf("inst1 OnRestartFailed failed: %v", err)
+		}
+	}
+
+	ql.life.Lock()
+	if ql.refs != 1 {
+		t.Errorf("querylog refs after reload failed = %d, want 1", ql.refs)
+	}
+	ql.life.Unlock()
+
+	// Shutdown inst1 cleanly
+	for _, fn := range inst1.OnShutdown {
+		if err := fn(); err != nil {
+			t.Fatalf("inst1 OnShutdown failed: %v", err)
+		}
+	}
+	for _, fn := range inst1.OnFinalShutdown {
+		if err := fn(); err != nil {
+			t.Fatalf("inst1 OnFinalShutdown failed: %v", err)
+		}
+	}
+
+	ql.life.Lock()
+	if ql.refs != 0 {
+		t.Errorf("querylog refs after shutdown = %d, want 0", ql.refs)
+	}
+	ql.life.Unlock()
 }

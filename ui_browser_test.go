@@ -899,21 +899,22 @@ func TestBrowserQueries(t *testing.T) {
 `, "", 3*time.Second)
 	want(t, out, "off", "false|true")
 
-	e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6) // q0-q5 from 192.168.1.1 and .2
-	// Only the counts below: writing may have saved the previous hour's.
-	os.RemoveAll(filepath.Join(e.na.qlog.dir, "sum"))
-	now := time.Now()
-	s := newHourSum(now.Truncate(time.Hour))
-	for range 30 {
-		s.count(now, "www.example", "192.0.2.7", false, "")
-	}
-	for range 10 {
-		s.count(now, "ads.example.com", "192.0.2.8", true, "lists")
-	}
-	e.na.qlog.cur = s
-	sc, _ := parseClients([]string{"192.0.2.7 # tablet", "192.168.1.2 # phone"}, false)
-	e.na.reg().get(firstListID).scope.Store(sc)
-	out = e.run(`
+	for attempt := 0; attempt < 3; attempt++ {
+		e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6) // q0-q5 from 192.168.1.1 and .2
+		// Only the counts below: writing may have saved the previous hour's.
+		os.RemoveAll(filepath.Join(e.na.qlog.dir, "sum"))
+		now := time.Now()
+		s := newHourSum(now.Truncate(time.Hour))
+		for range 30 {
+			s.count(now, "www.example", "192.0.2.7", false, "")
+		}
+		for range 10 {
+			s.count(now, "ads.example.com", "192.0.2.8", true, "lists")
+		}
+		e.na.qlog.cur = s
+		sc, _ := parseClients([]string{"192.0.2.7 # tablet", "192.168.1.2 # phone"}, false)
+		e.na.reg().get(firstListID).scope.Store(sc)
+		out = e.run(`
     out.tiles = $$(".tile .v").map((x) => x.textContent).join("|");
     out.bars = $$("#st-chart rect[fill]").length;
     out.domains = $$("#st-domains td.name").map((x) => x.textContent).join(",");
@@ -952,6 +953,11 @@ func TestBrowserQueries(t *testing.T) {
     await sleep(400);
     out.check = text("#check-msg");
 `, "#queries", 4*time.Second)
+		if time.Now().Truncate(15*time.Minute) != now.Truncate(15*time.Minute) {
+			continue // crossed a 15-minute bucket boundary; retry with fresh counts
+		}
+		break
+	}
 	want(t, out, "tiles", "40|10|25.0 %")
 	want(t, out, "bars", "2")
 	want(t, out, "domains", "www.example,ads.example.com")

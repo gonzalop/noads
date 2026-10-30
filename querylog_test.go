@@ -113,64 +113,77 @@ func startLog(t *testing.T) *queryLog {
 }
 
 func TestQueryLogWrite(t *testing.T) {
-	l := startLog(t)
-	now := time.Now()
-	client := netip.MustParseAddr("192.168.1.40")
-	l.add(queryEntry{at: now.UnixNano(), dur: 1500 * time.Microsecond, name: "WWW.Example.", qtype: dns.TypeA, client: client})
-	l.add(queryEntry{at: now.UnixNano(), name: "ads.example.", qtype: dns.TypeAAAA, client: client, result: resBlocked, by: "lists"})
-	l.add(queryEntry{at: now.UnixNano(), name: "m.shop.example.", qtype: 65280, rcode: 99, result: resCNAME, by: "social", via: "x.Tracker.example."})
-	l.add(queryEntry{at: now.UnixNano(), name: "q\"uote\\.example.", qtype: dns.TypeA})
-	l.stop()
+	for attempt := 0; attempt < 3; attempt++ {
+		l := newQueryLog(24 * time.Hour)
+		l.dir = filepath.Join(t.TempDir(), "querylog")
+		l.start()
+		now := time.Now()
+		client := netip.MustParseAddr("192.168.1.40")
+		l.add(queryEntry{at: now.UnixNano(), dur: 1500 * time.Microsecond, name: "WWW.Example.", qtype: dns.TypeA, client: client})
+		l.add(queryEntry{at: now.UnixNano(), name: "ads.example.", qtype: dns.TypeAAAA, client: client, result: resBlocked, by: "lists"})
+		l.add(queryEntry{at: now.UnixNano(), name: "m.shop.example.", qtype: 65280, rcode: 99, result: resCNAME, by: "social", via: "x.Tracker.example."})
+		l.add(queryEntry{at: now.UnixNano(), name: "q\"uote\\.example.", qtype: dns.TypeA})
+		l.stop()
 
-	lines := readSegments(t, l.dir)
-	if len(lines) != 4 {
-		t.Fatalf("%d lines, want 4: %v", len(lines), lines)
-	}
-	first := lines[0]
-	for k, want := range map[string]any{"client": "192.168.1.40", "name": "www.example", "type": "A", "rcode": "NOERROR", "result": "forwarded", "ms": 1.5} {
-		if first[k] != want {
-			t.Errorf("first line %s = %v, want %v", k, first[k], want)
+		if time.Now().Truncate(time.Hour) != now.Truncate(time.Hour) {
+			continue
 		}
-	}
-	if _, ok := first["source"]; ok {
-		t.Errorf("first line has a source: %v", first)
-	}
-	if ts, _ := first["time"].(string); !strings.HasSuffix(ts, "Z") {
-		t.Errorf("time %q, want UTC", ts)
-	}
-	third := lines[2]
-	for k, want := range map[string]any{"client": "", "type": "TYPE65280", "rcode": 99.0, "result": "cname", "source": "social", "via": "x.tracker.example"} {
-		if third[k] != want {
-			t.Errorf("third line %s = %v, want %v", k, third[k], want)
+
+		lines := readSegments(t, l.dir)
+		if len(lines) != 4 {
+			t.Fatalf("%d lines, want 4: %v", len(lines), lines)
 		}
-	}
-	if lines[3]["name"] != `q"uote\.example` {
-		t.Errorf("name %v, want it unescaped", lines[3]["name"])
-	}
+		first := lines[0]
+		for k, want := range map[string]any{"client": "192.168.1.40", "name": "www.example", "type": "A", "rcode": "NOERROR", "result": "forwarded", "ms": 1.5} {
+			if first[k] != want {
+				t.Errorf("first line %s = %v, want %v", k, first[k], want)
+			}
+		}
+		if _, ok := first["source"]; ok {
+			t.Errorf("first line has a source: %v", first)
+		}
+		if ts, _ := first["time"].(string); !strings.HasSuffix(ts, "Z") {
+			t.Errorf("time %q, want UTC", ts)
+		}
+		third := lines[2]
+		for k, want := range map[string]any{"client": "", "type": "TYPE65280", "rcode": 99.0, "result": "cname", "source": "social", "via": "x.tracker.example"} {
+			if third[k] != want {
+				t.Errorf("third line %s = %v, want %v", k, third[k], want)
+			}
+		}
+		if lines[3]["name"] != `q"uote\.example` {
+			t.Errorf("name %v, want it unescaped", lines[3]["name"])
+		}
 
-	s, err := l.loadSum(now.Truncate(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := now.Sub(now.Truncate(time.Hour)) / time.Minute // hours are UTC-aligned
-	if s.Minutes[m] != [2]int64{4, 2} {
-		t.Errorf("minute %d = %v, want 4 queries, 2 blocked", m, s.Minutes[m])
-	}
-	if s.Clients["192.168.1.40"] != 2 || s.ClientsBlocked["192.168.1.40"] != 1 || s.Blocked["ads.example"] != 1 || s.Sources["social"] != 1 || s.Domains["www.example"] != 1 {
-		t.Errorf("summary %+v", s)
-	}
+		s, err := l.loadSum(now.Truncate(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := now.Sub(now.Truncate(time.Hour)) / time.Minute // hours are UTC-aligned
+		if s.Minutes[m] != [2]int64{4, 2} {
+			t.Errorf("minute %d = %v, want 4 queries, 2 blocked", m, s.Minutes[m])
+		}
+		if s.Clients["192.168.1.40"] != 2 || s.ClientsBlocked["192.168.1.40"] != 1 || s.Blocked["ads.example"] != 1 || s.Sources["social"] != 1 || s.Domains["www.example"] != 1 {
+			t.Errorf("summary %+v", s)
+		}
 
-	// A restart in the same hour carries on with the saved counts.
-	l.start()
-	l.add(queryEntry{at: now.UnixNano(), name: "www.example.", qtype: dns.TypeA})
-	l.stop()
-	s, _ = l.loadSum(now.Truncate(time.Hour))
-	if s.Minutes[m][0] != 5 || s.Domains["www.example"] != 2 {
-		t.Errorf("after restart: minute %v, www %d; want 5 queries, www 2", s.Minutes[m], s.Domains["www.example"])
+		// A restart in the same hour carries on with the saved counts.
+		l.start()
+		l.add(queryEntry{at: now.UnixNano(), name: "www.example.", qtype: dns.TypeA})
+		l.stop()
+		if time.Now().Truncate(time.Hour) != now.Truncate(time.Hour) {
+			continue
+		}
+		s, _ = l.loadSum(now.Truncate(time.Hour))
+		if s.Minutes[m][0] != 5 || s.Domains["www.example"] != 2 {
+			t.Errorf("after restart: minute %v, www %d; want 5 queries, www 2", s.Minutes[m], s.Domains["www.example"])
+		}
+		if n := len(readSegments(t, l.dir)); n != 5 {
+			t.Errorf("after restart: %d lines, want 5", n)
+		}
+		return
 	}
-	if n := len(readSegments(t, l.dir)); n != 5 {
-		t.Errorf("after restart: %d lines, want 5", n)
-	}
+	t.Fatal("hour boundary repeatedly crossed during test")
 }
 
 // newWriter returns a writer counting hour h, without a goroutine, so
@@ -246,6 +259,23 @@ func TestSumCapsKeys(t *testing.T) {
 	s.count(time.Time{}, "a", "", false, "")
 	if len(s.Domains) != sumMaxKeys || s.Domains["a"] != 2 || s.Minutes[0][0] != sumMaxKeys+11 {
 		t.Errorf("%d domains, a %d, minute %d", len(s.Domains), s.Domains["a"], s.Minutes[0][0])
+	}
+
+	// Saving caps each map to sumKeepTop (topMap truncation).
+	l := newQueryLog(time.Hour)
+	l.dir = t.TempDir()
+	os.Mkdir(filepath.Join(l.dir, "sum"), 0o750)
+	l.cur = s
+	l.saveCur()
+	saved, err := l.loadSum(s.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Domains) != sumKeepTop {
+		t.Errorf("saved domains len = %d, want %d", len(saved.Domains), sumKeepTop)
+	}
+	if saved.Domains["a"] != 2 {
+		t.Errorf("saved domain 'a' count = %d, want 2", saved.Domains["a"])
 	}
 }
 
