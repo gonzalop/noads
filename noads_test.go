@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/coredns/caddy"
@@ -240,6 +241,24 @@ func TestReloadRetriesUnreadableBin(t *testing.T) {
 	na.ReloadIfChanged(dir)
 	if !na.isBlocked("ads.example.com.") {
 		t.Error("expected reload to retry after a failed read")
+	}
+}
+
+// A .txt file that cannot be read in full is retried on the next reload,
+// as a named list is, instead of counting as loaded.
+func TestReloadRetriesUnreadableTxt(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "ads.txt")
+	os.WriteFile(p, []byte(strings.Repeat("a", 70<<10)+"\n"), 0644)
+	na := &NoAds{}
+	na.FromDir(dir)
+	if na.reg().stamp != "" {
+		t.Fatal("a .txt file that could not be read counted as loaded")
+	}
+	os.WriteFile(p, []byte("ads.example.com\n"), 0644)
+	na.ReloadIfChanged(dir)
+	if !na.isBlocked("ads.example.com.") || na.reg().stamp == "" {
+		t.Error("the fixed file was not loaded")
 	}
 }
 

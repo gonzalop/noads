@@ -1,6 +1,10 @@
 package trie
 
-import "strings"
+import (
+	"bufio"
+	"io"
+	"strings"
+)
 
 // hostsBoilerplate holds the names hosts files map to themselves (the
 // "127.0.0.1 localhost" header of StevenBlack's lists, for example). They
@@ -51,4 +55,25 @@ func HostsLineDomains(line string) []string {
 		domains[i] = strings.TrimSuffix(d, "^")
 	}
 	return domains
+}
+
+// AddLines passes every domain that the lines of r name (see
+// HostsLineDomains) to add, usually Builder.Add or Builder.Allow, and
+// returns how many it accepted. Domains add rejects go to reject, if not
+// nil. A read error, such as a line over 64 KB, is returned.
+func AddLines(r io.Reader, add func(string) error, reject func(string, error)) (int, error) {
+	sc := bufio.NewScanner(r)
+	n := 0
+	for sc.Scan() {
+		for _, d := range HostsLineDomains(sc.Text()) {
+			if err := add(d); err != nil {
+				if reject != nil {
+					reject(d, err)
+				}
+				continue
+			}
+			n++
+		}
+	}
+	return n, sc.Err()
 }

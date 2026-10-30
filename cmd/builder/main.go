@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -412,19 +411,15 @@ func fileSum(path string) (sum [sha256.Size]byte, mod time.Time, ok bool) {
 }
 
 func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
-	scanner := bufio.NewScanner(r)
-	count := 0
-	rej := rejects{what: "domain"}
-	for scanner.Scan() {
-		for _, domain := range trie.HostsLineDomains(scanner.Text()) {
-			if err := b.Add(domain); err != nil {
-				rej.add(domain, err)
-				continue
-			}
-			count++
-		}
-	}
-	if err := scanner.Err(); err != nil {
+	return addLines(r, b.Add, "domain", "Added")
+}
+
+// addLines adds the domains of r with add, printing the first few it
+// rejects. A list whose every domain is rejected is an error.
+func addLines(r io.Reader, add func(string) error, what, verb string) (int, error) {
+	rej := rejects{what: what}
+	count, err := trie.AddLines(r, add, rej.add)
+	if err != nil {
 		return count, fmt.Errorf("scanner error: %w", err)
 	}
 	rej.done()
@@ -433,7 +428,7 @@ func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
 	if count == 0 && rej.n > 0 {
 		return 0, fmt.Errorf("no valid domains (%d rejected); not a blocklist?", rej.n)
 	}
-	fmt.Printf("  Added %d domains\n", count)
+	fmt.Printf("  %s %d domains\n", verb, count)
 	return count, nil
 }
 
@@ -455,23 +450,5 @@ func loadAllowDomains(b *trie.Builder, path string) (int, error) {
 		return 0, err
 	}
 	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	count := 0
-	rej := rejects{what: "allowed domain"}
-	for scanner.Scan() {
-		for _, domain := range trie.HostsLineDomains(scanner.Text()) {
-			if err := b.Allow(domain); err != nil {
-				rej.add(domain, err)
-				continue
-			}
-			count++
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return count, fmt.Errorf("scanner error: %w", err)
-	}
-	rej.done()
-	fmt.Printf("  Allowed %d domains\n", count)
-	return count, nil
+	return addLines(f, b.Allow, "allowed domain", "Allowed")
 }

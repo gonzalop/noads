@@ -2,7 +2,7 @@
 package noads
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -315,7 +315,7 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 
 	// Fallback to text files (for backward compatibility or debugging)
 	builder := trie.NewBuilder()
-	loadDirToBuilder(dir, builder)
+	ok = loadDirToBuilder(dir, builder) && ok
 	tr := builder.Build()
 	na.reg().init()
 	na.reg().downloaded.tr.Store(tr)
@@ -324,41 +324,32 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 	return ok
 }
 
-func loadDirToBuilder(dir string, b *trie.Builder) {
+// loadDirToBuilder adds the .txt files in dir to b. It returns false if a
+// file could not be read, so the load is retried, as for the named lists.
+func loadDirToBuilder(dir string, b *trie.Builder) bool {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		log.Warningf("Error reading dir %q: %v", dir, err)
-		return
+		return true
 	}
+	ok := true
 	for _, f := range files {
-		n := f.Name()
-		if !strings.HasSuffix(n, ".txt") {
+		if !strings.HasSuffix(f.Name(), ".txt") {
 			continue
 		}
-		func() {
-			p := filepath.Join(dir, n)
-			file, err := os.Open(p)
-			if err != nil {
-				log.Warningf("Error reading %q: %v", p, err)
-				return
-			}
-			defer file.Close()
-
-			scanner := bufio.NewScanner(file)
-			count := 0
-			for scanner.Scan() {
-				for _, host := range trie.HostsLineDomains(scanner.Text()) {
-					if err := b.Add(host); err != nil {
-						log.Warningf("Rejected domain %q from %s: %v", host, p, err)
-						continue
-					}
-					count++
-				}
-			}
-			if err := scanner.Err(); err != nil {
-				log.Warningf("Error scanning %q: %v", p, err)
-			}
-			log.Infof("Added %d domains from %v", count, p)
-		}()
+		p := filepath.Join(dir, f.Name())
+		data, err := os.ReadFile(p)
+		if err == nil {
+			var n int
+			n, err = trie.AddLines(bytes.NewReader(data), b.Add, func(d string, err error) {
+				log.Warningf("Rejected domain %q from %s: %v", d, p, err)
+			})
+			log.Infof("Added %d domains from %v", n, p)
+		}
+		if err != nil {
+			log.Warningf("Error reading %q: %v", p, err)
+			ok = false
+		}
 	}
+	return ok
 }

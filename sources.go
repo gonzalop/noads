@@ -1,7 +1,6 @@
 package noads
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -252,15 +251,9 @@ func loadListFile(path string) (*trie.Trie, error) {
 	defer f.Close()
 
 	b := trie.NewBuilder()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		for _, d := range trie.HostsLineDomains(sc.Text()) {
-			if err := b.Add(d); err != nil {
-				log.Warningf("Rejected domain %q from %s: %v", d, path, err)
-			}
-		}
-	}
-	if err := sc.Err(); err != nil {
+	if _, err := trie.AddLines(f, b.Add, func(d string, err error) {
+		log.Warningf("Rejected domain %q from %s: %v", d, path, err)
+	}); err != nil {
 		return nil, err
 	}
 	return b.Build(), nil

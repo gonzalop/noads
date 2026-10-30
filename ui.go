@@ -685,11 +685,11 @@ func (u *webUI) listTrie(file string) (*trie.Trie, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Read like CoreDNS reads it, so a file it cannot load is not
+	// reported as covering the name.
 	b := trie.NewBuilder()
-	for line := range strings.Lines(content) {
-		for _, d := range trie.HostsLineDomains(line) {
-			b.Add(d)
-		}
+	if _, err := trie.AddLines(strings.NewReader(content), b.Add, nil); err != nil {
+		return nil, err
 	}
 	return b.Build(), nil
 }

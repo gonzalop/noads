@@ -2,6 +2,7 @@ package trie
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -33,5 +34,23 @@ func TestHostsLineDomains(t *testing.T) {
 		if got := HostsLineDomains(tt.line); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("HostsLineDomains(%q) = %q, want %q", tt.line, got, tt.want)
 		}
+	}
+}
+
+func TestAddLines(t *testing.T) {
+	b := NewBuilder()
+	var rejected []string
+	n, err := AddLines(strings.NewReader("# c\n0.0.0.0 a.example b.example\nbad!name\n||c.example^\n"), b.Add, func(d string, _ error) {
+		rejected = append(rejected, d)
+	})
+	if err != nil || n != 3 || !reflect.DeepEqual(rejected, []string{"bad!name"}) {
+		t.Fatalf("got %d, %v, rejected %q", n, err, rejected)
+	}
+	if tr := b.Build(); !tr.Search("b.example") || !tr.Search("c.example") {
+		t.Error("domains missing from the trie")
+	}
+	// Every reader of a list stops at the same line limit.
+	if _, err := AddLines(strings.NewReader(strings.Repeat("a", 70<<10)+"\n"), NewBuilder().Add, nil); err == nil {
+		t.Error("expected an error for a line over 64 KB")
 	}
 }
