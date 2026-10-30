@@ -56,7 +56,7 @@ The `noads` plugin reads its named lists and `allow.domains` itself (see [Your o
 -   `-cache <dir>`: download cache directory (default `tmp/cache`). Unchanged lists are not downloaded again: the builder sends back the server's `ETag` and `Last-Modified` (servers that get both use the ETag), and on "not modified" reuses the cached copy.
 -   `-version`: print the version and exit.
 
-If a list fails to download, the builder uses its cached copy from the last successful download and reports it as `stale`. If there is no cached copy, or a list cannot be parsed, the builder exits with an error and leaves the existing output file untouched.
+If a list fails to download, the builder uses its cached copy from the last successful download and reports it as `stale`. If there is no cached copy, or a list cannot be parsed or has no valid domain at all (say, a web page served instead of the list), the builder exits with an error and leaves the existing output file untouched.
 
 Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` followed by one or more domains, or `||domain^`. Text after `#` is a comment, as are lines starting with `!`. Anything that is not a valid host name (only letters, digits, `-` and `_` in each label) is skipped.
 

@@ -428,6 +428,11 @@ func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
 		return count, fmt.Errorf("scanner error: %w", err)
 	}
 	rej.done()
+	// Every line rejected: not a blocklist (say, an HTML page served with
+	// 200), which must not replace the list's domains with none.
+	if count == 0 && rej.n > 0 {
+		return 0, fmt.Errorf("no valid domains (%d rejected); not a blocklist?", rej.n)
+	}
 	fmt.Printf("  Added %d domains\n", count)
 	return count, nil
 }

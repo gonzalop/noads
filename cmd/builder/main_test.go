@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -441,6 +442,47 @@ func TestBuildDropsCacheThatDoesNotParse(t *testing.T) {
 	}
 	if st.Lists[0].Entries != 1 {
 		t.Errorf("second build: %+v", st.Lists)
+	}
+}
+
+// A list that turns into an HTML page fails the build, so the old output
+// keeps its domains, instead of building it with none from that list.
+func TestBuildFailsOnListWithNoDomains(t *testing.T) {
+	body := "ads.example.com\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	out, cache := filepath.Join(dir, "out.bin"), filepath.Join(dir, "cache")
+	var st buildStatus
+	if err := build(&st, out, "", "", cache, urlLists(srv.URL)); err != nil {
+		t.Fatalf("first build: %v", err)
+	}
+	before, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body = "<!DOCTYPE html>\n<html>\n<body>Moved</body>\n</html>\n"
+	st = buildStatus{}
+	if err := build(&st, out, "", "", cache, urlLists(srv.URL)); err == nil {
+		t.Fatal("expected an error for a list with no valid domains")
+	}
+	if st.Lists[0].Status != "error" {
+		t.Errorf("status = %+v", st.Lists[0])
+	}
+	if after, _ := os.ReadFile(out); !bytes.Equal(before, after) {
+		t.Error("the output was replaced")
+	}
+}
+
+// A list of only comments is empty, not broken.
+func TestParseHostsOnlyComments(t *testing.T) {
+	n, err := parseHosts(trie.NewBuilder(), strings.NewReader("# nothing yet\n\n! still nothing\n"))
+	if err != nil || n != 0 {
+		t.Fatalf("got %d, %v", n, err)
 	}
 }
 
