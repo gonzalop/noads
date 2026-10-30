@@ -2,6 +2,7 @@ package noads
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -24,6 +25,7 @@ import (
 	"time"
 
 	"github.com/coredns/coredns/plugin/pkg/reuseport"
+	"github.com/gonzalop/noads/internal/atomicfile"
 	"github.com/gonzalop/noads/internal/trie"
 	"github.com/miekg/dns"
 )
@@ -804,40 +806,10 @@ func validateList(content string) []lineError {
 	return errs
 }
 
-// writeFileAtomic replaces path with data via a flushed temp file and a
-// rename, so no reader sees a half-written file, even after a crash.
-func writeFileAtomic(path string, data []byte) error { return writeFileAtomicMode(path, data, 0o644) }
-
-func writeFileAtomicMode(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op after a successful rename
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	// Best effort: make the rename itself survive a power loss.
-	if d, err := os.Open(filepath.Dir(path)); err == nil {
-		d.Sync()
-		d.Close()
-	}
-	return nil
+// writeFileAtomic replaces path with data, readable by all, so no reader
+// sees a half-written file, even after a crash.
+func writeFileAtomic(path string, data []byte) error {
+	return atomicfile.Write(path, bytes.NewReader(data), 0o644)
 }
 
 // --- rebuild ---

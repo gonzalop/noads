@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gonzalop/noads/internal/atomicfile"
 	"github.com/gonzalop/noads/internal/blocklists"
 	"github.com/gonzalop/noads/internal/trie"
 )
@@ -108,7 +109,7 @@ func TestWriteAtomic(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeAtomic(path, tr); err != nil {
+	if err := atomicfile.Write(path, tr, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Stat(path)

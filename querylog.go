@@ -2,6 +2,7 @@ package noads
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gonzalop/noads/internal/atomicfile"
 	"github.com/miekg/dns"
 )
 
@@ -366,7 +368,7 @@ func (l *queryLog) removeAll() error {
 }
 
 // isSumFile reports whether name is an hour's summary, or the temporary
-// file writeFileAtomic left behind if power was lost while saving one
+// file atomicfile.Write left behind if power was lost while saving one
 // (".<summary name>-<random>"), which holds the same private counts.
 func isSumFile(name string) bool {
 	name = strings.TrimPrefix(name, ".")
@@ -642,7 +644,7 @@ func (l *queryLog) saveCur() {
 	l.mu.Unlock()
 	data, err := json.Marshal(&s)
 	if err == nil {
-		err = writeFileAtomicMode(l.sumPath(s.Hour), data, 0o640)
+		err = atomicfile.Write(l.sumPath(s.Hour), bytes.NewReader(data), 0o640)
 	}
 	if err != nil {
 		log.Errorf("Query log: saving summary: %v", err)

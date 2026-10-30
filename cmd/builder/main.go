@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/gonzalop/noads/internal/atomicfile"
 	"github.com/gonzalop/noads/internal/blocklists"
 	"github.com/gonzalop/noads/internal/trie"
 )
@@ -206,7 +207,8 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, list
 	tr := builder.Build()
 	st.Nodes = len(tr.Nodes)
 
-	if err := writeAtomic(outFile, tr); err != nil {
+	// World-readable, so CoreDNS can load it whatever user runs the builder.
+	if err := atomicfile.Write(outFile, tr, 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", outFile, err)
 	}
 	fmt.Printf("Successfully created %s with %d nodes\n", outFile, len(tr.Nodes))
@@ -218,7 +220,7 @@ func writeStatus(path string, st *buildStatus) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(path, bytes.NewBuffer(append(data, '\n')))
+	return atomicfile.Write(path, bytes.NewBuffer(append(data, '\n')), 0o644)
 }
 
 func fatalf(format string, args ...any) {
@@ -226,51 +228,9 @@ func fatalf(format string, args ...any) {
 	os.Exit(1)
 }
 
-// writeAtomic writes to a temp file next to path, flushes it to disk and
-// renames it into place, so readers never see a partially written file,
-// even after a crash. The result is world-readable so the DNS server can
-// load it regardless of which user runs the builder.
-func writeAtomic(path string, w io.WriterTo) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // no-op after a successful rename
-	if _, err := w.WriteTo(tmp); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		return err
-	}
-	syncDir(filepath.Dir(path))
-	return nil
-}
-
-// syncDir flushes a directory so a rename into it survives a power loss.
-// It is best effort: some filesystems cannot sync directories, and the
-// rename has already happened.
-func syncDir(dir string) {
-	if d, err := os.Open(dir); err == nil {
-		d.Sync()
-		d.Close()
-	}
-}
-
 var maxListBytes int64 = 50 << 20 // 50 MB, matching ui_blocklists.go maxCheckSize
 
-// readerTo lets writeAtomic stream from a reader up to maxListBytes.
+// readerTo lets atomicfile.Write stream from a reader up to maxListBytes.
 type readerTo struct{ io.Reader }
 
 func (r readerTo) WriteTo(w io.Writer) (int64, error) {
@@ -345,9 +305,9 @@ func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, e
 	// a stale or empty body paired with a current ETag or date.
 	os.Remove(etagPath)
 	os.Remove(lastModPath)
-	syncDir(cacheDir)
+	atomicfile.SyncDir(cacheDir)
 	oldSum, oldTime, hadOld := fileSum(cachePath)
-	if err := writeAtomic(cachePath, readerTo{resp.Body}); err != nil {
+	if err := atomicfile.Write(cachePath, readerTo{resp.Body}, 0o644); err != nil {
 		return nil, false, err
 	}
 	// The cache's modification time says when the list last changed, so a
@@ -357,11 +317,11 @@ func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, e
 	}
 	// Best effort: without them the list is just downloaded again.
 	if etag := resp.Header.Get("ETag"); etag != "" {
-		writeAtomic(etagPath, bytes.NewBufferString(etag))
+		atomicfile.Write(etagPath, bytes.NewBufferString(etag), 0o644)
 	}
 	if lm := resp.Header.Get("Last-Modified"); lm != "" {
 		if _, err := http.ParseTime(lm); err == nil {
-			writeAtomic(lastModPath, bytes.NewBufferString(lm)) // kept verbatim, as servers expect it back
+			atomicfile.Write(lastModPath, bytes.NewBufferString(lm), 0o644) // kept verbatim, as servers expect it back
 		}
 	}
 	f, err := os.Open(cachePath)

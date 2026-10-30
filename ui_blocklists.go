@@ -239,7 +239,7 @@ func checkBlocklist(ctx context.Context, url string) (*checkResult, error) {
 	}
 
 	res := &checkResult{URL: url, Samples: []string{}}
-	body := &countingReader{r: io.LimitReader(resp.Body, maxCheckSize+1)}
+	body := &io.LimitedReader{R: resp.Body, N: maxCheckSize + 1}
 	br := bufio.NewReader(body)
 	if peek, _ := br.Peek(512); bytes.HasPrefix(bytes.TrimSpace(peek), []byte("<")) ||
 		strings.Contains(resp.Header.Get("Content-Type"), "html") {
@@ -268,7 +268,7 @@ func checkBlocklist(ctx context.Context, url string) (*checkResult, error) {
 			}
 		}
 	}
-	res.Bytes = body.n
+	res.Bytes = maxCheckSize + 1 - body.N
 	if res.Bytes > maxCheckSize {
 		return nil, fmt.Errorf("the list is larger than %d MB", maxCheckSize>>20)
 	}
@@ -276,15 +276,4 @@ func checkBlocklist(ctx context.Context, url string) (*checkResult, error) {
 		return nil, fmt.Errorf("reading the list: %w", err)
 	}
 	return res, nil
-}
-
-type countingReader struct {
-	r io.Reader
-	n int64
-}
-
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	return n, err
 }
