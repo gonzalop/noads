@@ -461,13 +461,13 @@ This directory contains the runtime state, blocklists, and operational files for
 - **blocklists.json**
   Upstream blocklist feed URLs and settings managed via the Web UI Settings tab, read by ` + "`noads-builder`" + `.
 
-- **builder.status**
+- **last-build.json**
   JSON status report written by ` + "`noads-builder`" + ` after each build, detailing download success, rule counts, and compile timestamps.
 
 - **querylog/**
   Directory containing DNS query logs (when ` + "`querylog`" + ` is configured in Corefile):
-  - **YYYY-MM-DD-HH.json.gz**: Hourly compressed query logs.
-  - **sum**: Compact hourly query statistics aggregated for the Web UI Queries tab.
+  - **YYYY-MM-DDTHH-MM-SSZ.jsonl.gz**: Compressed query logs, one JSON line per query and one file per hour, named by the UTC time of its first query.
+  - **sum/YYYY-MM-DDTHHZ.json**: Hourly query statistics for the Web UI Queries tab.
 
 - **extra.domains**
   Legacy custom block list. Automatically migrated into ` + "`lists/blocked.domains`" + ` on first startup; retained for backward compatibility.

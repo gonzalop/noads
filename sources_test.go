@@ -269,15 +269,17 @@ func TestEnsureREADME(t *testing.T) {
 
 	content := string(data)
 	required := []string{
+		// The names the code uses, so the README cannot drift from them.
 		"baddomains.bin",
-		"lists/",
-		"allow.domains",
-		"sources.json",
-		"rebuild.request",
+		listsDir + "/",
+		allowFile,
+		settingsFile,
+		rebuildFile,
 		"password",
-		"blocklists.json",
-		"builder.status",
+		blocklistsFile,
+		statusFile,
 		"querylog/",
+		segmentExt,
 	}
 	for _, req := range required {
 		if !strings.Contains(content, req) {
