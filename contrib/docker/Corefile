@@ -12,21 +12,9 @@
         fallthrough
     }
 
-    forward . 127.0.0.1:5301 127.0.0.1:5302 {
-        policy sequential
-    }
+    import /run/noads/upstream.conf
 
     cache 3600 {
         serve_stale
     }
-}
-
-.:5301 {
-    bind 127.0.0.1
-    import /run/noads/upstream_primary.conf
-}
-
-.:5302 {
-    bind 127.0.0.1
-    import /run/noads/upstream_secondary.conf
 }

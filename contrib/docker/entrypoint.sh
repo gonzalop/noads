@@ -70,51 +70,25 @@ validate_custom_upstream() {
     return 0
 }
 
-generate_upstream_conf() {
+# Expand a preset or custom upstream target list, attaching %<sni> to
+# tls:// and quic:// entries when a TLS servername is given.
+resolve_upstream_targets() {
     label="$1"
-    file="$2"
-    target="$3"
-    sni="$4"
+    target="$2"
+    sni="$3"
 
     case "$target" in
-        none)
-            echo "# Upstream $label disabled" > "$file"
+        none|"")
+            RESOLVED_TARGETS=""
             ;;
         cloudflare)
-            cat << 'EOF' > "$file"
-forward . tls://1.1.1.2 tls://1.0.0.2 {
-    tls
-    tls_servername cloudflare-dns.com
-    max_fails 1
-    expire 1h
-    health_check 5s
-    policy round_robin
-}
-EOF
+            RESOLVED_TARGETS="tls://1.1.1.2%cloudflare-dns.com tls://1.0.0.2%cloudflare-dns.com"
             ;;
         quad9)
-            cat << 'EOF' > "$file"
-forward . tls://9.9.9.9 tls://149.112.112.112 {
-    tls
-    tls_servername dns.quad9.net
-    max_fails 1
-    expire 1h
-    health_check 5s
-    policy round_robin
-}
-EOF
+            RESOLVED_TARGETS="tls://9.9.9.9%dns.quad9.net tls://149.112.112.112%dns.quad9.net"
             ;;
         google)
-            cat << 'EOF' > "$file"
-forward . tls://8.8.8.8 tls://8.8.4.4 {
-    tls
-    tls_servername dns.google
-    max_fails 1
-    expire 1h
-    health_check 5s
-    policy round_robin
-}
-EOF
+            RESOLVED_TARGETS="tls://8.8.8.8%dns.google tls://8.8.4.4%dns.google"
             ;;
         *)
             if ! validate_custom_upstream "$target"; then
@@ -130,30 +104,75 @@ EOF
                         ;;
                 esac
             fi
-            tls_block=""
-            case "$target" in
-                *tls://*|*quic://*)
-                    if [ -n "$sni" ]; then
-                        tls_block="tls
-    tls_servername $sni"
-                    else
-                        tls_block="tls"
-                        echo "[noads] WARNING: Custom $label upstream uses tls:// or quic:// without TLS servername." >&2
-                        echo "[noads]          TLS verification against IP addresses may fail or be vulnerable to MITM." >&2
-                    fi
-                    ;;
-            esac
-            cat << EOF > "$file"
-forward . $target {
-    $tls_block
-    max_fails 1
-    expire 1h
-    health_check 5s
-    policy round_robin
-}
-EOF
+            RESOLVED_TARGETS=""
+            warned_no_sni=0
+            for t in $target; do
+                case "$t" in
+                    tls://*|quic://*)
+                        case "$t" in
+                            *%*) ;;
+                            *)
+                                if [ -n "$sni" ]; then
+                                    scheme="${t%%://*}"
+                                    rest="${t#*://}"
+                                    case "$rest" in
+                                        \[*\]:*)
+                                            addr="${rest%%]:*}"
+                                            port="${rest#*]:}"
+                                            t="${scheme}://${addr}%${sni}]:${port}"
+                                            ;;
+                                        \[*\])
+                                            addr="${rest%]}"
+                                            t="${scheme}://${addr}%${sni}]:853"
+                                            ;;
+                                        *:*)
+                                            addr="${rest%%:*}"
+                                            port="${rest#*:}"
+                                            t="${scheme}://${addr}%${sni}:${port}"
+                                            ;;
+                                        *)
+                                            t="${t}%${sni}"
+                                            ;;
+                                    esac
+                                elif [ "$warned_no_sni" -eq 0 ]; then
+                                    warned_no_sni=1
+                                    echo "[noads] WARNING: Custom $label upstream uses tls:// or quic:// without TLS servername." >&2
+                                    echo "[noads]          TLS verification against IP addresses may fail or be vulnerable to MITM." >&2
+                                fi
+                                ;;
+                        esac
+                        ;;
+                esac
+                RESOLVED_TARGETS="${RESOLVED_TARGETS:+$RESOLVED_TARGETS }$t"
+            done
             ;;
     esac
+}
+
+# Interleave two space-separated target lists (p1 s1 p2 s2 ...) so sequential
+# failover tries the alternate provider before a second IP on the same one.
+interleave_targets() {
+    p_rest="$1"
+    s_rest="$2"
+    INTERLEAVED=""
+    while [ -n "$p_rest" ] || [ -n "$s_rest" ]; do
+        if [ -n "$p_rest" ]; then
+            p_item="${p_rest%% *}"
+            case "$p_rest" in
+                *" "*) p_rest="${p_rest#* }" ;;
+                *) p_rest="" ;;
+            esac
+            INTERLEAVED="${INTERLEAVED:+$INTERLEAVED }$p_item"
+        fi
+        if [ -n "$s_rest" ]; then
+            s_item="${s_rest%% *}"
+            case "$s_rest" in
+                *" "*) s_rest="${s_rest#* }" ;;
+                *) s_rest="" ;;
+            esac
+            INTERLEAVED="${INTERLEAVED:+$INTERLEAVED }$s_item"
+        fi
+    done
 }
 
 # Configure secure upstream DNS
@@ -173,16 +192,31 @@ configure_upstreams() {
             cloudflare) secondary="quad9" ;;
             quad9) secondary="cloudflare" ;;
             google) secondary="cloudflare" ;;
-            *) secondary="$primary" ;;
+            *) secondary="none" ;;
         esac
     fi
     secondary_sni="${UPSTREAM_SECONDARY_TLS_SERVERNAME:-$UPSTREAM_TLS_SERVERNAME}"
 
     echo "[noads] Primary upstream: $primary"
-    generate_upstream_conf "primary" "$NOADS_RUN/upstream_primary.conf" "$primary" "$primary_sni"
+    resolve_upstream_targets "primary" "$primary" "$primary_sni"
+    primary_targets="$RESOLVED_TARGETS"
 
     echo "[noads] Secondary upstream: $secondary"
-    generate_upstream_conf "secondary" "$NOADS_RUN/upstream_secondary.conf" "$secondary" "$secondary_sni"
+    resolve_upstream_targets "secondary" "$secondary" "$secondary_sni"
+    secondary_targets="$RESOLVED_TARGETS"
+
+    interleave_targets "$primary_targets" "$secondary_targets"
+    if [ -z "$INTERLEAVED" ]; then
+        echo "# Upstreams disabled" > "$NOADS_RUN/upstream.conf"
+    else
+        cat << EOF > "$NOADS_RUN/upstream.conf"
+forward . $INTERLEAVED {
+    policy sequential
+    max_fails 3
+    health_check 5s
+}
+EOF
+    fi
 }
 
 configure_password() {

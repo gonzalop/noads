@@ -17,9 +17,10 @@
         querylog 14d
     }
 
-    # Upstream DNS: secure DNS-over-TLS (Cloudflare & Quad9)
-    forward . tls://1.1.1.2 tls://1.0.0.2 tls://9.9.9.9 {
-        tls_servername cloudflare-dns.com
+    # Upstream DNS: secure DNS-over-TLS (Cloudflare & Quad9 interleaved for failover)
+    forward . tls://1.1.1.2%cloudflare-dns.com tls://9.9.9.9%dns.quad9.net tls://1.0.0.2%cloudflare-dns.com tls://149.112.112.112%dns.quad9.net {
+        policy sequential
+        max_fails 3
         health_check 5s
     }
 
