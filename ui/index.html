@@ -449,32 +449,32 @@ try {
     <section>
       <h2>Protection</h2>
       <div class="part">
-        <div class="row" style="justify-content:space-between;align-items:center">
-          <div>
+        <div class="row" style="flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:16px">
+          <div style="flex:1;min-width:0">
             <h3 style="margin:0 0 4px">Enforce SafeSearch</h3>
             <p class="small muted" style="margin:0">Redirects Google, Bing, DuckDuckGo, YouTube, and Yandex to their strict SafeSearch addresses.</p>
           </div>
-          <button id="safesearch-toggle" type="button">Enable</button>
+          <button id="safesearch-toggle" type="button" style="flex-shrink:0">Enable</button>
         </div>
         <div id="safesearch-msg" class="msg"></div>
       </div>
       <div class="part" style="margin-top:16px">
-        <div class="row" style="justify-content:space-between;align-items:center">
-          <div>
+        <div class="row" style="flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:16px">
+          <div style="flex:1;min-width:0">
             <h3 style="margin:0 0 4px">DNS Rebinding Protection</h3>
             <p class="small muted" style="margin:0">Blocks external domains from resolving to private or loopback IP addresses (RFC 1918 / RFC 4193). Domains in Allowed domains are exempt.</p>
           </div>
-          <button id="rebind-toggle" type="button">Enable</button>
+          <button id="rebind-toggle" type="button" style="flex-shrink:0">Enable</button>
         </div>
         <div id="rebind-msg" class="msg"></div>
       </div>
       <div class="part" style="margin-top:16px">
-        <div class="row" style="justify-content:space-between;align-items:center">
-          <div>
+        <div class="row" style="flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:16px">
+          <div style="flex:1;min-width:0">
             <h3 style="margin:0 0 4px">Block response mode</h3>
             <p class="small muted" style="margin:0">How blocked domains are answered to clients.</p>
           </div>
-          <select id="block-mode-select" style="margin-left:16px">
+          <select id="block-mode-select" style="flex-shrink:0">
             <option value="zero">0.0.0.0 / :: (Default)</option>
             <option value="nxdomain">NXDOMAIN (Domain not found)</option>
             <option value="nodata">NODATA (Empty response)</option>
