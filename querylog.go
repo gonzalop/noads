@@ -52,14 +52,15 @@ const (
 type queryResult uint8
 
 const (
-	resForwarded queryResult = iota // passed on to the next plugin
-	resAllowed                      // passed on because the allowlist has it
-	resBlocked                      // blocked by name
-	resCNAME                        // blocked because a CNAME in the answer is
-	resSignal                       // NXDOMAIN for a DoH or Private Relay signal name
+	resForwarded  queryResult = iota // passed on to the next plugin
+	resAllowed                       // passed on because the allowlist has it
+	resBlocked                       // blocked by name
+	resCNAME                         // blocked because a CNAME in the answer is
+	resSignal                        // NXDOMAIN for a DoH or Private Relay signal name
+	resSafeSearch                    // rewritten to SafeSearch VIP
 )
 
-var resultNames = [...]string{"forwarded", "allowed", "blocked", "cname", "signal"}
+var resultNames = [...]string{"forwarded", "allowed", "blocked", "cname", "signal", "safesearch"}
 
 func (r queryResult) String() string { return resultNames[r] }
 

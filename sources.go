@@ -115,6 +115,7 @@ type sources struct {
 	totalBlocked atomic.Int64 // requests blocked across all sources
 	aliases      atomic.Pointer[clientAliases]
 	tempAllow    atomic.Pointer[map[string]time.Time]
+	safeSearch   atomic.Bool
 }
 
 // registries holds the sources of each directory.
@@ -310,6 +311,8 @@ type settings struct {
 	ClientAliases []string `json:"client_aliases,omitempty"`
 	// TempAllow maps a domain to when its temporary unblock ends.
 	TempAllow map[string]time.Time `json:"temp_allow,omitempty"`
+	// SafeSearch enforces strict SafeSearch for major search engines.
+	SafeSearch bool `json:"safesearch,omitempty"`
 }
 
 type listInfo struct {
@@ -415,6 +418,7 @@ func (na *NoAds) loadSettings(dir string) {
 		}
 	}
 	na.reg().aliases.Store(al)
+	na.reg().safeSearch.Store(s.SafeSearch)
 	if s.TempAllow != nil {
 		temp := make(map[string]time.Time)
 		for k, v := range s.TempAllow {
@@ -541,6 +545,7 @@ func (na *NoAds) saveSettings(dir string) error {
 	if al := na.reg().aliases.Load(); al != nil {
 		cur.ClientAliases = al.lines
 	}
+	cur.SafeSearch = na.reg().safeSearch.Load()
 	if m := na.reg().tempAllow.Load(); m != nil && len(*m) > 0 {
 		now := time.Now()
 		cur.TempAllow = make(map[string]time.Time)

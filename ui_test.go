@@ -1068,3 +1068,33 @@ func TestLoginBodyLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestSafeSearchAPI(t *testing.T) {
+	u, h := newTestUI(t)
+
+	if u.na.reg().safeSearch.Load() {
+		t.Fatal("safeSearch initially enabled")
+	}
+
+	w := do(h, http.MethodPost, "/api/safesearch", `{"enabled":true}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/safesearch: %d %s", w.Code, w.Body)
+	}
+	if !u.na.reg().safeSearch.Load() {
+		t.Fatal("safeSearch not enabled after POST")
+	}
+
+	fresh := &NoAds{}
+	fresh.loadSettings(u.dir)
+	if !fresh.reg().safeSearch.Load() {
+		t.Fatal("safeSearch not saved to sources.json")
+	}
+
+	w = do(h, http.MethodPost, "/api/safesearch", `{"enabled":false}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/safesearch false: %d %s", w.Code, w.Body)
+	}
+	if u.na.reg().safeSearch.Load() {
+		t.Fatal("safeSearch still enabled")
+	}
+}

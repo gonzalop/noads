@@ -243,6 +243,8 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 				return c.ArgErr()
 			}
 			na.qlogKeep = keep
+		case "safesearch":
+			na.reg().safeSearch.Store(true)
 		default:
 			return c.Errf("unknown property '%s'", c.Val())
 		}

@@ -227,6 +227,10 @@ func TestBrowserLoads(t *testing.T) {
     out.resumedAll = text("#state") + "|" + document.getElementById("header-resume").hidden;
     // Downloaded lists' build status lives in their tab.
     out.buildInTab = document.getElementById("built").closest(".panel").dataset.list;
+    out.ssInit = text("#safesearch-toggle");
+    click("#safesearch-toggle");
+    await sleep(400);
+    out.ssToggled = text("#safesearch-toggle") + "|" + text("#safesearch-msg");
 `, "", 4*time.Second)
 	hn, _ := os.Hostname()
 	hn = strings.ToLower(hn)
@@ -247,6 +251,8 @@ func TestBrowserLoads(t *testing.T) {
 	want(t, out, "pausedAll", "Not blocking|false|Paused until")
 	want(t, out, "resumedAll", "Blocking|true")
 	want(t, out, "buildInTab", "blocklists")
+	want(t, out, "ssInit", "Disabled")
+	want(t, out, "ssToggled", "Enabled|SafeSearch is now enabled.")
 }
 
 func TestBrowserNamedLists(t *testing.T) {

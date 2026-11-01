@@ -391,6 +391,11 @@ async function refreshStatus() {
   renderSources(data);
   updateBlResults(data);
   renderTempAllows(data);
+  if ($("safesearch-toggle")) {
+    const btn = $("safesearch-toggle");
+    btn.textContent = data.safesearch ? "Enabled" : "Disabled";
+    btn.className = data.safesearch ? "primary" : "";
+  }
 
   const bl = data.blocklist;
   $("built").textContent = when(bl.built_at);
@@ -1938,6 +1943,7 @@ function resultText(e) {
     case "blocked": return ["blocked", "Blocked · " + sourceLabel(e.source)];
     case "cname": return ["blocked", "Blocked (CNAME) · " + sourceLabel(e.source)];
     case "allowed": return ["allowed", "Allowed"];
+    case "safesearch": return ["allowed", "SafeSearch"];
     case "signal": return ["", "NXDOMAIN (signal)"];
   }
   return ["", e.rcode === "NOERROR" ? "Resolved" : String(e.rcode)];
@@ -2065,6 +2071,21 @@ $("log-result").addEventListener("change", () => searchLog());
 $("log-more").addEventListener("click", () => searchLog(true));
 $("log-export")?.addEventListener("click", () => {
   window.location.href = "/api/queries?" + logQuery() + "&format=csv";
+});
+
+$("safesearch-toggle")?.addEventListener("click", async () => {
+  const current = $("safesearch-toggle").classList.contains("primary");
+  const next = !current;
+  const { ok, data } = await api("POST", "/api/safesearch", { enabled: next });
+  if (ok) {
+    if (lastStatus) lastStatus.safesearch = next;
+    const btn = $("safesearch-toggle");
+    btn.textContent = next ? "Enabled" : "Disabled";
+    btn.className = next ? "primary" : "";
+    setMsg($("safesearch-msg"), "ok", "SafeSearch is now " + (next ? "enabled" : "disabled") + ".");
+  } else {
+    setMsg($("safesearch-msg"), "bad", "Failed to update SafeSearch: " + (data && data.error));
+  }
 });
 
 let logLiveInterval = null;

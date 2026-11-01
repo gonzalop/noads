@@ -507,6 +507,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("PUT /api/querylog/exclude", u.requireAuth(u.handleQueryLogExclude))
 	mux.HandleFunc("PUT /api/querylog/aliases", u.requireAuth(u.handleQueryLogAliases))
 	mux.HandleFunc("POST /api/querylog/delete", u.requireAuth(u.handleQueryLogDelete))
+	mux.HandleFunc("POST /api/safesearch", u.requireAuth(u.handleSafeSearch))
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
 }
@@ -617,12 +618,13 @@ type statusResponse struct {
 	RebuildRequestedAt *time.Time           `json:"rebuild_requested_at,omitempty"`
 	TotalBlocked       int64                `json:"total_blocked"`
 	TempAllow          map[string]time.Time `json:"temp_allow,omitempty"`
+	SafeSearch         bool                 `json:"safesearch"`
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	zone, _ := now.Zone()
-	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.reg().totalBlocked.Load()}
+	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.reg().totalBlocked.Load(), SafeSearch: u.na.reg().safeSearch.Load()}
 	for _, s := range u.na.reg().all() {
 		resp.Sources = append(resp.Sources, infoOf(s))
 	}
@@ -1484,6 +1486,25 @@ func (u *webUI) handleQueryLogDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (u *webUI) handleSafeSearch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.na.reg().safeSearch.Store(req.Enabled)
+	if err := u.na.saveSettings(u.dir); err != nil {
+		log.Warningf("Could not save %s: %v", settingsFile, err)
+	}
+	log.Infof("SafeSearch set to %v from the web UI", req.Enabled)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": req.Enabled})
+}
+
 // handleQueryLog stops or restarts logging: {"minutes": n} pauses it for
 // n minutes, {"off": true} stops it until it is turned on again, and {}
 // turns it on. Saved in sources.json, so it survives restarts.
@@ -1559,7 +1580,7 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 		q.Client = a.Unmap().WithZone("").String()
 	}
 	if !searchResults[q.Result] {
-		writeError(w, http.StatusBadRequest, "result must be blocked, forwarded, allowed or signal")
+		writeError(w, http.StatusBadRequest, "result must be blocked, forwarded, allowed, signal or safesearch")
 		return
 	}
 	res, err := u.na.qlog.search(q, time.Now().Add(searchBudget))

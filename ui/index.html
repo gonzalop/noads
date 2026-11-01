@@ -430,6 +430,20 @@ try {
         <div id="bl-msg" class="msg"></div>
       </div>
     </section>
+
+    <section>
+      <h2>Protection</h2>
+      <div class="part">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div>
+            <h3 style="margin:0 0 4px">Enforce SafeSearch</h3>
+            <p class="small muted" style="margin:0">Redirects Google, Bing, DuckDuckGo, YouTube, and Yandex to their strict SafeSearch addresses.</p>
+          </div>
+          <button id="safesearch-toggle" type="button">Enable</button>
+        </div>
+        <div id="safesearch-msg" class="msg"></div>
+      </div>
+    </section>
   </div>
 
   <div class="page" data-page="recent">
@@ -485,7 +499,7 @@ try {
         <input type="text" id="log-client" placeholder="Client IP or alias" aria-label="Client IP address or alias" autocomplete="off" spellcheck="false" style="flex:0 1 12em;min-width:8em">
         <select id="log-result" aria-label="Result">
           <option value="">All results</option><option value="blocked">Blocked</option><option value="forwarded">Resolved</option>
-          <option value="allowed">Allowed by allowlist</option><option value="signal">DoH / Private Relay signal</option>
+          <option value="allowed">Allowed by allowlist</option><option value="safesearch">SafeSearch</option><option value="signal">DoH / Private Relay signal</option>
         </select>
         <button class="primary" type="submit">Search</button>
         <button type="button" id="log-live" aria-pressed="false" title="Auto-refresh query log every 5 s">Live</button>

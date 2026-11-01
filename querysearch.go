@@ -275,4 +275,4 @@ func (m *matcher) match(line []byte) bool {
 }
 
 // searchResults are the result filters the UI offers.
-var searchResults = map[string]bool{"": true, "blocked": true, "forwarded": true, "allowed": true, "signal": true}
+var searchResults = map[string]bool{"": true, "blocked": true, "forwarded": true, "allowed": true, "signal": true, "safesearch": true}

@@ -410,3 +410,35 @@ func TestServeDNSSignalNames(t *testing.T) {
 		t.Errorf("zero NoAds: code %d, err %v; want %d", code, err, dns.RcodeNameError)
 	}
 }
+
+func TestServeDNSSafeSearch(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.reg().safeSearch.Store(true)
+
+	req := &dns.Msg{}
+	req.SetQuestion("www.google.com.", dns.TypeA)
+	rec := dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err := na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeSuccess {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if len(rec.Msg.Answer) != 1 {
+		t.Fatalf("expected 1 answer, got %v", rec.Msg.Answer)
+	}
+	cname, ok := rec.Msg.Answer[0].(*dns.CNAME)
+	if !ok || cname.Target != "forcesafesearch.google.com." {
+		t.Fatalf("got answer %v, want forcesafesearch.google.com.", rec.Msg.Answer[0])
+	}
+
+	na.reg().safeSearch.Store(false)
+	rec = dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err = na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeSuccess {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if rec.Msg != nil && len(rec.Msg.Answer) != 0 {
+		t.Fatalf("expected 0 answers when forwarded, got %v", rec.Msg.Answer)
+	}
+}
