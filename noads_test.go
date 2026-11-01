@@ -495,6 +495,51 @@ func TestServeDNSRebindProtection(t *testing.T) {
 	if len(rec.Msg.Answer) != 1 {
 		t.Fatalf("expected 1 answer when rebind off, got %d", len(rec.Msg.Answer))
 	}
+
+	// Turn back on
+	na.reg().rebindProtect.Store(true)
+
+	// Authoritative responses (e.g. from CoreDNS hosts plugin) are exempt
+	na.AddPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+		m := &dns.Msg{}
+		m.SetReply(r)
+		m.Authoritative = true
+		m.Answer = []dns.RR{
+			&dns.A{Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300}, A: net.ParseIP("192.168.1.50")},
+		}
+		w.WriteMsg(m)
+		return dns.RcodeSuccess, nil
+	}))
+	rec = dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err = na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeSuccess {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if len(rec.Msg.Answer) != 1 {
+		t.Fatalf("expected authoritative response to be exempt from rebind protection, got %d", len(rec.Msg.Answer))
+	}
+
+	// Local domain (e.g. .lan) is exempt even if not authoritative
+	na.AddPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+		m := &dns.Msg{}
+		m.SetReply(r)
+		m.Authoritative = false
+		m.Answer = []dns.RR{
+			&dns.A{Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300}, A: net.ParseIP("192.168.1.50")},
+		}
+		w.WriteMsg(m)
+		return dns.RcodeSuccess, nil
+	}))
+	reqLan := &dns.Msg{}
+	reqLan.SetQuestion("server.lan.", dns.TypeA)
+	rec = dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err = na.ServeDNS(context.Background(), rec, reqLan)
+	if err != nil || code != dns.RcodeSuccess {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if len(rec.Msg.Answer) != 1 {
+		t.Fatalf("expected .lan domain to be exempt from rebind protection, got %d", len(rec.Msg.Answer))
+	}
 }
 
 func TestServeDNSBlockModes(t *testing.T) {

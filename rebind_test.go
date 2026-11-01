@@ -68,3 +68,36 @@ func TestFilterRebind(t *testing.T) {
 		t.Error("expected filterRebind to return false when no private IPs present")
 	}
 }
+
+func TestIsLocalDomain(t *testing.T) {
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"localhost", true},
+		{"localhost.", true},
+		{"router", true},
+		{"mybox.", true},
+		{"printer.local.", true},
+		{"server.lan.", true},
+		{"nas.home.", true},
+		{"nas.home.arpa.", true},
+		{"service.internal.", true},
+		{"host.intranet.", true},
+		{"machine.corp.", true},
+		{"1.168.192.in-addr.arpa.", true},
+		{"1.0.0.0.ip6.arpa.", true},
+
+		{"example.com.", false},
+		{"google.com.", false},
+		{"attacker.net.", false},
+		{"lan.example.com.", false},
+		{"", false},
+	}
+
+	for _, tt := range tests {
+		if got := isLocalDomain(tt.name); got != tt.want {
+			t.Errorf("isLocalDomain(%q) = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

@@ -215,8 +215,14 @@ func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
 			return nil
 		}
 	}
-	if cw.na.reg().rebindProtect.Load() {
-		filterRebind(res)
+	if cw.na.reg().rebindProtect.Load() && res != nil && !res.Authoritative {
+		var name string
+		if cw.req != nil && len(cw.req.Question) > 0 {
+			name = cw.req.Question[0].Name
+		}
+		if !isLocalDomain(name) && !cw.na.allowed(name, cw.client) {
+			filterRebind(res)
+		}
 	}
 	return cw.ResponseWriter.WriteMsg(res)
 }
