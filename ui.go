@@ -623,6 +623,9 @@ type statusResponse struct {
 	SafeSearch         bool                 `json:"safesearch"`
 	RebindProtect      bool                 `json:"rebind_protect"`
 	BlockMode          string               `json:"block_mode"`
+	// QueryLog is whether queries are being logged now. The page shows
+	// Recently blocked only when they are not.
+	QueryLog bool `json:"query_log"`
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -633,6 +636,7 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 		mode = *bm
 	}
 	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.reg().totalBlocked.Load(), SafeSearch: u.na.reg().safeSearch.Load(), RebindProtect: u.na.reg().rebindProtect.Load(), BlockMode: mode}
+	resp.QueryLog = u.na.qlog != nil && u.na.qlog.logging()
 	for _, s := range u.na.reg().all() {
 		resp.Sources = append(resp.Sources, infoOf(s))
 	}

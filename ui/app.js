@@ -397,6 +397,7 @@ async function refreshStatus() {
     return null;
   }
   lastStatus = data;
+  renderRecentTab(data.query_log);
   if (data.hostname) setHost(data.hostname);
   renderSources(data);
   updateBlResults(data);
@@ -1464,35 +1465,44 @@ function recentKey(e) {
   return [e.name.replace(/\.$/, ""), e.via || "", e.client, e.source].join("|");
 }
 
-// showRecentTime fills tr's time cell from its first and last hits.
-function showRecentTime(tr) {
-  const first = new Date(Number(tr.dataset.first));
-  const last = new Date(Number(tr.dataset.last));
-  const hits = Number(tr.dataset.hits);
-  const td = tr.querySelector("td.time");
-  td.firstChild.textContent = last.toLocaleTimeString();
-  td.lastChild.textContent = hits > 1 ? "×" + hits : "";
-  td.title = hits > 1 ? `${hits} times, ${first.toLocaleString()} to ${last.toLocaleString()}` : last.toLocaleString();
+// mergeRow counts e as one more hit of row tr when it has the row's key
+// (recentKey or logKey: any record type) and comes within recentMergeMs of
+// the row's hits, and reports whether it did. Recently blocked and the
+// query log both group repeats this way.
+function mergeRow(tr, e, key) {
+  if (!tr || tr.dataset.key !== key) return false;
+  const t = new Date(e.time).getTime();
+  const first = Number(tr.dataset.first), last = Number(tr.dataset.last);
+  if (t > last + recentMergeMs || t < first - recentMergeMs) return false;
+  tr.dataset.first = String(Math.min(first, t));
+  tr.dataset.last = String(Math.max(last, t));
+  tr.dataset.hits = String(Number(tr.dataset.hits) + 1);
+  if (tr.dataset.ms) tr.dataset.ms = String(Number(tr.dataset.ms) + e.ms);
+  addType(tr, e.type);
+  showHits(tr);
+  return true;
 }
 
-// mergeInto counts e as one more hit of row tr when it is the same name,
-// client and source (any record type) seen not long after the row's last
-// hit, and reports whether it did.
-function mergeInto(tr, e) {
-  if (!tr || tr.dataset.key !== recentKey(e)) return false;
-  const t = new Date(e.time).getTime();
-  if (t - Number(tr.dataset.last) > recentMergeMs) return false;
-  tr.dataset.last = String(Math.max(t, Number(tr.dataset.last)));
-  tr.dataset.hits = String(Number(tr.dataset.hits) + 1);
+// showHits fills tr's time cell, and its ms cell if it has one, from the
+// queries it groups.
+function showHits(tr) {
+  const first = Number(tr.dataset.first), last = Number(tr.dataset.last), hits = Number(tr.dataset.hits);
+  const td = tr.querySelector("td.time");
+  td.firstChild.textContent = logTime(last);
+  td.lastChild.textContent = hits > 1 ? "×" + hits : "";
+  td.title = hits > 1 ? `${hits} times, ${new Date(first).toLocaleString()} to ${new Date(last).toLocaleString()}` : new Date(last).toLocaleString();
+  const ms = tr.querySelector("td.ms");
+  if (ms) ms.textContent = (Number(tr.dataset.ms) / hits).toFixed(1);
+}
+
+// addType adds a record type to the types a grouped row shows.
+function addType(tr, type) {
   const types = tr.dataset.types.split(", ");
-  if (!types.includes(e.type)) {
-    types.push(e.type);
-    types.sort();
-    tr.dataset.types = types.join(", ");
-    tr.querySelector("td.type").textContent = tr.dataset.types;
-  }
-  showRecentTime(tr);
-  return true;
+  if (types.includes(type)) return;
+  types.push(type);
+  types.sort();
+  tr.dataset.types = types.join(", ");
+  tr.querySelector("td.type").textContent = tr.dataset.types;
 }
 
 // flash replays the highlight a new row gets.
@@ -1546,12 +1556,12 @@ async function loadRecent() {
     const added = [];
     let top = body.firstElementChild;
     for (const e of [...data.entries].reverse()) {
-      if (mergeInto(top, e)) {
+      if (mergeRow(top, e, recentKey(e))) {
         if (!first && !added.includes(top)) flash(top);
         continue;
       }
       top = recentRow(e);
-      showRecentTime(top);
+      showHits(top);
       if (!first) top.className = "new";
       added.push(top);
     }
@@ -1894,7 +1904,23 @@ window.addEventListener("resize", () => { if (currentPage === "queries" && stats
 
 // query is the last search's, so Older goes on with it even if the
 // filters were edited since.
-const logState = { next: "", query: "", seq: 0, loaded: false };
+// seen holds the queries of the newest page, so Live can tell new ones.
+// count is how many queries the rows hold; trimmed is set once Live
+// dropped old rows, which leaves Older's cursor pointing past a gap.
+const logState = { next: "", query: "", seq: 0, loaded: false, seen: new Set(), count: 0, through: null, trimmed: false };
+
+// Live keeps at most this many rows, dropping the oldest.
+const logMaxRows = 1000;
+
+// queryKey identifies one logged query.
+function queryKey(e) {
+  return [e.time, e.name, e.type, e.client].join("|");
+}
+
+// logKey is what repeats share to be grouped into one row.
+function logKey(e) {
+  return [e.name, e.via || "", e.client, e.result, e.source || "", e.rcode].join("|");
+}
 
 function logQuery() {
   const p = new URLSearchParams();
@@ -1924,20 +1950,87 @@ async function searchLog(more = false) {
   logState.loaded = true;
   logState.query = query;
   const rows = $("log-rows");
-  if (!more) rows.replaceChildren();
-  for (const e of data.entries) rows.append(logRow(e));
+  if (!more) {
+    rows.replaceChildren();
+    logState.seen = new Set(data.entries.map(queryKey));
+    logState.count = 0;
+    logState.trimmed = false;
+  }
+  // Entries come newest first, so a repeat joins the row above it.
+  for (const e of data.entries) {
+    if (!mergeRow(rows.lastElementChild, e, logKey(e))) rows.append(logRow(e));
+  }
+  logState.count += data.entries.length;
   logState.next = data.next;
-  btn.hidden = !data.next;
-  const n = rows.children.length;
-  let text = n ? fmt(n) + (n === 1 ? " query" : " queries") : "No queries match";
-  if (data.through) text += ", searched back to " + new Date(data.through).toLocaleString() + ". Older searches further back.";
-  else if (data.next) text += ". Older shows more.";
-  else text += n ? ", all there are." : " in the kept history.";
-  setMsg(msg, "", text);
+  logState.through = data.through;
+  showLogMsg();
 }
 
-function logTime(iso) {
-  const t = new Date(iso);
+function showLogMsg() {
+  const n = logState.count;
+  $("log-more").hidden = !logState.next || logState.trimmed;
+  let text = n ? fmt(n) + (n === 1 ? " query" : " queries") : "No queries match";
+  if (logState.trimmed) text += ", the newest ones. Search again to see older ones.";
+  else if (logState.through) text += ", searched back to " + new Date(logState.through).toLocaleString() + ". Older searches further back.";
+  else if (logState.next) text += ". Older shows more.";
+  else text += n ? ", all there are." : " in the kept history.";
+  setMsg($("log-msg"), "", text);
+}
+
+// liveLog adds the queries logged since the last look at the top, so the
+// table keeps its scroll position, older pages and buttons while it updates.
+let liveBusy = false;
+async function liveLog() {
+  if (liveBusy || !logState.loaded) return;
+  liveBusy = true;
+  try {
+    const seq = logState.seq;
+    const { ok, data } = await api("GET", "/api/queries?" + logState.query);
+    if (!ok || !data || seq !== logState.seq) return;
+    // Newest first: the new ones are those before the first one seen.
+    const fresh = [];
+    for (const e of data.entries) {
+      if (logState.seen.has(queryKey(e))) break;
+      fresh.push(e);
+    }
+    if (logState.seen.size && fresh.length === data.entries.length) {
+      // None was seen: more than a page arrived, and adding it above the
+      // rows shown would hide the queries in between. Start over instead.
+      await searchLog();
+      return;
+    }
+    logState.seen = new Set(data.entries.map(queryKey));
+    if (!fresh.length) return;
+    const rows = $("log-rows");
+    const box = rows.closest(".scroll");
+    const before = box.scrollHeight;
+    const added = [];
+    let top = rows.firstElementChild;
+    for (const e of fresh.reverse()) {
+      if (mergeRow(top, e, logKey(e))) {
+        if (!added.includes(top)) flash(top);
+        continue;
+      }
+      top = logRow(e);
+      top.className = "new";
+      added.push(top);
+    }
+    rows.prepend(...added.reverse());
+    if (box.scrollTop > 0) box.scrollTop += box.scrollHeight - before;
+    logState.count += fresh.length;
+    while (rows.rows.length > logMaxRows) {
+      logState.count -= Number(rows.lastElementChild.dataset.hits);
+      rows.lastElementChild.remove();
+      logState.trimmed = true;
+    }
+    showLogMsg();
+  } finally {
+    liveBusy = false;
+  }
+}
+
+function logTime(when) {
+  const t = new Date(when);
   const time = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
   if (t.toDateString() === new Date().toDateString()) return time;
   return t.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + time;
@@ -1963,7 +2056,16 @@ function logRow(e) {
     tr.append(c);
     return c;
   };
-  td("time", logTime(e.time)).title = new Date(e.time).toLocaleString();
+  tr.dataset.key = logKey(e);
+  tr.dataset.first = tr.dataset.last = String(new Date(e.time).getTime());
+  tr.dataset.hits = "1";
+  tr.dataset.types = e.type;
+  tr.dataset.ms = String(e.ms);
+  const time = td("time");
+  time.append(document.createElement("span"));
+  const hits = document.createElement("span");
+  hits.className = "hits";
+  time.append(hits);
   const name = td("name");
   name.title = e.name + (e.via ? " via CNAME " + e.via : "");
   const a = document.createElement("span");
@@ -2005,7 +2107,8 @@ function logRow(e) {
   res.className = "res " + cls;
   res.textContent = text;
   td("result").append(res);
-  td("ms hide-sm", e.ms.toFixed(1));
+  td("ms hide-sm");
+  showHits(tr);
   const act = td("act");
   const isBlocked = e.result === "blocked" || e.result === "cname";
   const btnAction = document.createElement("button");
@@ -2133,7 +2236,7 @@ function toggleLiveLog(enable) {
     if (!logLiveInterval) {
       logLiveInterval = setInterval(() => {
         if (currentPage === "queries" && !logTableHovered && !document.hidden) {
-          searchLog();
+          liveLog();
         }
       }, 5000);
     }
@@ -2149,6 +2252,12 @@ function toggleLiveLog(enable) {
 }
 
 if ($("log-live")) $("log-live").addEventListener("click", () => toggleLiveLog());
+// Blocked live shows blocked queries as they come, as Recently blocked does
+// when there is no query log.
+$("log-blocked-live")?.addEventListener("click", () => {
+  $("log-result").value = "blocked";
+  toggleLiveLog(true);
+});
 if ($("log-table")) {
   $("log-table").addEventListener("mouseenter", () => { logTableHovered = true; });
   $("log-table").addEventListener("mouseleave", () => { logTableHovered = false; });
@@ -2159,6 +2268,19 @@ if ($("log-table")) {
 const PAGES = ["config", "recent", "queries"];
 let appStarted = false;
 let currentPage = "config";
+
+// renderRecentTab shows Recently blocked only while queries are not being
+// logged: otherwise Blocked live on the Queries tab shows the same.
+function renderRecentTab(logging) {
+  const tab = document.querySelector('.ptab[data-page="recent"]');
+  tab.hidden = !!logging;
+  if (logging && currentPage === "recent") location.hash = "queries";
+}
+
+// recentShown reports whether Recently blocked is in use, so it is polled.
+function recentShown() {
+  return !(lastStatus && lastStatus.query_log);
+}
 
 function showPage(name) {
   if (!PAGES.includes(name)) name = "config";
@@ -2269,7 +2391,7 @@ $("logout-btn").addEventListener("click", async () => {
 function tick() {
   if (document.hidden || (authRequired && !authenticated)) return;
   refreshStatus();
-  refreshRecent();
+  if (recentShown()) refreshRecent();
   if (currentPage === "queries") refreshStats();
 }
 
@@ -2282,7 +2404,7 @@ function startApp() {
   for (const ed of Object.values(editors)) if (!ed.version) loadList(ed);
   if (!bl.version) loadBlocklists();
   // Status first, so recent rows can show source names.
-  refreshStatus().finally(refreshRecent);
+  refreshStatus().finally(() => { if (recentShown()) refreshRecent(); });
   if (currentPage === "queries") {
     if (statsData) renderChart();
     refreshStats();

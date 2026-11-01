@@ -143,9 +143,9 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 #recent-table thead th { position: sticky; top: 0; z-index: 1; background: var(--card); }
 #recent-table tbody tr:hover td { background: var(--bg); }
 #recent-table td.time { color: var(--muted); font-variant-numeric: tabular-nums; }
-#recent-table .hits { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 12px;
+#recent-table .hits, #log-table .hits { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 12px;
   background: var(--warn-bg); color: var(--warn); }
-#recent-table .hits:empty { display: none; }
+#recent-table .hits:empty, #log-table .hits:empty { display: none; }
 #recent-table td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #recent-table td.type { color: var(--muted); font-size: 12px; }
 #recent-table td.client { font-variant-numeric: tabular-nums; }
@@ -542,6 +542,7 @@ try {
         </select>
         <button class="primary" type="submit">Search</button>
         <button type="button" id="log-live" aria-pressed="false" title="Auto-refresh query log every 5 s">Live</button>
+        <button type="button" id="log-blocked-live" title="Show blocked queries as they happen">Blocked live</button>
         <button type="button" id="log-export" title="Export query log search results as CSV">Export CSV</button>
       </form>
       <div class="scroll">

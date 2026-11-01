@@ -18,10 +18,12 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +51,8 @@ type browserEnv struct {
 	dir    string
 	na     *NoAds
 	base   string
-	script string // added to the page by /test.html
+	script string     // added to the page by /test.html
+	logw   *logWriter // writes the queries /test/log adds, if set
 }
 
 // newBrowserEnv starts the UI with the downloaded lists blocking
@@ -90,6 +93,19 @@ func newBrowserEnv(t *testing.T, setup func(e *browserEnv)) *browserEnv {
 			via = dns.Fqdn(via)
 		}
 		e.na.recent.add(dns.Fqdn(q.Get("name")), via, dns.TypeA, &net.UDPAddr{IP: net.ParseIP("192.0.2.7")}, q.Get("source"))
+	})
+	// Logs n blocked queries for name, a millisecond apart, ending now.
+	mux.HandleFunc("/test/log", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		n, _ := strconv.Atoi(q.Get("n"))
+		now := time.Now()
+		for i := range n {
+			e.logw.record(queryEntry{
+				at: now.Add(time.Duration(i-n) * time.Millisecond).UnixNano(), name: dns.Fqdn(q.Get("name")),
+				qtype: dns.TypeA, client: netip.MustParseAddr("192.0.2.7"), result: resBlocked, by: "lists",
+			})
+		}
+		e.logw.flush()
 	})
 	mux.HandleFunc("/fixture/list.txt", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "# a list\n0.0.0.0 a.example b.example\n||c.example^\njunk line\n")
@@ -999,6 +1015,64 @@ func TestBrowserQueries(t *testing.T) {
 	want(t, out, "buckets", "Queries per 1 min")
 	want(t, out, "stored", "1h")
 	want(t, out, "check", "ads.example.com")
+}
+
+// With the query log on, Recently blocked is hidden and Blocked live shows
+// new blocked queries at the top, a client's repeats grouped into one row.
+func TestBrowserBlockedLive(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	e.na.qlog, e.logw = writeLog(t, time.Now().Add(-10*time.Minute), 6) // q0 and q3 blocked
+	out := e.run(`
+    out.tab = visible('.ptab[data-page="recent"]') + "|" + location.hash;
+    click("#log-blocked-live");
+    await sleep(300);
+    out.first = document.getElementById("log-result").value + "|" + document.getElementById("log-live").getAttribute("aria-pressed") + "|" + $$("#log-rows td.name").map((x) => x.textContent).join(",");
+    const kept = document.querySelector("#log-rows tr");
+    await fetch("/test/log?name=ads.example.com&n=3");
+    await sleep(5500);
+    out.rows = $$("#log-rows td.name").map((x) => x.textContent).join(",");
+    out.top = text("#log-rows tr:first-child .hits") + "|" + document.querySelector("#log-rows tr").className;
+    out.kept = String(kept.isConnected);
+    out.msg = text("#log-msg");
+    await fetch("/test/log?name=ads.example.com&n=1");
+    await sleep(5500);
+    out.again = $$("#log-rows tr").length + "|" + text("#log-rows tr:first-child .hits");
+    // More than a page at once: the table starts over rather than leave
+    // a gap above the rows it had.
+    await fetch("/test/log?name=burst.example&n=150");
+    await sleep(5500);
+    out.burst = $$("#log-rows tr").length + "|" + $$("#log-rows td.name").map((x) => x.textContent).join(",");
+`, "#recent", 20*time.Second)
+	want(t, out, "tab", "false|#queries")
+	want(t, out, "first", "blocked|true|q3.example,q0.example")
+	want(t, out, "rows", "ads.example.com,q3.example,q0.example")
+	want(t, out, "top", "×3|new")
+	want(t, out, "kept", "true")
+	want(t, out, "msg", "5 queries")
+	want(t, out, "again", "3|×4")
+	want(t, out, "burst", "1|burst.example")
+
+	// While logging is off, Recently blocked is back.
+	e.na.qlog.off.Store(true)
+	out = e.run(`out.tab = visible('.ptab[data-page="recent"]') + "|" + location.hash;`, "#recent", 3*time.Second)
+	want(t, out, "tab", "true|#recent")
+}
+
+// A repeat split by a page boundary joins its row when Older loads.
+func TestBrowserQueryLogOlderGroups(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	e.na.qlog, e.logw = writeLog(t, time.Now().Add(-10*time.Minute), 6)
+	out := e.run(`
+    await fetch("/test/log?name=ads.example.com&n=101");
+    document.getElementById("log-form").requestSubmit();
+    await sleep(300);
+    out.first = $$("#log-rows tr").length + "|" + text("#log-rows tr:first-child .hits");
+    click("#log-more");
+    await sleep(300);
+    out.after = $$("#log-rows tr").length + "|" + text("#log-rows tr:first-child .hits") + "|" + text("#log-msg");
+`, "#queries", 4*time.Second)
+	want(t, out, "first", "1|×100")
+	want(t, out, "after", "7|×101|107 queries, all there are.")
 }
 
 // Older goes on with the last search, not with filters typed since.
