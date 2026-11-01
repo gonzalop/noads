@@ -396,6 +396,11 @@ async function refreshStatus() {
     btn.textContent = data.safesearch ? "Enabled" : "Disabled";
     btn.className = data.safesearch ? "primary" : "";
   }
+  if ($("rebind-toggle")) {
+    const btn = $("rebind-toggle");
+    btn.textContent = data.rebind_protect ? "Enabled" : "Disabled";
+    btn.className = data.rebind_protect ? "primary" : "";
+  }
 
   const bl = data.blocklist;
   $("built").textContent = when(bl.built_at);
@@ -2085,6 +2090,21 @@ $("safesearch-toggle")?.addEventListener("click", async () => {
     setMsg($("safesearch-msg"), "ok", "SafeSearch is now " + (next ? "enabled" : "disabled") + ".");
   } else {
     setMsg($("safesearch-msg"), "bad", "Failed to update SafeSearch: " + (data && data.error));
+  }
+});
+
+$("rebind-toggle")?.addEventListener("click", async () => {
+  const current = $("rebind-toggle").classList.contains("primary");
+  const next = !current;
+  const { ok, data } = await api("POST", "/api/rebind", { enabled: next });
+  if (ok) {
+    if (lastStatus) lastStatus.rebind_protect = next;
+    const btn = $("rebind-toggle");
+    btn.textContent = next ? "Enabled" : "Disabled";
+    btn.className = next ? "primary" : "";
+    setMsg($("rebind-msg"), "ok", "DNS rebinding protection is now " + (next ? "enabled" : "disabled") + ".");
+  } else {
+    setMsg($("rebind-msg"), "bad", "Failed to update rebinding protection: " + (data && data.error));
   }
 });
 

@@ -443,6 +443,16 @@ try {
         </div>
         <div id="safesearch-msg" class="msg"></div>
       </div>
+      <div class="part" style="margin-top:16px">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div>
+            <h3 style="margin:0 0 4px">DNS Rebinding Protection</h3>
+            <p class="small muted" style="margin:0">Blocks external domains from resolving to private or loopback IP addresses (RFC 1918 / RFC 4193). Domains in Allowed domains are exempt.</p>
+          </div>
+          <button id="rebind-toggle" type="button">Enable</button>
+        </div>
+        <div id="rebind-msg" class="msg"></div>
+      </div>
     </section>
   </div>
 

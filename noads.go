@@ -201,6 +201,9 @@ func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
 			return nil
 		}
 	}
+	if cw.na.reg().rebindProtect.Load() {
+		filterRebind(res)
+	}
 	return cw.ResponseWriter.WriteMsg(res)
 }
 

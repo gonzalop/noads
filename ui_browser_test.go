@@ -231,6 +231,10 @@ func TestBrowserLoads(t *testing.T) {
     click("#safesearch-toggle");
     await sleep(400);
     out.ssToggled = text("#safesearch-toggle") + "|" + text("#safesearch-msg");
+    out.rebindInit = text("#rebind-toggle");
+    click("#rebind-toggle");
+    await sleep(400);
+    out.rebindToggled = text("#rebind-toggle") + "|" + text("#rebind-msg");
 `, "", 4*time.Second)
 	hn, _ := os.Hostname()
 	hn = strings.ToLower(hn)
@@ -253,6 +257,8 @@ func TestBrowserLoads(t *testing.T) {
 	want(t, out, "buildInTab", "blocklists")
 	want(t, out, "ssInit", "Disabled")
 	want(t, out, "ssToggled", "Enabled|SafeSearch is now enabled.")
+	want(t, out, "rebindInit", "Disabled")
+	want(t, out, "rebindToggled", "Enabled|DNS rebinding protection is now enabled.")
 }
 
 func TestBrowserNamedLists(t *testing.T) {

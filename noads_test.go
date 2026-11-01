@@ -442,3 +442,38 @@ func TestServeDNSSafeSearch(t *testing.T) {
 		t.Fatalf("expected 0 answers when forwarded, got %v", rec.Msg.Answer)
 	}
 }
+
+func TestServeDNSRebindProtection(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+	na.AddPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+		m := &dns.Msg{}
+		m.SetReply(r)
+		m.Answer = []dns.RR{
+			&dns.A{Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300}, A: net.ParseIP("192.168.1.50")},
+		}
+		w.WriteMsg(m)
+		return dns.RcodeSuccess, nil
+	}))
+
+	req := &dns.Msg{}
+	req.SetQuestion("attacker.example.", dns.TypeA)
+	rec := dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err := na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeSuccess {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if len(rec.Msg.Answer) != 1 {
+		t.Fatalf("expected 1 answer when rebind off, got %d", len(rec.Msg.Answer))
+	}
+
+	na.reg().rebindProtect.Store(true)
+	rec = dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err = na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeSuccess {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if len(rec.Msg.Answer) != 0 {
+		t.Fatalf("expected private IP to be filtered out, got %v", rec.Msg.Answer)
+	}
+}

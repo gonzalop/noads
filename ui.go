@@ -508,6 +508,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("PUT /api/querylog/aliases", u.requireAuth(u.handleQueryLogAliases))
 	mux.HandleFunc("POST /api/querylog/delete", u.requireAuth(u.handleQueryLogDelete))
 	mux.HandleFunc("POST /api/safesearch", u.requireAuth(u.handleSafeSearch))
+	mux.HandleFunc("POST /api/rebind", u.requireAuth(u.handleRebind))
 	// Rejects writes sent by browsers from other sites (CSRF).
 	return u.guard(http.NewCrossOriginProtection().Handler(mux))
 }
@@ -619,12 +620,13 @@ type statusResponse struct {
 	TotalBlocked       int64                `json:"total_blocked"`
 	TempAllow          map[string]time.Time `json:"temp_allow,omitempty"`
 	SafeSearch         bool                 `json:"safesearch"`
+	RebindProtect      bool                 `json:"rebind_protect"`
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	zone, _ := now.Zone()
-	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.reg().totalBlocked.Load(), SafeSearch: u.na.reg().safeSearch.Load()}
+	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.reg().totalBlocked.Load(), SafeSearch: u.na.reg().safeSearch.Load(), RebindProtect: u.na.reg().rebindProtect.Load()}
 	for _, s := range u.na.reg().all() {
 		resp.Sources = append(resp.Sources, infoOf(s))
 	}
@@ -1502,6 +1504,25 @@ func (u *webUI) handleSafeSearch(w http.ResponseWriter, r *http.Request) {
 		log.Warningf("Could not save %s: %v", settingsFile, err)
 	}
 	log.Infof("SafeSearch set to %v from the web UI", req.Enabled)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": req.Enabled})
+}
+
+func (u *webUI) handleRebind(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.na.reg().rebindProtect.Store(req.Enabled)
+	if err := u.na.saveSettings(u.dir); err != nil {
+		log.Warningf("Could not save %s: %v", settingsFile, err)
+	}
+	log.Infof("DNS rebinding protection set to %v from the web UI", req.Enabled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": req.Enabled})
 }
 

@@ -111,11 +111,12 @@ type sources struct {
 	loadMu sync.Mutex // serializes loads from the directory
 	stamp  string     // dirStamp of the last load, guarded by loadMu
 
-	loadedAt     atomic.Int64 // unix time of the last load
-	totalBlocked atomic.Int64 // requests blocked across all sources
-	aliases      atomic.Pointer[clientAliases]
-	tempAllow    atomic.Pointer[map[string]time.Time]
-	safeSearch   atomic.Bool
+	loadedAt      atomic.Int64 // unix time of the last load
+	totalBlocked  atomic.Int64 // requests blocked across all sources
+	aliases       atomic.Pointer[clientAliases]
+	tempAllow     atomic.Pointer[map[string]time.Time]
+	safeSearch    atomic.Bool
+	rebindProtect atomic.Bool
 }
 
 // registries holds the sources of each directory.
@@ -313,6 +314,8 @@ type settings struct {
 	TempAllow map[string]time.Time `json:"temp_allow,omitempty"`
 	// SafeSearch enforces strict SafeSearch for major search engines.
 	SafeSearch bool `json:"safesearch,omitempty"`
+	// RebindProtect blocks external domains from resolving to private IP ranges.
+	RebindProtect bool `json:"rebind_protect,omitempty"`
 }
 
 type listInfo struct {
@@ -419,6 +422,7 @@ func (na *NoAds) loadSettings(dir string) {
 	}
 	na.reg().aliases.Store(al)
 	na.reg().safeSearch.Store(s.SafeSearch)
+	na.reg().rebindProtect.Store(s.RebindProtect)
 	if s.TempAllow != nil {
 		temp := make(map[string]time.Time)
 		for k, v := range s.TempAllow {
@@ -546,6 +550,7 @@ func (na *NoAds) saveSettings(dir string) error {
 		cur.ClientAliases = al.lines
 	}
 	cur.SafeSearch = na.reg().safeSearch.Load()
+	cur.RebindProtect = na.reg().rebindProtect.Load()
 	if m := na.reg().tempAllow.Load(); m != nil && len(*m) > 0 {
 		now := time.Now()
 		cur.TempAllow = make(map[string]time.Time)
