@@ -720,11 +720,67 @@ function makeEditor(panel, id) {
     saving: false,
     save: panel.querySelector('[data-act="save"]'),
     revert: panel.querySelector('[data-act="revert"]'),
+    sort: panel.querySelector('[data-act="sort"]'),
+    filter: panel.querySelector(".list-filter"),
   };
   editors[id] = ed;
   ed.area.addEventListener("input", () => markDirty(ed));
   ed.save.addEventListener("click", () => saveList(ed));
   ed.revert.addEventListener("click", () => { loadList(ed); setMsg(ed.msg, "", ""); });
+  if (ed.sort) {
+    ed.sort.addEventListener("click", () => {
+      const text = ed.area.value;
+      const lines = text.split("\n");
+      const head = [];
+      const rules = [];
+      let inHead = true;
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (inHead && (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("!"))) {
+          head.push(line);
+        } else {
+          inHead = false;
+          if (trimmed !== "") rules.push(trimmed);
+        }
+      }
+      const seen = new Set();
+      const unique = [];
+      let dupes = 0;
+      for (const r of rules) {
+        const key = r.toLowerCase();
+        if (seen.has(key)) {
+          dupes++;
+        } else {
+          seen.add(key);
+          unique.push(r);
+        }
+      }
+      unique.sort((a, b) => a.localeCompare(b));
+      const sortedText = (head.length ? head.join("\n") + "\n" : "") + unique.join("\n") + (unique.length ? "\n" : "");
+      if (sortedText !== text) {
+        ed.area.value = sortedText;
+        markDirty(ed);
+        setMsg(ed.msg, "ok", `Sorted ${unique.length} domains${dupes > 0 ? ` (removed ${dupes} duplicate${dupes === 1 ? "" : "s"})` : ""}. Click Save to apply.`);
+      } else {
+        setMsg(ed.msg, "", "List is already sorted and deduplicated.");
+      }
+    });
+  }
+  if (ed.filter) {
+    ed.filter.addEventListener("input", () => {
+      const query = ed.filter.value.trim().toLowerCase();
+      if (!query) return;
+      const val = ed.area.value;
+      const idx = val.toLowerCase().indexOf(query);
+      if (idx !== -1) {
+        ed.area.focus();
+        ed.area.setSelectionRange(idx, idx + query.length);
+        const lineNum = val.slice(0, idx).split("\n").length;
+        const totalLines = val.split("\n").length;
+        ed.area.scrollTop = (ed.area.scrollHeight * (lineNum - 1)) / Math.max(1, totalLines);
+      }
+    });
+  }
   return ed;
 }
 

@@ -367,10 +367,12 @@ try {
           <p class="small muted">One entry per line: a domain, <code>*.example.com</code> for a domain and every subdomain,
           hosts-file lines such as <code>0.0.0.0 a.com b.com</code>, or <code>||example.com^</code>.
           Lines starting with <code>#</code> or <code>!</code> are comments.</p></details>
+        <input type="text" class="list-filter" placeholder="Find domain in list…" style="width:100%;margin-bottom:6px;font-size:13px;padding:4px 8px" spellcheck="false" autocomplete="off">
         <textarea spellcheck="false"></textarea>
         <div class="row" style="margin-top:8px">
           <button class="primary" data-act="save" disabled>Save</button>
           <button data-act="revert" disabled>Discard changes</button>
+          <button type="button" data-act="sort" title="Sort domains alphabetically and remove duplicates">Sort & Deduplicate</button>
         </div>
         <div class="msg"></div>
       </div>
@@ -576,10 +578,12 @@ try {
           <p class="small muted">One entry per line: a domain, <code>*.example.com</code> for a domain and every subdomain,
           hosts-file lines such as <code>0.0.0.0 a.com b.com</code>, or <code>||example.com^</code>.
           Lines starting with <code>#</code> or <code>!</code> are comments.</p></details>
+    <input type="text" class="list-filter" placeholder="Find domain in list…" style="width:100%;margin-bottom:6px;font-size:13px;padding:4px 8px" spellcheck="false" autocomplete="off">
     <textarea spellcheck="false"></textarea>
     <div class="row" style="margin-top:8px">
       <button class="primary" data-act="save" disabled>Save</button>
       <button data-act="revert" disabled>Discard changes</button>
+      <button type="button" data-act="sort" title="Sort domains alphabetically and remove duplicates">Sort & Deduplicate</button>
     </div>
     <div class="msg"></div>
   </div>
