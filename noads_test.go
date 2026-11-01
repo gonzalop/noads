@@ -417,10 +417,27 @@ func TestServeDNSSafeSearch(t *testing.T) {
 	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	na.reg().safeSearch.Store(true)
 
+	// Test flattened A record for apex
 	req := &dns.Msg{}
-	req.SetQuestion("www.google.com.", dns.TypeA)
+	req.SetQuestion("youtube.com.", dns.TypeA)
 	rec := dnstest.NewRecorder(&test.ResponseWriter{})
 	code, err := na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeSuccess {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if len(rec.Msg.Answer) != 1 {
+		t.Fatalf("expected 1 answer, got %v", rec.Msg.Answer)
+	}
+	a, ok := rec.Msg.Answer[0].(*dns.A)
+	if !ok || a.A.String() != "216.239.38.120" {
+		t.Fatalf("got answer %v, want 216.239.38.120", rec.Msg.Answer[0])
+	}
+
+	// Test CNAME query explicitly returns CNAME
+	req = &dns.Msg{}
+	req.SetQuestion("www.google.com.", dns.TypeCNAME)
+	rec = dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err = na.ServeDNS(context.Background(), rec, req)
 	if err != nil || code != dns.RcodeSuccess {
 		t.Fatalf("code %d, err %v", code, err)
 	}

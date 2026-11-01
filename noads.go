@@ -114,24 +114,14 @@ func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, cl
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	if na.reg().safeSearch.Load() {
-		if target := safeSearchTarget(name, r.Question[0].Qtype); target != "" {
+		if rrs, match := safeSearchRecords(name, r.Question[0].Qtype, na.ttl); match {
 			if qw != nil {
 				qw.result = resSafeSearch
 			}
 			m := &dns.Msg{}
 			m.SetReply(r)
 			m.Authoritative = true
-			m.Answer = []dns.RR{
-				&dns.CNAME{
-					Hdr: dns.RR_Header{
-						Name:   r.Question[0].Name,
-						Rrtype: dns.TypeCNAME,
-						Class:  dns.ClassINET,
-						Ttl:    na.ttl,
-					},
-					Target: target,
-				},
-			}
+			m.Answer = rrs
 			w.WriteMsg(m)
 			return dns.RcodeSuccess, nil
 		}

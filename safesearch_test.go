@@ -52,3 +52,62 @@ func TestSafeSearchTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestSafeSearchRecords(t *testing.T) {
+	// A record flattening on apex
+	rrs, ok := safeSearchRecords("youtube.com.", dns.TypeA, 10)
+	if !ok || len(rrs) != 1 {
+		t.Fatalf("youtube.com A: ok %v, len %d", ok, len(rrs))
+	}
+	a, ok := rrs[0].(*dns.A)
+	if !ok || a.A.String() != "216.239.38.120" {
+		t.Errorf("youtube.com A = %v, want 216.239.38.120", rrs[0])
+	}
+
+	// AAAA record flattening on apex
+	rrs, ok = safeSearchRecords("youtube.com.", dns.TypeAAAA, 10)
+	if !ok || len(rrs) != 1 {
+		t.Fatalf("youtube.com AAAA: ok %v, len %d", ok, len(rrs))
+	}
+	aaaa, ok := rrs[0].(*dns.AAAA)
+	if !ok || aaaa.AAAA.String() != "2001:4860:4802:32::78" {
+		t.Errorf("youtube.com AAAA = %v, want 2001:4860:4802:32::78", rrs[0])
+	}
+
+	// Subdomain A record flattening
+	rrs, ok = safeSearchRecords("www.google.com.", dns.TypeA, 10)
+	if !ok || len(rrs) != 1 {
+		t.Fatalf("www.google.com A: ok %v, len %d", ok, len(rrs))
+	}
+	if a, ok := rrs[0].(*dns.A); !ok || a.A.String() != "216.239.38.120" {
+		t.Errorf("www.google.com A = %v, want 216.239.38.120", rrs[0])
+	}
+
+	// CNAME query returns CNAME
+	rrs, ok = safeSearchRecords("www.google.com.", dns.TypeCNAME, 10)
+	if !ok || len(rrs) != 1 {
+		t.Fatalf("www.google.com CNAME: ok %v, len %d", ok, len(rrs))
+	}
+	cname, ok := rrs[0].(*dns.CNAME)
+	if !ok || cname.Target != "forcesafesearch.google.com." {
+		t.Errorf("www.google.com CNAME = %v, want forcesafesearch.google.com.", rrs[0])
+	}
+
+	// DuckDuckGo AAAA (no IPv6) returns NODATA
+	rrs, ok = safeSearchRecords("duckduckgo.com.", dns.TypeAAAA, 10)
+	if !ok || len(rrs) != 0 {
+		t.Errorf("duckduckgo.com AAAA: ok %v, len %d (want 0)", ok, len(rrs))
+	}
+
+	// HTTPS returns NODATA
+	rrs, ok = safeSearchRecords("google.com.", dns.TypeHTTPS, 10)
+	if !ok || len(rrs) != 0 {
+		t.Errorf("google.com HTTPS: ok %v, len %d (want 0)", ok, len(rrs))
+	}
+
+	// Unrelated domain
+	_, ok = safeSearchRecords("example.com.", dns.TypeA, 10)
+	if ok {
+		t.Error("example.com should not match SafeSearch")
+	}
+}
