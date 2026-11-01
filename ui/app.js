@@ -525,6 +525,58 @@ $("login-help-open")?.addEventListener("click", openHelp);
 $("help-close")?.addEventListener("click", () => helpDialog?.close());
 helpDialog?.addEventListener("click", (ev) => { if (ev.target === helpDialog) helpDialog.close(); });
 
+// --- backup (dialog) ---
+
+const backupDialog = $("backup-dialog");
+
+function openBackup() {
+  if (backupDialog && !backupDialog.open) {
+    setMsg($("backup-msg"), "", "");
+    $("backup-import").disabled = true;
+    $("backup-file").value = "";
+    backupDialog.showModal();
+  }
+}
+
+$("backup-open")?.addEventListener("click", openBackup);
+$("backup-close")?.addEventListener("click", () => backupDialog?.close());
+backupDialog?.addEventListener("click", (ev) => { if (ev.target === backupDialog) backupDialog.close(); });
+
+$("backup-export")?.addEventListener("click", () => {
+  window.location.href = "/api/backup";
+});
+
+const backupFileInput = $("backup-file");
+backupFileInput?.addEventListener("change", () => {
+  $("backup-import").disabled = !backupFileInput.files.length;
+});
+
+$("backup-import")?.addEventListener("click", async () => {
+  const file = backupFileInput.files[0];
+  if (!file) return;
+  const msg = $("backup-msg");
+  setMsg(msg, "", "Restoring backup…");
+  $("backup-import").disabled = true;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const { ok, data } = await api("POST", "/api/backup", parsed);
+    if (!ok) {
+      setMsg(msg, "bad", "Restore failed: " + ((data && data.error) || "unknown error"));
+      $("backup-import").disabled = false;
+      return;
+    }
+    setMsg(msg, "ok", "Backup restored successfully! Reloading…");
+    setTimeout(() => {
+      backupDialog.close();
+      refreshStatus();
+    }, 1000);
+  } catch (err) {
+    setMsg(msg, "bad", "Invalid file: " + err.message);
+    $("backup-import").disabled = false;
+  }
+});
+
 // --- theme (light / dark) ---
 
 const sunIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';

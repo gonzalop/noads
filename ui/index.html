@@ -229,6 +229,7 @@ try {
       </div>
       <button id="header-resume" hidden>Resume all</button>
       <button id="check-open" title="Check a domain (/)">Check a domain</button>
+      <button id="backup-open" title="Backup or restore configuration">Backup…</button>
       <button id="help-open" title="How noads works (?)">Help</button>
       <button id="theme-btn" aria-label="Toggle theme"></button>
       <button id="logout-btn" title="Log out" hidden>Log out</button>
@@ -296,6 +297,27 @@ try {
         <li><strong>Update feeds:</strong> Click <em>Rebuild lists</em> in Downloaded lists, or wait for the weekly scheduled update.</li>
         <li><strong>Disable password:</strong> Truncate <code>/var/lib/coredns/noads/password</code> to 0 bytes and restart CoreDNS (leaving the empty file prevents re-generation).</li>
       </ul>
+    </div>
+  </dialog>
+
+  <dialog id="backup-dialog" aria-labelledby="backup-title">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 id="backup-title" style="margin:0">Backup &amp; Restore</h2>
+      <button id="backup-close" aria-label="Close">✕</button>
+    </div>
+    <div style="margin-bottom:16px">
+      <h3 style="margin:0 0 6px;font-size:14px">Export backup</h3>
+      <p class="small muted" style="margin:0 0 8px">Download your block lists, allowed domains, schedules, client scopes and settings as a JSON file.</p>
+      <button id="backup-export" class="primary">Download backup</button>
+    </div>
+    <div style="border-top:1px solid var(--line);padding-top:14px">
+      <h3 style="margin:0 0 6px;font-size:14px">Restore backup</h3>
+      <p class="small muted" style="margin:0 0 8px">Restore lists and settings from a previously exported backup file.</p>
+      <input type="file" id="backup-file" accept=".json,application/json" style="font-size:13px;margin-bottom:8px">
+      <div class="row">
+        <button id="backup-import" class="danger" disabled>Restore from file</button>
+      </div>
+      <div id="backup-msg" class="msg"></div>
     </div>
   </dialog>
 

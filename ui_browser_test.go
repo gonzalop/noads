@@ -983,7 +983,7 @@ func TestBrowserQueries(t *testing.T) {
 // Older goes on with the last search, not with filters typed since.
 func TestBrowserQueryLogOlder(t *testing.T) {
 	e := newBrowserEnv(t, nil)
-	e.na.qlog, _ = writeLog(t, time.Now().Add(-3*time.Hour), 150)
+	e.na.qlog, _ = writeLog(t, time.Now().Add(-3*time.Hour).Truncate(time.Hour).Add(23*time.Minute), 150)
 	out := e.run(`
     out.first = $$("#log-rows tr").length + "|" + text("#log-msg");
     document.getElementById("log-name").value = "q14";

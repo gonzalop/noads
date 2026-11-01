@@ -242,6 +242,62 @@ func TestUITempAllow(t *testing.T) {
 	}
 }
 
+func TestUIBackupAndRestore(t *testing.T) {
+	u, h := newTestUI(t)
+	// Write allow and a custom list.
+	do(h, http.MethodPost, "/api/lists/blocked/append", `{"domain":"bad.example.com"}`)
+	do(h, http.MethodPost, "/api/lists/allow/append", `{"domain":"good.example.com"}`)
+
+	// 1. GET /api/backup.
+	w := do(h, http.MethodGet, "/api/backup", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/backup: got %d, want 200", w.Code)
+	}
+	var b backupData
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+		t.Fatalf("json decode backup: %v", err)
+	}
+	if b.Version != 1 {
+		t.Errorf("version = %d, want 1", b.Version)
+	}
+	if !strings.Contains(b.Allow, "good.example.com") {
+		t.Errorf("backup allow does not contain good.example.com: %q", b.Allow)
+	}
+	if !strings.Contains(b.Lists["blocked"], "bad.example.com") {
+		t.Errorf("backup blocked does not contain bad.example.com: %q", b.Lists["blocked"])
+	}
+
+	// 2. POST /api/backup (restore).
+	b.Allow += "another.good.example\n"
+	body, _ := json.Marshal(b)
+	w = do(h, http.MethodPost, "/api/backup", string(body))
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/backup: got %d %s", w.Code, w.Body)
+	}
+	allowData, _ := os.ReadFile(filepath.Join(u.dir, allowFile))
+	if !strings.Contains(string(allowData), "another.good.example") {
+		t.Errorf("restored allow file missing domain: %q", allowData)
+	}
+
+	// 3. Invalid list line rejected.
+	bad := b
+	bad.Allow = "invalid..domain"
+	badBody, _ := json.Marshal(bad)
+	w = do(h, http.MethodPost, "/api/backup", string(badBody))
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("invalid domain line: got %d, want 422", w.Code)
+	}
+
+	// 4. Directory traversal in list ID rejected.
+	bad = b
+	bad.Lists = map[string]string{"../../etc/passwd": "domain.com"}
+	badBody, _ = json.Marshal(bad)
+	w = do(h, http.MethodPost, "/api/backup", string(badBody))
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("path traversal list id: got %d, want 400", w.Code)
+	}
+}
+
 func TestUIPause(t *testing.T) {
 	u, h := newTestUI(t)
 	query := func() int {

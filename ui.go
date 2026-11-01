@@ -480,6 +480,8 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("POST /api/login", u.handleLogin)
 	mux.HandleFunc("POST /api/logout", u.handleLogout)
 	mux.HandleFunc("GET /api/status", u.requireAuth(u.handleStatus))
+	mux.HandleFunc("GET /api/backup", u.requireAuth(u.handleGetBackup))
+	mux.HandleFunc("POST /api/backup", u.requireAuth(u.handlePostBackup))
 	mux.HandleFunc("GET /api/lists/{list}", u.requireAuth(u.handleGetList))
 	mux.HandleFunc("PUT /api/lists/{list}", u.requireAuth(u.handlePutList))
 	mux.HandleFunc("POST /api/lists/{list}/append", u.requireAuth(u.handleAppendList))
@@ -1587,4 +1589,115 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// --- backup & restore ---
+
+type backupData struct {
+	Version    int               `json:"version"`
+	Timestamp  time.Time         `json:"timestamp"`
+	Sources    json.RawMessage   `json:"sources,omitempty"`
+	Blocklists json.RawMessage   `json:"blocklists,omitempty"`
+	Allow      string            `json:"allow,omitempty"`
+	Lists      map[string]string `json:"lists,omitempty"`
+}
+
+func isSafeListID(id string) bool {
+	if len(id) == 0 || len(id) > 60 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func (u *webUI) handleGetBackup(w http.ResponseWriter, r *http.Request) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	b := backupData{
+		Version:   1,
+		Timestamp: time.Now().UTC(),
+		Lists:     make(map[string]string),
+	}
+	if data, err := os.ReadFile(filepath.Join(u.dir, settingsFile)); err == nil {
+		b.Sources = data
+	}
+	if data, err := os.ReadFile(filepath.Join(u.dir, blocklistsFile)); err == nil {
+		b.Blocklists = data
+	}
+	if data, err := os.ReadFile(filepath.Join(u.dir, allowFile)); err == nil {
+		b.Allow = string(data)
+	}
+	for _, s := range u.na.reg().all() {
+		if s.kind == kindList {
+			if data, err := os.ReadFile(listPath(u.dir, s)); err == nil {
+				b.Lists[s.id] = string(data)
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"noads-backup-%s.json\"", time.Now().Format("2006-01-02-150405")))
+	json.NewEncoder(w).Encode(b)
+}
+
+func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+	var b backupData
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid backup JSON: "+err.Error())
+		return
+	}
+	if b.Allow != "" {
+		if errs := validateList(b.Allow); len(errs) > 0 {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "allowlist contains invalid lines"})
+			return
+		}
+	}
+	for id, content := range b.Lists {
+		if !isSafeListID(id) {
+			writeError(w, http.StatusBadRequest, "invalid list id: "+id)
+			return
+		}
+		if errs := validateList(content); len(errs) > 0 {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": fmt.Sprintf("list %s contains invalid lines", id)})
+			return
+		}
+	}
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if b.Allow != "" {
+		if err := writeFileAtomic(filepath.Join(u.dir, allowFile), []byte(b.Allow)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if len(b.Lists) > 0 {
+		os.MkdirAll(filepath.Join(u.dir, listsDir), 0755)
+		for id, content := range b.Lists {
+			if err := writeFileAtomic(filepath.Join(u.dir, listsDir, id+".domains"), []byte(content)); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+	}
+	if len(b.Blocklists) > 0 {
+		if err := writeFileAtomic(filepath.Join(u.dir, blocklistsFile), b.Blocklists); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if len(b.Sources) > 0 {
+		if err := writeFileAtomic(filepath.Join(u.dir, settingsFile), b.Sources); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	u.na.loadSettings(u.dir)
+	u.na.loadUserLists(u.dir)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
