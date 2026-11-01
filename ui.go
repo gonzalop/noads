@@ -1268,10 +1268,9 @@ func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 	entries, last, cleared := u.na.recent.since(after)
 	notes := u.na.clientNotes()
-	aliases := u.na.clientAliases()
 	for i := range entries {
 		entries[i].Note = notes[entries[i].Client]
-		entries[i].Alias = aliases[entries[i].Client]
+		entries[i].Alias = u.na.resolveClientName(entries[i].Client)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance":      strconv.FormatInt(u.startedAt.UnixNano(), 10),
@@ -1382,11 +1381,10 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notes := u.na.clientNotes()
-	aliases := u.na.clientAliases()
 	clients := make([]countEntry, len(st.TopClients)) // st is shared with the cache
 	for i, c := range st.TopClients {
 		c.Note = notes[c.Name]
-		c.Alias = aliases[c.Name]
+		c.Alias = u.na.resolveClientName(c.Name)
 		clients[i] = c
 	}
 	st.TopClients = clients
@@ -1659,10 +1657,9 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notes := u.na.clientNotes()
-	aliases := u.na.clientAliases()
 	for i := range res.Entries {
 		res.Entries[i].Note = notes[res.Entries[i].Client]
-		res.Entries[i].Alias = aliases[res.Entries[i].Client]
+		res.Entries[i].Alias = u.na.resolveClientName(res.Entries[i].Client)
 	}
 	if p.Get("format") == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")

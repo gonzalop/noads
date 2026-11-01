@@ -280,3 +280,36 @@ func TestClientIPAndNotes(t *testing.T) {
 		t.Errorf("clientAliases() = %+v", aliases)
 	}
 }
+
+func TestResolveClientName(t *testing.T) {
+	na := &NoAds{}
+
+	if name := na.resolveClientName(""); name != "" {
+		t.Errorf("empty IP resolved to %q", name)
+	}
+
+	na.reg().ptrCache.Store("192.168.1.99", "cached-device")
+	if name := na.resolveClientName("192.168.1.99"); name != "cached-device" {
+		t.Errorf("got %q, want cached-device", name)
+	}
+
+	na.reg().custom.Store(&customHosts{
+		ptrs: map[netip.Addr]string{
+			netip.MustParseAddr("192.168.1.99"): "custom-device",
+		},
+	})
+	if name := na.resolveClientName("192.168.1.99"); name != "custom-device" {
+		t.Errorf("got %q, want custom-device", name)
+	}
+
+	al, _ := parseAliases([]string{"192.168.1.99 My Tablet"})
+	na.reg().aliases.Store(al)
+	if name := na.resolveClientName("192.168.1.99"); name != "My Tablet" {
+		t.Errorf("got %q, want My Tablet", name)
+	}
+
+	aliases := na.clientAliases()
+	if aliases["192.168.1.99"] != "My Tablet" {
+		t.Errorf("clientAliases()[192.168.1.99] = %q", aliases["192.168.1.99"])
+	}
+}

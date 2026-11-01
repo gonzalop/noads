@@ -168,15 +168,65 @@ func (na *NoAds) clientNotes() map[string]string {
 	return notes
 }
 
+// resolveClientName returns the friendly name for an IP address, checking
+// manual aliases, custom hosts, and PTR reverse DNS. If unresolvable yet,
+// it triggers an asynchronous PTR lookup.
+func (na *NoAds) resolveClientName(ipStr string) string {
+	if ipStr == "" {
+		return ""
+	}
+	if al := na.reg().aliases.Load(); al != nil {
+		if name := al.names[ipStr]; name != "" {
+			return name
+		}
+	}
+	if ch := na.reg().custom.Load(); ch != nil {
+		if ip, err := netip.ParseAddr(ipStr); err == nil {
+			if host := ch.ptrs[ip.Unmap()]; host != "" {
+				return host
+			}
+		}
+	}
+	if v, ok := na.reg().ptrCache.Load(ipStr); ok {
+		if name, _ := v.(string); name != "" {
+			return name
+		}
+		return ""
+	}
+	na.reg().ptrCache.Store(ipStr, "")
+	go func(ip string) {
+		names, err := net.LookupAddr(ip)
+		if err == nil && len(names) > 0 {
+			name := strings.TrimSuffix(names[0], ".")
+			na.reg().ptrCache.Store(ip, name)
+		}
+	}(ipStr)
+	return ""
+}
+
 // clientAliases returns the map of client IP to alias name, or nil if none.
 func (na *NoAds) clientAliases() map[string]string {
-	al := na.reg().aliases.Load()
-	if al == nil {
-		return nil
+	res := make(map[string]string)
+	if ch := na.reg().custom.Load(); ch != nil {
+		for ip, host := range ch.ptrs {
+			res[ip.String()] = host
+		}
 	}
-	res := make(map[string]string, len(al.names))
-	for k, v := range al.names {
-		res[k] = v
+	na.reg().ptrCache.Range(func(key, val any) bool {
+		if k, ok := key.(string); ok {
+			if v, ok := val.(string); ok && v != "" {
+				res[k] = v
+			}
+		}
+		return true
+	})
+	if al := na.reg().aliases.Load(); al != nil {
+		for k, v := range al.names {
+			res[k] = v
+		}
+	}
+	if len(res) == 0 {
+		return nil
 	}
 	return res
 }
