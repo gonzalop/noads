@@ -1945,6 +1945,41 @@ $("log-form").addEventListener("submit", (e) => { e.preventDefault(); searchLog(
 $("log-result").addEventListener("change", () => searchLog());
 $("log-more").addEventListener("click", () => searchLog(true));
 
+let logLiveInterval = null;
+let logTableHovered = false;
+
+function toggleLiveLog(enable) {
+  const btn = $("log-live");
+  if (!btn) return;
+  const on = enable !== undefined ? enable : btn.getAttribute("aria-pressed") !== "true";
+  btn.setAttribute("aria-pressed", String(on));
+  if (on) {
+    btn.classList.add("primary");
+    btn.textContent = "Live ●";
+    if (!logLiveInterval) {
+      logLiveInterval = setInterval(() => {
+        if (currentPage === "queries" && !logTableHovered && !document.hidden) {
+          searchLog();
+        }
+      }, 5000);
+    }
+    searchLog();
+  } else {
+    btn.classList.remove("primary");
+    btn.textContent = "Live";
+    if (logLiveInterval) {
+      clearInterval(logLiveInterval);
+      logLiveInterval = null;
+    }
+  }
+}
+
+if ($("log-live")) $("log-live").addEventListener("click", () => toggleLiveLog());
+if ($("log-table")) {
+  $("log-table").addEventListener("mouseenter", () => { logTableHovered = true; });
+  $("log-table").addEventListener("mouseleave", () => { logTableHovered = false; });
+}
+
 // --- pages (Config | Recently blocked | Queries) ---
 
 const PAGES = ["config", "recent", "queries"];
