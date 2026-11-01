@@ -262,8 +262,8 @@ func TestBrowserLoads(t *testing.T) {
 	want(t, out, "buildInTab", "blocklists")
 	want(t, out, "ssInit", "Disabled")
 	want(t, out, "ssToggled", "Enabled|SafeSearch is now enabled.")
-	want(t, out, "rebindInit", "Disabled")
-	want(t, out, "rebindToggled", "Enabled|DNS rebinding protection is now enabled.")
+	want(t, out, "rebindInit", "Enabled")
+	want(t, out, "rebindToggled", "Disabled|DNS rebinding protection is now disabled.")
 	want(t, out, "blockModeInit", "zero")
 	want(t, out, "blockModeToggled", "nxdomain|Block response mode set to nxdomain.")
 }

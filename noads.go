@@ -45,6 +45,7 @@ func (na *NoAds) reg() *sources {
 	na.srcOnce.Do(func() {
 		if na.src == nil {
 			na.src = &sources{}
+			na.src.rebindProtect.Store(true)
 		}
 	})
 	return na.src

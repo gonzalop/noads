@@ -456,6 +456,7 @@ func TestServeDNSRebindProtection(t *testing.T) {
 		return dns.RcodeSuccess, nil
 	}))
 
+	// On by default: private IP stripped
 	req := &dns.Msg{}
 	req.SetQuestion("attacker.example.", dns.TypeA)
 	rec := dnstest.NewRecorder(&test.ResponseWriter{})
@@ -463,18 +464,19 @@ func TestServeDNSRebindProtection(t *testing.T) {
 	if err != nil || code != dns.RcodeSuccess {
 		t.Fatalf("code %d, err %v", code, err)
 	}
-	if len(rec.Msg.Answer) != 1 {
-		t.Fatalf("expected 1 answer when rebind off, got %d", len(rec.Msg.Answer))
+	if len(rec.Msg.Answer) != 0 {
+		t.Fatalf("expected private IP stripped by default, got %v", rec.Msg.Answer)
 	}
 
-	na.reg().rebindProtect.Store(true)
+	// Turned off: private IP passes through
+	na.reg().rebindProtect.Store(false)
 	rec = dnstest.NewRecorder(&test.ResponseWriter{})
 	code, err = na.ServeDNS(context.Background(), rec, req)
 	if err != nil || code != dns.RcodeSuccess {
 		t.Fatalf("code %d, err %v", code, err)
 	}
-	if len(rec.Msg.Answer) != 0 {
-		t.Fatalf("expected private IP to be filtered out, got %v", rec.Msg.Answer)
+	if len(rec.Msg.Answer) != 1 {
+		t.Fatalf("expected 1 answer when rebind off, got %d", len(rec.Msg.Answer))
 	}
 }
 

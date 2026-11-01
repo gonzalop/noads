@@ -144,6 +144,7 @@ func sharedSources(dir string) *sources {
 
 func (r *sources) init() {
 	r.once.Do(func() {
+		r.rebindProtect.Store(true)
 		r.downloaded = newSource(idDownloaded, "Downloaded lists", kindDownloaded)
 		r.allow = newSource(idAllow, "Allowed domains", kindAllow)
 		r.list.Store(&[]*source{r.downloaded, r.allow})
@@ -317,8 +318,8 @@ type settings struct {
 	TempAllow map[string]time.Time `json:"temp_allow,omitempty"`
 	// SafeSearch enforces strict SafeSearch for major search engines.
 	SafeSearch bool `json:"safesearch,omitempty"`
-	// RebindProtect blocks external domains from resolving to private IP ranges.
-	RebindProtect bool `json:"rebind_protect,omitempty"`
+	// RebindProtect blocks external domains from resolving to private IP ranges. Nil defaults to true.
+	RebindProtect *bool `json:"rebind_protect,omitempty"`
 	// BlockMode configures response for blocked domains: "zero", "nxdomain", or "nodata".
 	BlockMode string `json:"block_mode,omitempty"`
 }
@@ -427,7 +428,11 @@ func (na *NoAds) loadSettings(dir string) {
 	}
 	na.reg().aliases.Store(al)
 	na.reg().safeSearch.Store(s.SafeSearch)
-	na.reg().rebindProtect.Store(s.RebindProtect)
+	if s.RebindProtect != nil {
+		na.reg().rebindProtect.Store(*s.RebindProtect)
+	} else {
+		na.reg().rebindProtect.Store(true)
+	}
 	if s.BlockMode != "" {
 		bm := s.BlockMode
 		na.reg().blockMode.Store(&bm)
@@ -560,7 +565,8 @@ func (na *NoAds) saveSettings(dir string) error {
 		cur.ClientAliases = al.lines
 	}
 	cur.SafeSearch = na.reg().safeSearch.Load()
-	cur.RebindProtect = na.reg().rebindProtect.Load()
+	rb := na.reg().rebindProtect.Load()
+	cur.RebindProtect = &rb
 	if bm := na.reg().blockMode.Load(); bm != nil && *bm != "" {
 		cur.BlockMode = *bm
 	}

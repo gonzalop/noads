@@ -247,7 +247,18 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 		case "safesearch":
 			na.reg().safeSearch.Store(true)
 		case "rebind_protect", "rebindprotect":
-			na.reg().rebindProtect.Store(true)
+			enabled := true
+			if c.NextArg() {
+				switch strings.ToLower(c.Val()) {
+				case "off", "false", "0", "disabled":
+					enabled = false
+				case "on", "true", "1", "enabled":
+					enabled = true
+				default:
+					return c.Errf("invalid rebind_protect %q: must be on or off", c.Val())
+				}
+			}
+			na.reg().rebindProtect.Store(enabled)
 		case "block_mode", "blockmode":
 			if !c.NextArg() {
 				return c.ArgErr()

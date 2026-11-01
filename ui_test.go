@@ -1102,30 +1102,30 @@ func TestSafeSearchAPI(t *testing.T) {
 func TestRebindAPI(t *testing.T) {
 	u, h := newTestUI(t)
 
-	if u.na.reg().rebindProtect.Load() {
-		t.Fatal("rebind initially enabled")
-	}
-
-	w := do(h, http.MethodPost, "/api/rebind", `{"enabled":true}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("POST /api/rebind: %d %s", w.Code, w.Body)
-	}
 	if !u.na.reg().rebindProtect.Load() {
-		t.Fatal("rebind not enabled after POST")
+		t.Fatal("rebind not enabled by default")
 	}
 
-	fresh := &NoAds{}
-	fresh.loadSettings(u.dir)
-	if !fresh.reg().rebindProtect.Load() {
-		t.Fatal("rebind not saved to sources.json")
-	}
-
-	w = do(h, http.MethodPost, "/api/rebind", `{"enabled":false}`)
+	w := do(h, http.MethodPost, "/api/rebind", `{"enabled":false}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("POST /api/rebind false: %d %s", w.Code, w.Body)
 	}
 	if u.na.reg().rebindProtect.Load() {
 		t.Fatal("rebind still enabled")
+	}
+
+	fresh := &NoAds{}
+	fresh.loadSettings(u.dir)
+	if fresh.reg().rebindProtect.Load() {
+		t.Fatal("rebind off not saved to sources.json")
+	}
+
+	w = do(h, http.MethodPost, "/api/rebind", `{"enabled":true}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/rebind: %d %s", w.Code, w.Body)
+	}
+	if !u.na.reg().rebindProtect.Load() {
+		t.Fatal("rebind not re-enabled")
 	}
 }
 
