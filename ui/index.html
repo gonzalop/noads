@@ -53,6 +53,18 @@ button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
+/* Toggle switch: a button with role="switch" and aria-checked. */
+button.switch { position: relative; border: none; background: none; padding: 0 0 0 48px;
+  min-width: 40px; height: 24px; line-height: 24px; white-space: nowrap; }
+button.switch::before { content: ""; position: absolute; left: 0; top: 1px; width: 40px; height: 22px;
+  border-radius: 11px; background: var(--muted); transition: background .15s; }
+button.switch::after { content: ""; position: absolute; left: 3px; top: 4px; width: 16px; height: 16px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
+button.switch:empty { padding: 0; width: 40px; }
+button.switch:hover::before { box-shadow: 0 0 0 1px var(--accent); }
+button.switch[aria-checked="true"]::before { background: var(--accent); }
+button.switch[aria-checked="true"]::after { transform: translateX(18px); }
+button.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 11px; }
 .pages { margin: 0 0 16px; }
 .page[hidden] { display: none; }
 .page[data-page="recent"] .scroll { max-height: max(240px, calc(100vh - 220px)); }
@@ -451,20 +463,20 @@ try {
       <div class="part">
         <div class="row" style="flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:16px">
           <div style="flex:1;min-width:0">
-            <h3 style="margin:0 0 4px">Enforce SafeSearch</h3>
+            <h3 id="safesearch-label" style="margin:0 0 4px">Enforce SafeSearch</h3>
             <p class="small muted" style="margin:0">Redirects Google, Bing, DuckDuckGo, YouTube, and Yandex to their strict SafeSearch addresses.</p>
           </div>
-          <button id="safesearch-toggle" type="button" style="flex-shrink:0">Enable</button>
+          <button id="safesearch-toggle" type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="safesearch-label" style="flex-shrink:0"></button>
         </div>
         <div id="safesearch-msg" class="msg"></div>
       </div>
       <div class="part" style="margin-top:16px">
         <div class="row" style="flex-wrap:nowrap;justify-content:space-between;align-items:center;gap:16px">
           <div style="flex:1;min-width:0">
-            <h3 style="margin:0 0 4px">DNS Rebinding Protection</h3>
+            <h3 id="rebind-label" style="margin:0 0 4px">DNS Rebinding Protection</h3>
             <p class="small muted" style="margin:0">Blocks external domains from resolving to private or loopback IP addresses (RFC 1918 / RFC 4193). Domains in Allowed domains are exempt.</p>
           </div>
-          <button id="rebind-toggle" type="button" style="flex-shrink:0">Enable</button>
+          <button id="rebind-toggle" type="button" class="switch" role="switch" aria-checked="false" aria-labelledby="rebind-label" style="flex-shrink:0"></button>
         </div>
         <div id="rebind-msg" class="msg"></div>
       </div>
@@ -566,7 +578,7 @@ try {
           <option value="allowed">Allowed by allowlist</option><option value="safesearch">SafeSearch</option><option value="signal">DoH / Private Relay signal</option>
         </select>
         <button class="primary" type="submit">Search</button>
-        <button type="button" id="log-live" aria-pressed="false" title="Auto-refresh query log every 5 s">Live</button>
+        <button type="button" id="log-live" class="switch" role="switch" aria-checked="false" title="Auto-refresh query log every 5 s">Live</button>
         <button type="button" id="log-blocked-live" title="Show blocked queries as they happen">Blocked live</button>
         <button type="button" id="log-export" title="Export query log search results as CSV">Export CSV</button>
       </form>

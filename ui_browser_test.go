@@ -243,14 +243,14 @@ func TestBrowserLoads(t *testing.T) {
     out.resumedAll = text("#state") + "|" + document.getElementById("header-resume").hidden;
     // Downloaded lists' build status lives in their tab.
     out.buildInTab = document.getElementById("built").closest(".panel").dataset.list;
-    out.ssInit = text("#safesearch-toggle");
+    out.ssInit = document.getElementById("safesearch-toggle").getAttribute("aria-checked");
     click("#safesearch-toggle");
     await sleep(400);
-    out.ssToggled = text("#safesearch-toggle") + "|" + text("#safesearch-msg");
-    out.rebindInit = text("#rebind-toggle");
+    out.ssToggled = document.getElementById("safesearch-toggle").getAttribute("aria-checked") + "|" + text("#safesearch-msg");
+    out.rebindInit = document.getElementById("rebind-toggle").getAttribute("aria-checked");
     click("#rebind-toggle");
     await sleep(400);
-    out.rebindToggled = text("#rebind-toggle") + "|" + text("#rebind-msg");
+    out.rebindToggled = document.getElementById("rebind-toggle").getAttribute("aria-checked") + "|" + text("#rebind-msg");
     out.blockModeInit = document.getElementById("block-mode-select").value;
     document.getElementById("block-mode-select").value = "nxdomain";
     document.getElementById("block-mode-select").dispatchEvent(new Event("change"));
@@ -276,10 +276,10 @@ func TestBrowserLoads(t *testing.T) {
 	want(t, out, "pausedAll", "Not blocking|false|Paused until")
 	want(t, out, "resumedAll", "Blocking|true")
 	want(t, out, "buildInTab", "blocklists")
-	want(t, out, "ssInit", "Disabled")
-	want(t, out, "ssToggled", "Enabled|SafeSearch is now enabled.")
-	want(t, out, "rebindInit", "Enabled")
-	want(t, out, "rebindToggled", "Disabled|DNS rebinding protection is now disabled.")
+	want(t, out, "ssInit", "false")
+	want(t, out, "ssToggled", "true|SafeSearch is now enabled.")
+	want(t, out, "rebindInit", "true")
+	want(t, out, "rebindToggled", "false|DNS rebinding protection is now disabled.")
 	want(t, out, "blockModeInit", "zero")
 	want(t, out, "blockModeToggled", "nxdomain|Block response mode set to nxdomain.")
 }
@@ -1026,7 +1026,7 @@ func TestBrowserBlockedLive(t *testing.T) {
     out.tab = visible('.ptab[data-page="recent"]') + "|" + location.hash;
     click("#log-blocked-live");
     await sleep(300);
-    out.first = document.getElementById("log-result").value + "|" + document.getElementById("log-live").getAttribute("aria-pressed") + "|" + $$("#log-rows td.name").map((x) => x.textContent).join(",");
+    out.first = document.getElementById("log-result").value + "|" + document.getElementById("log-live").getAttribute("aria-checked") + "|" + $$("#log-rows td.name").map((x) => x.textContent).join(",");
     const kept = document.querySelector("#log-rows tr");
     await fetch("/test/log?name=ads.example.com&n=3");
     await sleep(5500);
