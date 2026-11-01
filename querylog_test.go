@@ -254,9 +254,9 @@ func TestQueryLogCleanup(t *testing.T) {
 func TestSumCapsKeys(t *testing.T) {
 	s := newHourSum(time.Time{})
 	for i := range sumMaxKeys + 10 {
-		s.count(time.Time{}, string(rune('a'+i%26))+strings.Repeat("x", i/26), "", false, "")
+		s.count(time.Time{}, string(rune('a'+i%26))+strings.Repeat("x", i/26), "", false, "", 0, 0)
 	}
-	s.count(time.Time{}, "a", "", false, "")
+	s.count(time.Time{}, "a", "", false, "", 0, 0)
 	if len(s.Domains) != sumMaxKeys || s.Domains["a"] != 2 || s.Minutes[0][0] != sumMaxKeys+11 {
 		t.Errorf("%d domains, a %d, minute %d", len(s.Domains), s.Domains["a"], s.Minutes[0][0])
 	}
@@ -305,8 +305,8 @@ func TestQueryLogStats(t *testing.T) {
 
 	l.mu.Lock()
 	l.cur = newHourSum(cur)
-	l.cur.count(now, "a.example", "192.168.1.41", false, "", 2*time.Millisecond)
-	l.cur.count(now, "c.example", "192.168.1.41", true, "lists", 4*time.Millisecond)
+	l.cur.count(now, "a.example", "192.168.1.41", false, "", 2*time.Millisecond, dns.TypeA)
+	l.cur.count(now, "c.example", "192.168.1.41", true, "lists", 4*time.Millisecond, dns.TypeAAAA)
 	l.mu.Unlock()
 
 	st, ok := l.stats("24h", now)
@@ -334,13 +334,16 @@ func TestQueryLogStats(t *testing.T) {
 	if len(st.TopClients) != 2 || st.TopClients[1] != (countEntry{Name: "192.168.1.41", Count: 2, Blocked: 1}) {
 		t.Errorf("top clients %v, want .41 with 1 of 2 blocked", st.TopClients)
 	}
+	if len(st.Types) != 2 {
+		t.Errorf("expected 2 query types, got %v", st.Types)
+	}
 	if len(st.Sources) != 1 || st.Sources[0].Name != "lists" {
 		t.Errorf("sources %v", st.Sources)
 	}
 
 	// Cached: a new query shows up only after the range's ttl.
 	l.mu.Lock()
-	l.cur.count(now, "a.example", "", false, "")
+	l.cur.count(now, "a.example", "", false, "", 0, 0)
 	l.mu.Unlock()
 	if st, _ := l.stats("24h", now.Add(time.Second)); st.Total != 12 {
 		t.Errorf("total %d, want the cached 12", st.Total)
@@ -367,7 +370,7 @@ func TestUIStats(t *testing.T) {
 	u.na.qlog.dir = t.TempDir()
 	now := time.Now()
 	u.na.qlog.cur = newHourSum(now.Truncate(time.Hour))
-	u.na.qlog.cur.count(now, "a.example", "192.168.1.40", false, "")
+	u.na.qlog.cur.count(now, "a.example", "192.168.1.40", false, "", 0, 0)
 	sc, _ := parseClients([]string{"192.168.1.40 # tablet", "10.0.0.0/8 # lan"}, false)
 	u.na.reg().get(firstListID).scope.Store(sc)
 
@@ -543,7 +546,7 @@ func TestQueryLogStartRetriedOnAcquire(t *testing.T) {
 func TestQueryLogCorruptSummary(t *testing.T) {
 	h := time.Now().Truncate(time.Hour)
 	w := newWriter(t, h.Add(-time.Hour))
-	w.l.cur.count(h.Add(-30*time.Minute), "a.example", "", false, "")
+	w.l.cur.count(h.Add(-30*time.Minute), "a.example", "", false, "", 0, 0)
 	w.l.saveCur()
 	os.WriteFile(w.l.sumPath(h), []byte(`{"minutes": [[`), 0o644)
 

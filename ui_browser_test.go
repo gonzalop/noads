@@ -906,10 +906,10 @@ func TestBrowserQueries(t *testing.T) {
 		now := time.Now()
 		s := newHourSum(now.Truncate(time.Hour))
 		for range 30 {
-			s.count(now, "www.example", "192.0.2.7", false, "")
+			s.count(now, "www.example", "192.0.2.7", false, "", 0, 0)
 		}
 		for range 10 {
-			s.count(now, "ads.example.com", "192.0.2.8", true, "lists")
+			s.count(now, "ads.example.com", "192.0.2.8", true, "lists", 0, 0)
 		}
 		e.na.qlog.cur = s
 		sc, _ := parseClients([]string{"192.0.2.7 # tablet", "192.168.1.2 # phone"}, false)
@@ -958,7 +958,7 @@ func TestBrowserQueries(t *testing.T) {
 		}
 		break
 	}
-	want(t, out, "tiles", "40|10|25.0 %")
+	want(t, out, "tiles", "40|10|25.0 %|–")
 	want(t, out, "bars", "2")
 	want(t, out, "domains", "www.example,ads.example.com")
 	want(t, out, "blocked", "ads.example.com")

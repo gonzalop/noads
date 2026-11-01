@@ -1727,6 +1727,7 @@ function renderStats() {
   renderTop($("st-domains"), d.top_domains, true);
   renderTop($("st-top-blocked"), d.top_blocked, true);
   renderTop($("st-clients"), d.top_clients, false, true);
+  if ($("st-types")) renderTop($("st-types"), d.types, false);
   let note = "Top lists count whole hours. History is kept for " + span(d.keep) + ".";
   if (d.dropped) note += " " + fmt(d.dropped) + " queries were left out of the log since CoreDNS started, because its writer fell behind.";
   $("st-note").textContent = note;
@@ -1754,7 +1755,7 @@ function renderTop(tbody, rows, check, clients = false) {
       a.textContent = r.name;
       a.addEventListener("click", () => checkDomain(r.name));
       name.append(a);
-    } else {
+    } else if (clients) {
       const a = document.createElement("span");
       a.className = "link";
       a.textContent = r.alias || r.name;
@@ -1769,6 +1770,8 @@ function renderTop(tbody, rows, check, clients = false) {
         name.append(n);
         name.title += " " + r.note;
       }
+    } else {
+      name.textContent = r.name;
     }
     const n = document.createElement("td");
     n.className = "n";
