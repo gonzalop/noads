@@ -1,7 +1,5 @@
 .:53 {
     errors
-    reload 1m
-
     # Prometheus metrics on 127.0.0.1 (unauthenticated)
     prometheus 127.0.0.1:9153
 
@@ -13,8 +11,8 @@
     # noads ad-blocking with web UI on port 8053 and 14-day query log
     noads /var/lib/coredns/noads {
         reload 1m
-        ui 0.0.0.0:8053
-        querylog 14d
+        ui
+        querylog
     }
 
     # Upstream DNS: secure DNS-over-TLS (Cloudflare & Quad9 interleaved for failover)
