@@ -8,13 +8,19 @@
 -   **Wildcard Support**: Ability to block a domain and all its subdomains using `*.domain.com`.
 -   **CNAME Inspection**: A name whose answer has a CNAME pointing to a blocked domain is blocked too, which catches trackers hidden behind a CNAME on the site's own domain (`metrics.shop.com` → `shop.tracker.net`).
 -   **No Bypass**: Answers NXDOMAIN for `use-application-dns.net`, so Firefox does not turn on DNS-over-HTTPS by itself, and for `mask.icloud.com` and `mask-h2.icloud.com`, so Apple devices turn iCloud Private Relay off on this network. Either would send queries around `noads`. Add a name to `allow.domains` to let it through.
+-   **DNS Rebinding Protection**: Blocks external domains from resolving to private or loopback IP addresses (RFC 1918 / RFC 4193), active by default. Authoritative local records (`hosts`, `file`), local TLDs (`.lan`, `.local`, `.home.arpa`), and allowed domains are exempt.
+-   **SafeSearch & Restricted Mode**: Enforces strict SafeSearch and YouTube Restricted Mode network-wide for Google, Bing, DuckDuckGo, YouTube, and Yandex using CNAME flattening to Anycast VIPs.
+-   **Configurable Block Response Modes**: Respond to blocked queries with `0.0.0.0` / `::` (default), `NXDOMAIN`, or `NODATA`.
+-   **Local DNS Overrides**: Custom DNS host records in `custom.hosts`, editable directly from the web interface.
+-   **Temporary Domain Snooze**: Temporarily unblock a domain for 15 minutes with automatic expiration and active snooze banner.
 -   **Your Own Lists**: Named block lists ("Blocked domains", "Social Media", …) add blocks, and `allow.domains` exempts domains, even below a wildcard block. CoreDNS reads them directly, so edits apply without a rebuild.
--   **Sources**: The downloaded lists, each named list and the allowlist can each be paused, disabled, or scheduled to be active only at certain times (for example, a "Social Media" list from 21:00 to 07:00).
--   **Per-client lists**: Any source can apply only to some clients, or to everyone except some, by IP address or subnet (for example, a "Social Media" list only for the kids' tablets).
--   **Web Interface**: Optional local admin page to edit your lists, pause or turn off sources, rebuild and see recent blocks.
+-   **Sources**: The downloaded lists, each named list, `allow.domains`, and `custom.hosts` can each be paused, disabled, or scheduled to be active only at certain times (for example, a "Social Media" list from 21:00 to 07:00).
+-   **Per-client lists**: Any source can apply only to some clients, or to everyone except some, by IP address or subnet (for example, a "Social Media" list only for the kids' tablets). Client names are resolved via PTR reverse DNS and custom hosts.
+-   **Web Interface**: Local admin page to edit lists and local DNS, pause/snooze domains, toggle protections, manage blocklists, backup/restore configuration, and inspect query logs and stats.
 -   **Binary Format**: Supports loading a pre-compiled binary blocklist for near-instant startup.
--   **Query Log**: Optional log of every query on disk, with a Queries tab showing queries and blocks over time, top domains and top clients.
--   **Metrics**: Prometheus metrics for blocked requests.
+-   **Query Log & Analytics**: Optional query log on disk, with live 5s auto-refresh, CSV export, response time tracking in microseconds, query type breakdown, and feed effectiveness analytics.
+-   **Configuration Backup & Restore**: Download or upload a complete `.tar.gz` archive of all configuration, blocklists, and custom hosts.
+-   **Metrics**: Prometheus metrics for blocked requests and query log drop counts.
 -   **Weekly Rebuilds**: systemd units to rebuild the blocklist on a timer or on request.
 
 ## How it works
@@ -185,6 +191,9 @@ In your `Corefile`, configure the plugin as follows:
         ui [address]
         ttl <duration|seconds>
         querylog [keep]
+        safesearch
+        rebind_protect [off]
+        block_mode <zero|nxdomain|nodata>
     }
     # other plugins
 }
@@ -192,10 +201,13 @@ In your `Corefile`, configure the plugin as follows:
 
 -   `</path/to/blocklists>` is the directory containing your blocklist files. If not provided, it defaults to `/var/lib/coredns/noads`. If specified, it must be an absolute path.
 -   `log` is an optional parameter that enables verbose logging for blocked domains.
--   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The files are reloaded only if `baddomains.bin`, a named list (`lists/*.domains`), `allow.domains` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. Defaults to `1m`; `reload 0` turns it off, so the files are only loaded at startup.
+-   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The files are reloaded only if `baddomains.bin`, a named list (`lists/*.domains`), `allow.domains`, `custom.hosts` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. Defaults to `1m`; `reload 0` turns it off, so the files are only loaded at startup.
 -   `ui [address]` starts a web interface, by default on `127.0.0.1:8053`. See below.
 -   `ttl <duration|seconds>` is an optional parameter that specifies the TTL of blocked A and AAAA answers (e.g., `10`, `30s`, `1m`). Defaults to `10s`.
 -   `querylog [keep]` logs every query to `<dir>/querylog` and keeps it for `keep`: a duration such as `36h`, or days such as `30d`, at least `1h` (default `14d`). Logging starts on; the web interface can pause it or turn it off. See [Query log](#query-log).
+-   `safesearch` enables strict SafeSearch and YouTube Restricted Mode enforcement for major search engines and YouTube (default: off). Can also be toggled in the Web UI.
+-   `rebind_protect [off]` controls DNS rebinding protection against RFC 1918 / RFC 4193 private IP addresses from untrusted upstreams. On by default; specify `rebind_protect off` (or toggle in the Web UI) to disable.
+-   `block_mode <zero|nxdomain|nodata>` configures the response returned for blocked domains (default `zero`: `0.0.0.0` for A, `::` for AAAA). `nxdomain` returns standard `NXDOMAIN` (domain not found), while `nodata` returns `NOERROR` with an empty answer. Can also be changed in the Web UI.
 
 ### Query log
 
@@ -221,23 +233,28 @@ Besides the downloaded lists, CoreDNS reads your own lists from the blocklist di
 
 -   Named block lists, in `lists/<id>.domains`: domains to block. You can have several ("Blocked domains", "Social Media", "Games", …), created, renamed and deleted from the web interface; their names are kept in `sources.json`. The first one, "Blocked domains", is created automatically.
 -   `allow.domains`: domains never to block. An allowed domain wins over the downloaded lists and every named list; `*.example.com` allows `example.com` and all its subdomains, and an exact entry such as `cdn.example.com` is honored even if a list blocks `*.example.com`.
+-   `custom.hosts`: local custom DNS records and host overrides (`<ip> <domain> [aliases...]`, e.g. `192.168.1.10 nas.home printer.home`). Answered authoritatively before upstream resolution.
+-   **Temporary Snooze**: Any domain can be temporarily unblocked for 15 minutes (with active countdown banner and auto-expiration) from the web UI or via 1-click snooze buttons.
 
-Edits take effect at the next `reload` check, without a rebuild. Each source (the downloaded lists, every named list, `allow.domains`) can be paused, disabled, scheduled or limited to some clients from the web interface; all of it is saved in `sources.json`, so it survives restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored. Server blocks with the same directory share all of this, so a change made from the web interface applies to every one of them.
+Edits take effect at the next `reload` check, without a rebuild. Each source (the downloaded lists, every named list, `allow.domains`, `custom.hosts`) can be paused, disabled, scheduled or limited to some clients from the web interface; all of it is saved in `sources.json`, so it survives restarts and Corefile reloads. A pause that ended while CoreDNS was down is ignored. Server blocks with the same directory share all of this, so a change made from the web interface applies to every one of them.
 
 ### Web interface
 
 With `ui` set, CoreDNS serves a small admin page at `http://<address>/`, with a Config tab (`#config`), a Recently blocked tab (`#recent`) and a Queries tab (`#queries`). From it you can:
 
 -   see when the downloaded lists were built and loaded, and how the last build went (from `last-build.json`), in the Downloaded lists tab;
--   create, rename and delete named lists, and edit them and `allow.domains`; lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
+-   create, rename and delete named lists, and edit them, `allow.domains`, and `custom.hosts` (Local DNS); lines are checked with the builder's rules before saving, and a save is refused if someone else changed the file in the meantime;
+-   filter long lists in-editor using the domain filter search bar, or use **Sort & Deduplicate** to normalize and clean up list entries;
+-   configure **Protection** settings: toggle strict SafeSearch & YouTube Restricted Mode, toggle DNS Rebinding Protection, and select the Block response mode (`0.0.0.0` / `::`, `NXDOMAIN`, or `NODATA`);
+-   **Backup & Restore**: export or import a `.tar.gz` archive containing all configuration settings, blocklists, custom hosts, and passwords with one click;
 -   pause all blocking from the header, or each source on its own with its Pause menu: for 5 minutes to 4 hours, or until you resume it (this disables the source and survives restarts until resumed). Resume all brings back every paused source;
 -   schedule a source: give it time windows (days of the week, from and to, possibly across midnight) when it is active; outside them it is "scheduled off". Times use the clock and time zone of the machine running CoreDNS, which the page shows. Pausing a source wins over its schedule;
 -   limit a source to some clients: only these clients, or everyone except these. Each line is an IP address or a subnet (`192.168.1.40`, `192.168.1.0/24`, `fd00::/8`), optionally followed by `# note`. Clients are told apart by the address CoreDNS sees the query come from, so this does not work when queries reach CoreDNS through another forwarder (a router's DNS proxy, for example): point the clients at CoreDNS directly. A scoped allowlist only exempts its clients;
 -   add, remove, or turn off the downloaded lists, saved in `blocklists.json`. A curated list of popular suggested blocklists (ads, security/threat feeds, content filters) can be browsed and added with one click. Custom URLs can also be checked and added; before a list is added, CoreDNS downloads it once (http/https only, up to 50 MB, 30 s timeout, not from the CoreDNS machine itself or link-local addresses such as 169.254.169.254) and shows how many domains it has and which lines it would skip, so a broken URL or an HTML page is caught early. Changes apply at the next build;
 -   request a rebuild of the downloaded lists (by touching `rebuild.request`, so `noads-builder.path` must be running);
--   check whether a domain is blocked, optionally for a given client, by which source, and why a list that has it does not apply (paused, off, not for this client, or not reloaded yet). Without a client, the check is for a client that no client scope names;
--   with `querylog`, pause the query log or turn it off, choose clients not to log, delete its history, and see queries and blocks over the last hour, day, 7 or 30 days, and the top domains, blocked domains and clients (with the share of their queries that was blocked), in the Queries tab (`#queries`). Below them, search the query log by part of a domain, client and result, newest first; click a client to see only its queries, or a domain to check it. Clients show the note given to their address in a client list. A search reads at most about a second of log files per request and then offers to search further back; the last few seconds of queries show up once written (every 5 seconds);
--   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds. Repeats of the same domain from the same client, one after another and less than 5 minutes apart, fold into one row with a ×N count and every record type seen. Click a domain to check it for the client that asked, or copy it to paste into a list. Clear empties the list for everyone viewing it.
+-   check whether a domain is blocked, optionally for a given client, by which source, and why a list that has it does not apply (paused, off, not for this client, or not reloaded yet). Quickly add or remove domains from allow/block lists or snooze for 15m directly from the check dialog;
+-   with `querylog`, pause the query log or turn it off, choose clients not to log, delete its history, and see queries and blocks over the last hour, day, 7 or 30 days, average query response times (in microseconds), query type distributions (A, AAAA, HTTPS, etc.), feed effectiveness metrics (Top Block Sources), and top domains, blocked domains and clients (with the share of their queries that was blocked), in the Queries tab (`#queries`). Below them, search the query log by part of a domain, client and result, newest first; stream live updates with the **Live ●** auto-refresh button, or export filtered query logs to **CSV**;
+-   watch the last 200 blocked queries, kept only in memory and updated every 5 seconds. Repeats of the same domain from the same client, one after another and less than 5 minutes apart, fold into one row with a ×N count and every record type seen. One-click Allow, Block, Snooze (15m), and Copy actions are provided on every row. Clear empties the list for everyone viewing it.
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
 
