@@ -67,6 +67,15 @@ function setMsg(el, kind, text) {
   el.textContent = text || "";
 }
 
+function flashMsg(el, kind, text, ms = 4000) {
+  setMsg(el, kind, text);
+  if (kind === "ok") {
+    setTimeout(() => {
+      if (el.textContent === text) setMsg(el, "", "");
+    }, ms);
+  }
+}
+
 // --- status ---
 
 let lastStatus = null;
@@ -2091,7 +2100,7 @@ $("safesearch-toggle")?.addEventListener("click", async () => {
     const btn = $("safesearch-toggle");
     btn.textContent = next ? "Enabled" : "Disabled";
     btn.className = next ? "primary" : "";
-    setMsg($("safesearch-msg"), "ok", "SafeSearch is now " + (next ? "enabled" : "disabled") + ".");
+    flashMsg($("safesearch-msg"), "ok", "SafeSearch is now " + (next ? "enabled" : "disabled") + ".");
   } else {
     setMsg($("safesearch-msg"), "bad", "Failed to update SafeSearch: " + (data && data.error));
   }
@@ -2106,7 +2115,7 @@ $("rebind-toggle")?.addEventListener("click", async () => {
     const btn = $("rebind-toggle");
     btn.textContent = next ? "Enabled" : "Disabled";
     btn.className = next ? "primary" : "";
-    setMsg($("rebind-msg"), "ok", "DNS rebinding protection is now " + (next ? "enabled" : "disabled") + ".");
+    flashMsg($("rebind-msg"), "ok", "DNS rebinding protection is now " + (next ? "enabled" : "disabled") + ".");
   } else {
     setMsg($("rebind-msg"), "bad", "Failed to update rebinding protection: " + (data && data.error));
   }
@@ -2117,7 +2126,7 @@ $("block-mode-select")?.addEventListener("change", async () => {
   const { ok, data } = await api("POST", "/api/blockmode", { mode });
   if (ok) {
     if (lastStatus) lastStatus.block_mode = mode;
-    setMsg($("block-mode-msg"), "ok", "Block response mode set to " + mode + ".");
+    flashMsg($("block-mode-msg"), "ok", "Block response mode set to " + mode + ".");
   } else {
     setMsg($("block-mode-msg"), "bad", "Failed to update block mode: " + (data && data.error));
   }
