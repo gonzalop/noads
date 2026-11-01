@@ -1155,3 +1155,26 @@ func TestCustomHostsAPI(t *testing.T) {
 		t.Fatalf("PUT invalid: expected 422, got %d", w.Code)
 	}
 }
+
+func TestBlockModeAPI(t *testing.T) {
+	u, h := newTestUI(t)
+
+	w := do(h, http.MethodPost, "/api/blockmode", `{"mode":"nxdomain"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("POST /api/blockmode: %d %s", w.Code, w.Body)
+	}
+	if bm := u.na.reg().blockMode.Load(); bm == nil || *bm != "nxdomain" {
+		t.Fatalf("expected nxdomain, got %v", bm)
+	}
+
+	fresh := &NoAds{}
+	fresh.loadSettings(u.dir)
+	if bm := fresh.reg().blockMode.Load(); bm == nil || *bm != "nxdomain" {
+		t.Fatalf("expected nxdomain in sources.json, got %v", bm)
+	}
+
+	w = do(h, http.MethodPost, "/api/blockmode", `{"mode":"invalid"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid mode, got %d", w.Code)
+	}
+}

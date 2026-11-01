@@ -468,6 +468,20 @@ try {
         </div>
         <div id="rebind-msg" class="msg"></div>
       </div>
+      <div class="part" style="margin-top:16px">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div>
+            <h3 style="margin:0 0 4px">Block response mode</h3>
+            <p class="small muted" style="margin:0">How blocked domains are answered to clients.</p>
+          </div>
+          <select id="block-mode-select" style="margin-left:16px">
+            <option value="zero">0.0.0.0 / :: (Default)</option>
+            <option value="nxdomain">NXDOMAIN (Domain not found)</option>
+            <option value="nodata">NODATA (Empty response)</option>
+          </select>
+        </div>
+        <div id="block-mode-msg" class="msg"></div>
+      </div>
     </section>
   </div>
 

@@ -118,6 +118,7 @@ type sources struct {
 	safeSearch    atomic.Bool
 	rebindProtect atomic.Bool
 	custom        atomic.Pointer[customHosts]
+	blockMode     atomic.Pointer[string]
 }
 
 // registries holds the sources of each directory.
@@ -317,6 +318,8 @@ type settings struct {
 	SafeSearch bool `json:"safesearch,omitempty"`
 	// RebindProtect blocks external domains from resolving to private IP ranges.
 	RebindProtect bool `json:"rebind_protect,omitempty"`
+	// BlockMode configures response for blocked domains: "zero", "nxdomain", or "nodata".
+	BlockMode string `json:"block_mode,omitempty"`
 }
 
 type listInfo struct {
@@ -424,6 +427,10 @@ func (na *NoAds) loadSettings(dir string) {
 	na.reg().aliases.Store(al)
 	na.reg().safeSearch.Store(s.SafeSearch)
 	na.reg().rebindProtect.Store(s.RebindProtect)
+	if s.BlockMode != "" {
+		bm := s.BlockMode
+		na.reg().blockMode.Store(&bm)
+	}
 	_ = na.loadCustomHosts(dir)
 	if s.TempAllow != nil {
 		temp := make(map[string]time.Time)
@@ -553,6 +560,9 @@ func (na *NoAds) saveSettings(dir string) error {
 	}
 	cur.SafeSearch = na.reg().safeSearch.Load()
 	cur.RebindProtect = na.reg().rebindProtect.Load()
+	if bm := na.reg().blockMode.Load(); bm != nil && *bm != "" {
+		cur.BlockMode = *bm
+	}
 	if m := na.reg().tempAllow.Load(); m != nil && len(*m) > 0 {
 		now := time.Now()
 		cur.TempAllow = make(map[string]time.Time)

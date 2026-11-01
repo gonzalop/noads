@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -247,6 +248,15 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 			na.reg().safeSearch.Store(true)
 		case "rebind_protect", "rebindprotect":
 			na.reg().rebindProtect.Store(true)
+		case "block_mode", "blockmode":
+			if !c.NextArg() {
+				return c.ArgErr()
+			}
+			mode := strings.ToLower(c.Val())
+			if mode != "zero" && mode != "nxdomain" && mode != "nodata" && mode != "default" {
+				return c.Errf("invalid block_mode %q: must be zero, nxdomain, or nodata", mode)
+			}
+			na.reg().blockMode.Store(&mode)
 		default:
 			return c.Errf("unknown property '%s'", c.Val())
 		}

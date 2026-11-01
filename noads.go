@@ -177,16 +177,28 @@ func (na *NoAds) block(w dns.ResponseWriter, r *dns.Msg, by *source, via string)
 		}
 	}
 
+	mode := "zero"
+	if bm := na.reg().blockMode.Load(); bm != nil && *bm != "" {
+		mode = *bm
+	}
+
 	m := &dns.Msg{}
 	m.SetReply(r)
 	qc := r.Question[0].Qclass
 	qt := r.Question[0].Qtype
-	if qc == dns.ClassINET && (qt == dns.TypeAAAA || qt == dns.TypeA) {
-		m.Answer = []dns.RR{na.answer(name, qt)}
-	} else {
-		// No records (NODATA). Clients take it as a normal answer, while
-		// REFUSED can make them retry another resolver.
-		refusedRequests.WithLabelValues(dns.ClassToString[qc], dns.TypeToString[qt]).Inc()
+	switch mode {
+	case "nxdomain":
+		m.SetRcode(r, dns.RcodeNameError)
+	case "nodata":
+		// NOERROR with empty answer
+	default:
+		if qc == dns.ClassINET && (qt == dns.TypeAAAA || qt == dns.TypeA) {
+			m.Answer = []dns.RR{na.answer(name, qt)}
+		} else {
+			// No records (NODATA). Clients take it as a normal answer, while
+			// REFUSED can make them retry another resolver.
+			refusedRequests.WithLabelValues(dns.ClassToString[qc], dns.TypeToString[qt]).Inc()
+		}
 	}
 	w.WriteMsg(m)
 	return m.Rcode, nil

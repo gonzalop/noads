@@ -401,6 +401,9 @@ async function refreshStatus() {
     btn.textContent = data.rebind_protect ? "Enabled" : "Disabled";
     btn.className = data.rebind_protect ? "primary" : "";
   }
+  if ($("block-mode-select") && data.block_mode) {
+    $("block-mode-select").value = data.block_mode;
+  }
 
   const bl = data.blocklist;
   $("built").textContent = when(bl.built_at);
@@ -2106,6 +2109,17 @@ $("rebind-toggle")?.addEventListener("click", async () => {
     setMsg($("rebind-msg"), "ok", "DNS rebinding protection is now " + (next ? "enabled" : "disabled") + ".");
   } else {
     setMsg($("rebind-msg"), "bad", "Failed to update rebinding protection: " + (data && data.error));
+  }
+});
+
+$("block-mode-select")?.addEventListener("change", async () => {
+  const mode = $("block-mode-select").value;
+  const { ok, data } = await api("POST", "/api/blockmode", { mode });
+  if (ok) {
+    if (lastStatus) lastStatus.block_mode = mode;
+    setMsg($("block-mode-msg"), "ok", "Block response mode set to " + mode + ".");
+  } else {
+    setMsg($("block-mode-msg"), "bad", "Failed to update block mode: " + (data && data.error));
   }
 });
 

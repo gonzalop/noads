@@ -477,3 +477,38 @@ func TestServeDNSRebindProtection(t *testing.T) {
 		t.Fatalf("expected private IP to be filtered out, got %v", rec.Msg.Answer)
 	}
 }
+
+func TestServeDNSBlockModes(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("ads.example.com\n"), 0o644)
+	na := newTestNoAds(t, dir)
+	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+
+	req := &dns.Msg{}
+	req.SetQuestion("ads.example.com.", dns.TypeA)
+
+	rec := dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err := na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeSuccess {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if len(rec.Msg.Answer) != 1 || rec.Msg.Answer[0].(*dns.A).A.String() != "0.0.0.0" {
+		t.Fatalf("default block answer = %v, want 0.0.0.0", rec.Msg.Answer)
+	}
+
+	nx := "nxdomain"
+	na.reg().blockMode.Store(&nx)
+	rec = dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err = na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeNameError || len(rec.Msg.Answer) != 0 {
+		t.Fatalf("nxdomain block: code %d, answer %v", code, rec.Msg.Answer)
+	}
+
+	nd := "nodata"
+	na.reg().blockMode.Store(&nd)
+	rec = dnstest.NewRecorder(&test.ResponseWriter{})
+	code, err = na.ServeDNS(context.Background(), rec, req)
+	if err != nil || code != dns.RcodeSuccess || len(rec.Msg.Answer) != 0 {
+		t.Fatalf("nodata block: code %d, answer %v", code, rec.Msg.Answer)
+	}
+}

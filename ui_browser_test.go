@@ -235,6 +235,11 @@ func TestBrowserLoads(t *testing.T) {
     click("#rebind-toggle");
     await sleep(400);
     out.rebindToggled = text("#rebind-toggle") + "|" + text("#rebind-msg");
+    out.blockModeInit = document.getElementById("block-mode-select").value;
+    document.getElementById("block-mode-select").value = "nxdomain";
+    document.getElementById("block-mode-select").dispatchEvent(new Event("change"));
+    await sleep(400);
+    out.blockModeToggled = document.getElementById("block-mode-select").value + "|" + text("#block-mode-msg");
 `, "", 4*time.Second)
 	hn, _ := os.Hostname()
 	hn = strings.ToLower(hn)
@@ -259,6 +264,8 @@ func TestBrowserLoads(t *testing.T) {
 	want(t, out, "ssToggled", "Enabled|SafeSearch is now enabled.")
 	want(t, out, "rebindInit", "Disabled")
 	want(t, out, "rebindToggled", "Enabled|DNS rebinding protection is now enabled.")
+	want(t, out, "blockModeInit", "zero")
+	want(t, out, "blockModeToggled", "nxdomain|Block response mode set to nxdomain.")
 }
 
 func TestBrowserNamedLists(t *testing.T) {
