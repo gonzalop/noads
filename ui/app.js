@@ -1728,6 +1728,13 @@ function renderStats() {
   renderTop($("st-top-blocked"), d.top_blocked, true);
   renderTop($("st-clients"), d.top_clients, false, true);
   if ($("st-types")) renderTop($("st-types"), d.types, false);
+  if ($("st-sources")) {
+    const srcRows = (d.sources || []).map((r) => {
+      const src = srcById(lastStatus, r.name);
+      return { name: src ? src.name : (r.name === "lists" ? "Downloaded lists" : r.name), count: r.count };
+    });
+    renderTop($("st-sources"), srcRows, false);
+  }
   let note = "Top lists count whole hours. History is kept for " + span(d.keep) + ".";
   if (d.dropped) note += " " + fmt(d.dropped) + " queries were left out of the log since CoreDNS started, because its writer fell behind.";
   $("st-note").textContent = note;
