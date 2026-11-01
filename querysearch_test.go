@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,5 +187,18 @@ func TestUIQueries(t *testing.T) {
 	json.Unmarshal(do(h, "GET", "/api/queries?client=tablet&name=Q5.Example.", "").Body.Bytes(), &r)
 	if len(r.Entries) != 1 || r.Entries[0].Name != "q5.example" {
 		t.Errorf("search by alias name: %+v", r.Entries)
+	}
+
+	// Test CSV export format
+	w := do(h, "GET", "/api/queries?format=csv", "")
+	if w.Code != 200 {
+		t.Fatalf("queries CSV: got %d, want 200", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		t.Errorf("content-type = %q, want text/csv", ct)
+	}
+	csvBody := w.Body.String()
+	if !strings.Contains(csvBody, "Time,Domain,Type,Client") || !strings.Contains(csvBody, "q5.example") {
+		t.Errorf("unexpected CSV content: %q", csvBody)
 	}
 }

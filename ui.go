@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -1575,6 +1576,27 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 	for i := range res.Entries {
 		res.Entries[i].Note = notes[res.Entries[i].Client]
 		res.Entries[i].Alias = aliases[res.Entries[i].Client]
+	}
+	if p.Get("format") == "csv" {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"noads-queries-%s.csv\"", time.Now().Format("2006-01-02-150405")))
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"Time", "Domain", "Type", "Client", "Alias", "Result", "Source", "Via", "DurationMs"})
+		for _, e := range res.Entries {
+			_ = cw.Write([]string{
+				e.Time.Format(time.RFC3339Nano),
+				e.Name,
+				e.Type,
+				e.Client,
+				e.Alias,
+				e.Result,
+				e.Source,
+				e.Via,
+				strconv.FormatFloat(e.MS, 'f', 2, 64),
+			})
+		}
+		cw.Flush()
+		return
 	}
 	writeJSON(w, http.StatusOK, res)
 }

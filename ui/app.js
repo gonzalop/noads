@@ -2052,6 +2052,9 @@ function showClientLog(client) {
 $("log-form").addEventListener("submit", (e) => { e.preventDefault(); searchLog(); });
 $("log-result").addEventListener("change", () => searchLog());
 $("log-more").addEventListener("click", () => searchLog(true));
+$("log-export")?.addEventListener("click", () => {
+  window.location.href = "/api/queries?" + logQuery() + "&format=csv";
+});
 
 let logLiveInterval = null;
 let logTableHovered = false;
