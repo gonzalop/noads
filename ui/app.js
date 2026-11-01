@@ -402,16 +402,8 @@ async function refreshStatus() {
   renderSources(data);
   updateBlResults(data);
   renderTempAllows(data);
-  if ($("safesearch-toggle")) {
-    const btn = $("safesearch-toggle");
-    btn.textContent = data.safesearch ? "Enabled" : "Disabled";
-    btn.className = data.safesearch ? "primary" : "";
-  }
-  if ($("rebind-toggle")) {
-    const btn = $("rebind-toggle");
-    btn.textContent = data.rebind_protect ? "Enabled" : "Disabled";
-    btn.className = data.rebind_protect ? "primary" : "";
-  }
+  $("safesearch-toggle")?.setAttribute("aria-checked", String(!!data.safesearch));
+  $("rebind-toggle")?.setAttribute("aria-checked", String(!!data.rebind_protect));
   if ($("block-mode-select") && data.block_mode) {
     $("block-mode-select").value = data.block_mode;
   }
@@ -2185,14 +2177,11 @@ $("log-export")?.addEventListener("click", () => {
 });
 
 $("safesearch-toggle")?.addEventListener("click", async () => {
-  const current = $("safesearch-toggle").classList.contains("primary");
-  const next = !current;
+  const next = $("safesearch-toggle").getAttribute("aria-checked") !== "true";
   const { ok, data } = await api("POST", "/api/safesearch", { enabled: next });
   if (ok) {
     if (lastStatus) lastStatus.safesearch = next;
-    const btn = $("safesearch-toggle");
-    btn.textContent = next ? "Enabled" : "Disabled";
-    btn.className = next ? "primary" : "";
+    $("safesearch-toggle").setAttribute("aria-checked", String(next));
     flashMsg($("safesearch-msg"), "ok", "SafeSearch is now " + (next ? "enabled" : "disabled") + ".");
   } else {
     setMsg($("safesearch-msg"), "bad", "Failed to update SafeSearch: " + (data && data.error));
@@ -2200,14 +2189,11 @@ $("safesearch-toggle")?.addEventListener("click", async () => {
 });
 
 $("rebind-toggle")?.addEventListener("click", async () => {
-  const current = $("rebind-toggle").classList.contains("primary");
-  const next = !current;
+  const next = $("rebind-toggle").getAttribute("aria-checked") !== "true";
   const { ok, data } = await api("POST", "/api/rebind", { enabled: next });
   if (ok) {
     if (lastStatus) lastStatus.rebind_protect = next;
-    const btn = $("rebind-toggle");
-    btn.textContent = next ? "Enabled" : "Disabled";
-    btn.className = next ? "primary" : "";
+    $("rebind-toggle").setAttribute("aria-checked", String(next));
     flashMsg($("rebind-msg"), "ok", "DNS rebinding protection is now " + (next ? "enabled" : "disabled") + ".");
   } else {
     setMsg($("rebind-msg"), "bad", "Failed to update rebinding protection: " + (data && data.error));
@@ -2231,11 +2217,9 @@ let logTableHovered = false;
 function toggleLiveLog(enable) {
   const btn = $("log-live");
   if (!btn) return;
-  const on = enable !== undefined ? enable : btn.getAttribute("aria-pressed") !== "true";
-  btn.setAttribute("aria-pressed", String(on));
+  const on = enable !== undefined ? enable : btn.getAttribute("aria-checked") !== "true";
+  btn.setAttribute("aria-checked", String(on));
   if (on) {
-    btn.classList.add("primary");
-    btn.textContent = "Live ●";
     if (!logLiveInterval) {
       logLiveInterval = setInterval(() => {
         if (currentPage === "queries" && !logTableHovered && !document.hidden) {
@@ -2245,8 +2229,6 @@ function toggleLiveLog(enable) {
     }
     searchLog();
   } else {
-    btn.classList.remove("primary");
-    btn.textContent = "Live";
     if (logLiveInterval) {
       clearInterval(logLiveInterval);
       logLiveInterval = null;
