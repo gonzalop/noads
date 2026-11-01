@@ -17,7 +17,9 @@ func TestHostsLineDomains(t *testing.T) {
 		{"! adblock comment", nil},
 		{"example.com", []string{"example.com"}},
 		{"  *.example.com  ", []string{"*.example.com"}},
-		{"||ads.example.com^", []string{"ads.example.com"}},
+		{"||ads.example.com^", []string{"*.ads.example.com"}},
+		{"||ads.example.com", []string{"*.ads.example.com"}},
+		{"||*.ads.example.com^", []string{"*.ads.example.com"}},
 		{"0.0.0.0 a.com b.com", []string{"a.com", "b.com"}},
 		{"127.0.0.1 localhost", nil},
 		{"127.0.0.1 localhost localhost.localdomain local", nil},
@@ -46,8 +48,13 @@ func TestAddLines(t *testing.T) {
 	if err != nil || n != 3 || !reflect.DeepEqual(rejected, []string{"bad!name"}) {
 		t.Fatalf("got %d, %v, rejected %q", n, err, rejected)
 	}
-	if tr := b.Build(); !tr.Search("b.example") || !tr.Search("c.example") {
+	tr := b.Build()
+	if !tr.Search("b.example") || !tr.Search("c.example") {
 		t.Error("domains missing from the trie")
+	}
+	// An adblock rule covers subdomains too; a plain domain does not.
+	if !tr.Search("ads.c.example") || tr.Search("ads.b.example") {
+		t.Error("||c.example^ should cover its subdomains, and only it")
 	}
 	// Every reader of a list stops at the same line limit.
 	if _, err := AddLines(strings.NewReader(strings.Repeat("a", 70<<10)+"\n"), NewBuilder().Add, nil); err == nil {

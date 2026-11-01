@@ -26,7 +26,8 @@ var hostsBoilerplate = map[string]bool{
 
 // HostsLineDomains returns the domains named by one line of a blocklist.
 // It accepts hosts-file lines ("0.0.0.0 example.com"), bare domains and
-// adblock-style rules ("||example.com^"). Comments ("#", "!"), inline "#"
+// adblock-style rules ("||example.com^"). An adblock rule covers the domain
+// and its subdomains, so it comes back as "*.example.com". Comments ("#", "!"), inline "#"
 // comments, blank lines and the standard hosts-file entries ("127.0.0.1
 // localhost") yield nothing. The domains are not validated; Builder.Add
 // does that.
@@ -51,8 +52,13 @@ func HostsLineDomains(line string) []string {
 		domains = fields[:1]
 	}
 	for i, d := range domains {
-		d = strings.TrimPrefix(d, "||")
-		domains[i] = strings.TrimSuffix(d, "^")
+		if rest, ok := strings.CutPrefix(d, "||"); ok {
+			d = strings.TrimSuffix(rest, "^")
+			if !strings.HasPrefix(d, "*.") {
+				d = "*." + d
+			}
+		}
+		domains[i] = d
 	}
 	return domains
 }

@@ -64,7 +64,7 @@ The `noads` plugin reads its named lists and `allow.domains` itself (see [Your o
 
 If a list fails to download, the builder uses its cached copy from the last successful download and reports it as `stale`. If there is no cached copy, or a list cannot be parsed or has no valid domain at all (say, a web page served instead of the list), the builder exits with an error and leaves the existing output file untouched.
 
-Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` followed by one or more domains, or `||domain^`. Text after `#` is a comment, as are lines starting with `!`. Anything that is not a valid host name (only letters, digits, `-` and `_` in each label) is skipped.
+Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` followed by one or more domains, or `||domain^`, which like `*.domain` covers the domain and its subdomains. Text after `#` is a comment, as are lines starting with `!`. Anything that is not a valid host name (only letters, digits, `-` and `_` in each label) is skipped.
 
 ### Weekly rebuild with systemd
 
@@ -229,7 +229,7 @@ The Logging settings on the Queries tab can pause logging (5 minutes to 4 hours)
 
 ### Your own lists
 
-Besides the downloaded lists, CoreDNS reads your own lists from the blocklist directory. They take the same lines as a downloaded list: a domain, `*.example.com` for a domain and all its subdomains, hosts-file lines starting with `0.0.0.0` or `127.0.0.1` (several domains per line are fine), or `||example.com^`. Lines starting with `#` or `!` are comments. Hosts-file lines with any other address are rejected by the web UI and ignored otherwise.
+Besides the downloaded lists, CoreDNS reads your own lists from the blocklist directory. They take the same lines as a downloaded list: a domain, `*.example.com` for a domain and all its subdomains, hosts-file lines starting with `0.0.0.0` or `127.0.0.1` (several domains per line are fine), or `||example.com^` (the same as `*.example.com`). Lines starting with `#` or `!` are comments. Hosts-file lines with any other address are rejected by the web UI and ignored otherwise.
 
 -   Named block lists, in `lists/<id>.domains`: domains to block. You can have several ("Blocked domains", "Social Media", "Games", …), created, renamed and deleted from the web interface; their names are kept in `sources.json`. The first one, "Blocked domains", is created automatically.
 -   `allow.domains`: domains never to block. An allowed domain wins over the downloaded lists and every named list; `*.example.com` allows `example.com` and all its subdomains, and an exact entry such as `cdn.example.com` is honored even if a list blocks `*.example.com`.
