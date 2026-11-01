@@ -63,6 +63,7 @@ function clock(iso) {
 }
 
 function setMsg(el, kind, text) {
+  clearTimeout(el._clearTimer);
   el.className = "msg " + (kind || "");
   el.textContent = text || "";
 }
@@ -70,7 +71,7 @@ function setMsg(el, kind, text) {
 function flashMsg(el, kind, text, ms = 4000) {
   setMsg(el, kind, text);
   if (kind === "ok") {
-    setTimeout(() => {
+    el._clearTimer = setTimeout(() => {
       if (el.textContent === text) setMsg(el, "", "");
     }, ms);
   }
@@ -963,10 +964,7 @@ async function saveList(ed) {
     if (ed.area.value === sent) ed.area.value = data.content;
     markDirty(ed);
     const text = "Saved. " + reloadText(lastStatus, false);
-    setMsg(ed.msg, "ok", text);
-    // Clear the confirmation after a few seconds, unless it was replaced.
-    clearTimeout(ed.clearTimer);
-    ed.clearTimer = setTimeout(() => { if (ed.msg.textContent === text) setMsg(ed.msg, "", ""); }, 4000);
+    flashMsg(ed.msg, "ok", text);
     refreshStatus();
     return;
   }
@@ -1210,8 +1208,7 @@ async function saveBlocklists(rebuild) {
   renderBlocklists();
   const text = editedMeanwhile ? "Saved, but changes made during the save are not saved yet."
     : rebuild ? "Saved. Rebuild requested." : "Saved. Changes apply after a rebuild.";
-  setMsg(el, "ok", text);
-  setTimeout(() => { if (el.textContent === text) setMsg(el, "", ""); }, 4000);
+  flashMsg(el, "ok", text);
   refreshStatus();
 }
 
@@ -1655,7 +1652,6 @@ $("log-resume").addEventListener("click", () => setLogging({}));
 // --- logging settings ---
 
 let excludeDirty = false, aliasesDirty = false;
-let excludeTimer, aliasesTimer, deleteTimer;
 const excludeArea = $("log-exclude"), aliasesArea = $("log-aliases");
 
 function renderLogSettings(d) {
@@ -1667,7 +1663,6 @@ function renderLogSettings(d) {
 excludeArea.addEventListener("input", () => {
   excludeDirty = true;
   $("log-exclude-save").disabled = false;
-  clearTimeout(excludeTimer);
   setMsg($("log-exclude-msg"), "", "");
 });
 
@@ -1676,9 +1671,7 @@ $("log-exclude-save").addEventListener("click", async () => {
   if (!ok) return setMsg($("log-exclude-msg"), "bad", "Not saved: " + ((data && data.error) || "unknown error"));
   excludeDirty = false;
   $("log-exclude-save").disabled = true;
-  setMsg($("log-exclude-msg"), "ok", "Saved.");
-  clearTimeout(excludeTimer);
-  excludeTimer = setTimeout(() => { if ($("log-exclude-msg").textContent === "Saved.") setMsg($("log-exclude-msg"), "", ""); }, 4000);
+  flashMsg($("log-exclude-msg"), "ok", "Saved.");
   statsJSON = ""; // show the list as the server keeps it
   refreshStats();
 });
@@ -1686,7 +1679,6 @@ $("log-exclude-save").addEventListener("click", async () => {
 aliasesArea.addEventListener("input", () => {
   aliasesDirty = true;
   $("log-aliases-save").disabled = false;
-  clearTimeout(aliasesTimer);
   setMsg($("log-aliases-msg"), "", "");
 });
 
@@ -1695,16 +1687,13 @@ $("log-aliases-save").addEventListener("click", async () => {
   if (!ok) return setMsg($("log-aliases-msg"), "bad", "Not saved: " + ((data && data.error) || "unknown error"));
   aliasesDirty = false;
   $("log-aliases-save").disabled = true;
-  setMsg($("log-aliases-msg"), "ok", "Saved.");
-  clearTimeout(aliasesTimer);
-  aliasesTimer = setTimeout(() => { if ($("log-aliases-msg").textContent === "Saved.") setMsg($("log-aliases-msg"), "", ""); }, 4000);
+  flashMsg($("log-aliases-msg"), "ok", "Saved.");
   statsJSON = "";
   refreshStats();
   searchLog();
 });
 
 $("log-delete").addEventListener("click", () => {
-  clearTimeout(deleteTimer);
   setMsg($("log-delete-msg"), "", "");
   ask({
     title: "Delete the query history?",
@@ -1717,9 +1706,7 @@ $("log-delete").addEventListener("click", () => {
       refreshStats();
       searchLog();
       if (!ok) return "Failed: " + ((data && data.error) || "unknown error");
-      setMsg($("log-delete-msg"), "ok", "History deleted.");
-      clearTimeout(deleteTimer);
-      deleteTimer = setTimeout(() => { if ($("log-delete-msg").textContent === "History deleted.") setMsg($("log-delete-msg"), "", ""); }, 4000);
+      flashMsg($("log-delete-msg"), "ok", "History deleted.");
     },
   });
 });
