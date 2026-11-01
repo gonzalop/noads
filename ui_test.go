@@ -1128,3 +1128,30 @@ func TestRebindAPI(t *testing.T) {
 		t.Fatal("rebind still enabled")
 	}
 }
+
+func TestCustomHostsAPI(t *testing.T) {
+	u, h := newTestUI(t)
+
+	w := do(h, http.MethodGet, "/api/lists/custom", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /api/lists/custom: %d %s", w.Code, w.Body)
+	}
+	var res listResponse
+	json.NewDecoder(w.Body).Decode(&res)
+
+	w = do(h, http.MethodPut, "/api/lists/custom", fmt.Sprintf(`{"content":"192.168.1.1 router.lan\n","version":%q}`, res.Version))
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /api/lists/custom: %d %s", w.Code, w.Body)
+	}
+
+	rrs, exists := u.na.lookupCustom("router.lan.", dns.TypeA)
+	if !exists || len(rrs) != 1 {
+		t.Fatalf("expected custom record loaded, got exists=%v, len=%d", exists, len(rrs))
+	}
+
+	json.NewDecoder(w.Body).Decode(&res)
+	w = do(h, http.MethodPut, "/api/lists/custom", fmt.Sprintf(`{"content":"not-an-ip router.lan\n","version":%q}`, res.Version))
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("PUT invalid: expected 422, got %d", w.Code)
+	}
+}

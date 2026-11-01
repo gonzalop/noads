@@ -382,6 +382,21 @@ try {
       <div class="tabs" role="tablist">
         <button class="tab" role="tab" data-tab="blocklists">Downloaded lists<span class="dirty" hidden> •</span></button>
         <button class="tab" role="tab" data-tab="allow">Allowed domains<span class="dirty" hidden> •</span></button>
+        <button class="tab" role="tab" data-tab="custom">Local DNS<span class="dirty" hidden> •</span></button>
+      </div>
+      <div class="panel list" data-list="custom" role="tabpanel">
+        <p class="small muted" style="margin-top:0">Custom DNS records and local host overrides. Answered directly before forwarding to upstream.</p>
+        <details class="format"><summary class="small muted">Format</summary>
+          <p class="small muted">One entry per line: <code>192.168.1.1 router.lan router.local</code> or <code>fd00::1 gateway.home</code>.
+          Lines starting with <code>#</code> are comments.</p></details>
+        <input type="text" class="list-filter" placeholder="Find domain in list…" style="width:100%;margin-bottom:6px;font-size:13px;padding:4px 8px" spellcheck="false" autocomplete="off">
+        <textarea spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px">
+          <button class="primary" data-act="save" disabled>Save</button>
+          <button data-act="revert" disabled>Discard changes</button>
+          <button type="button" data-act="sort" title="Sort domains alphabetically and remove duplicates">Sort & Deduplicate</button>
+        </div>
+        <div class="msg"></div>
       </div>
       <div class="panel list" data-list="allow" role="tabpanel">
         <p class="small muted" style="margin-top:0">Never blocked, even if a list blocks them. <span class="reload-note"></span></p>

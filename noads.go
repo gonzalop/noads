@@ -92,6 +92,17 @@ func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, cl
 		w.WriteMsg(m)
 		return dns.RcodeNameError, nil
 	}
+	if rrs, exists := na.lookupCustom(name, r.Question[0].Qtype); exists {
+		if qw != nil {
+			qw.result = resForwarded
+		}
+		m := &dns.Msg{}
+		m.SetReply(r)
+		m.Authoritative = true
+		m.Answer = rrs
+		w.WriteMsg(m)
+		return dns.RcodeSuccess, nil
+	}
 	if by := na.blockedBy(name, client); by != nil {
 		return na.block(w, r, by, "")
 	}

@@ -847,6 +847,7 @@ function makeEditor(panel, id) {
 }
 
 makeEditor(document.querySelector('.panel[data-list="allow"]'), "allow");
+makeEditor(document.querySelector('.panel[data-list="custom"]'), "custom");
 
 // syncEditors adds a tab and editor for each named list after the fixed
 // tabs, in the order of the Sources rows, renames tabs and removes those
@@ -873,7 +874,7 @@ function syncEditors(s) {
     tab.querySelector(".tab-name").textContent = src.name;
   }
   for (const id of Object.keys(editors)) {
-    if (id === "allow" || named.some((x) => x.id === id)) continue;
+    if (id === "allow" || id === "custom" || named.some((x) => x.id === id)) continue;
     const wasShown = !editors[id].panel.hidden;
     document.querySelector('.tab[data-tab="' + id + '"]').remove();
     editors[id].panel.remove();

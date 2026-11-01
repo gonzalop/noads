@@ -245,7 +245,7 @@ func TestBrowserLoads(t *testing.T) {
 	want(t, out, "groups", "source,source,group,source")
 	want(t, out, "tab", "blocklists")
 	want(t, out, "panel", "blocklists")
-	if out["tabOrder"] != "blocklists,allow,blocked" {
+	if out["tabOrder"] != "blocklists,allow,custom,blocked" {
 		t.Errorf("tab order = %q, want the order of the Sources rows", out["tabOrder"])
 	}
 	want(t, out, "page", "config")
@@ -335,7 +335,7 @@ func TestBrowserNamedLists(t *testing.T) {
 	want(t, out, "checkPaused", "has it, but it is paused")
 	want(t, out, "renameOpen", "true")
 	want(t, out, "renameTaken", "already a list called")
-	want(t, out, "tabsAfterRename", "Downloaded lists,Allowed domains,Blocked domains,Social")
+	want(t, out, "tabsAfterRename", "Downloaded lists,Allowed domains,Local DNS,Blocked domains,Social")
 	want(t, out, "deleteText", "Delete the list “Social”", "1 entry")
 	want(t, out, "deleteFocus", "ask-cancel")
 	want(t, out, "rowsAfterDelete", "Downloaded lists,Allowed domains,Blocked domains")

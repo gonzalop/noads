@@ -117,6 +117,7 @@ type sources struct {
 	tempAllow     atomic.Pointer[map[string]time.Time]
 	safeSearch    atomic.Bool
 	rebindProtect atomic.Bool
+	custom        atomic.Pointer[customHosts]
 }
 
 // registries holds the sources of each directory.
@@ -423,6 +424,7 @@ func (na *NoAds) loadSettings(dir string) {
 	na.reg().aliases.Store(al)
 	na.reg().safeSearch.Store(s.SafeSearch)
 	na.reg().rebindProtect.Store(s.RebindProtect)
+	_ = na.loadCustomHosts(dir)
 	if s.TempAllow != nil {
 		temp := make(map[string]time.Time)
 		for k, v := range s.TempAllow {

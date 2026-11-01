@@ -723,7 +723,11 @@ func version(content string) string {
 // listFile returns the file, relative to the blocklist directory, of the
 // editable list named in the URL: "allow" or a named list's id.
 func (u *webUI) listFile(w http.ResponseWriter, r *http.Request) (string, bool) {
-	s := u.na.reg().get(r.PathValue("list"))
+	name := r.PathValue("list")
+	if name == "custom" {
+		return customHostsFile, true
+	}
+	s := u.na.reg().get(name)
 	if s == nil || s.kind == kindDownloaded {
 		writeError(w, http.StatusNotFound, "unknown list")
 		return "", false
@@ -763,7 +767,12 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "file too large")
 		return
 	}
-	if errs := validateList(content); len(errs) > 0 {
+	if file == customHostsFile {
+		if errs := validateCustomHosts(content); len(errs) > 0 {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "some lines are not valid", "lines": errs})
+			return
+		}
+	} else if errs := validateList(content); len(errs) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "some lines are not valid", "lines": errs})
 		return
 	}
@@ -793,6 +802,9 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 	if err := writeFileAtomic(path, []byte(content)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if file == customHostsFile {
+		_ = u.na.loadCustomHosts(u.dir)
 	}
 	writeJSON(w, http.StatusOK, listResponse{Content: content, Version: version(content)})
 }
@@ -1663,6 +1675,7 @@ type backupData struct {
 	Sources    json.RawMessage   `json:"sources,omitempty"`
 	Blocklists json.RawMessage   `json:"blocklists,omitempty"`
 	Allow      string            `json:"allow,omitempty"`
+	Custom     string            `json:"custom,omitempty"`
 	Lists      map[string]string `json:"lists,omitempty"`
 }
 
@@ -1696,6 +1709,9 @@ func (u *webUI) handleGetBackup(w http.ResponseWriter, r *http.Request) {
 	if data, err := os.ReadFile(filepath.Join(u.dir, allowFile)); err == nil {
 		b.Allow = string(data)
 	}
+	if data, err := os.ReadFile(filepath.Join(u.dir, customHostsFile)); err == nil {
+		b.Custom = string(data)
+	}
 	for _, s := range u.na.reg().all() {
 		if s.kind == kindList {
 			if data, err := os.ReadFile(listPath(u.dir, s)); err == nil {
@@ -1721,6 +1737,12 @@ func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if b.Custom != "" {
+		if errs := validateCustomHosts(b.Custom); len(errs) > 0 {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "custom hosts contains invalid lines"})
+			return
+		}
+	}
 	for id, content := range b.Lists {
 		if !isSafeListID(id) {
 			writeError(w, http.StatusBadRequest, "invalid list id: "+id)
@@ -1739,6 +1761,13 @@ func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+	}
+	if b.Custom != "" {
+		if err := writeFileAtomic(filepath.Join(u.dir, customHostsFile), []byte(b.Custom)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_ = u.na.loadCustomHosts(u.dir)
 	}
 	if len(b.Lists) > 0 {
 		os.MkdirAll(filepath.Join(u.dir, listsDir), 0755)
