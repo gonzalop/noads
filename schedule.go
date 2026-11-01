@@ -157,6 +157,24 @@ func (na *NoAds) updateSchedules(t time.Time) {
 			log.Infof("Source %q is now scheduled %s", s.Name(), state)
 		}
 	}
+	if m := na.reg().tempAllow.Load(); m != nil && len(*m) > 0 {
+		hasExpired := false
+		for _, v := range *m {
+			if !t.Before(v) {
+				hasExpired = true
+				break
+			}
+		}
+		if hasExpired {
+			fresh := make(map[string]time.Time)
+			for k, v := range *m {
+				if t.Before(v) {
+					fresh[k] = v
+				}
+			}
+			na.reg().tempAllow.Store(&fresh)
+		}
+	}
 }
 
 // runSchedules updates schedules at the start of every minute until quit

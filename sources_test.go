@@ -345,3 +345,43 @@ func TestSourcesSharedAcrossInstances(t *testing.T) {
 		t.Error("different directories share sources")
 	}
 }
+
+func TestTempAllow(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+	writeList(t, dir, na.reg().get(firstListID), "tracker.example\n")
+	if !na.loadUserLists(dir) {
+		t.Fatal("loadUserLists failed")
+	}
+	if !na.isBlocked("tracker.example.") {
+		t.Fatal("tracker.example. should be blocked")
+	}
+
+	// 1. Temporarily allow for 10 minutes.
+	if err := na.setTempAllow(dir, "tracker.example", time.Now().Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if na.isBlocked("tracker.example.") {
+		t.Error("tracker.example. is blocked despite temporary allow")
+	}
+	if na.isBlocked("sub.tracker.example.") {
+		t.Error("sub.tracker.example. is blocked despite parent temporary allow")
+	}
+
+	// 2. Settings saved and restored.
+	fresh := newTestNoAds(t, dir)
+	if !fresh.loadUserLists(dir) {
+		t.Fatal("loadUserLists failed on fresh")
+	}
+	if fresh.isBlocked("tracker.example.") {
+		t.Error("tracker.example. is blocked on restored instance")
+	}
+
+	// 3. Remove temp allow.
+	if err := na.setTempAllow(dir, "tracker.example", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if !na.isBlocked("tracker.example.") {
+		t.Error("tracker.example. is not blocked after removing temporary allow")
+	}
+}

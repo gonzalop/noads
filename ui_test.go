@@ -219,6 +219,29 @@ func TestUIAppendList(t *testing.T) {
 	}
 }
 
+func TestUITempAllow(t *testing.T) {
+	_, h := newTestUI(t)
+	// Snooze ads.example.com for 15 minutes.
+	w := do(h, http.MethodPost, "/api/tempallow", `{"domain":"ads.example.com","minutes":15}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("tempallow: got %d %s, want 200", w.Code, w.Body)
+	}
+	st := decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
+	if len(st.TempAllow) != 1 || st.TempAllow["ads.example.com"].IsZero() {
+		t.Errorf("status temp_allow = %+v, want ads.example.com entry", st.TempAllow)
+	}
+
+	// Remove snooze.
+	w = do(h, http.MethodPost, "/api/tempallow", `{"domain":"ads.example.com","minutes":0}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("remove tempallow: got %d %s", w.Code, w.Body)
+	}
+	st = decode[statusResponse](t, do(h, http.MethodGet, "/api/status", ""))
+	if len(st.TempAllow) != 0 {
+		t.Errorf("expected empty temp_allow after removal, got %+v", st.TempAllow)
+	}
+}
+
 func TestUIPause(t *testing.T) {
 	u, h := newTestUI(t)
 	query := func() int {

@@ -495,6 +495,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("PUT /api/sources/{source}/schedule", u.requireAuth(u.handleSchedule))
 	mux.HandleFunc("PUT /api/sources/{source}/clients", u.requireAuth(u.handleClients))
 	mux.HandleFunc("GET /api/check", u.requireAuth(u.handleCheck))
+	mux.HandleFunc("POST /api/tempallow", u.requireAuth(u.handleTempAllow))
 	mux.HandleFunc("GET /api/recent", u.requireAuth(u.handleRecent))
 	mux.HandleFunc("POST /api/recent/clear", u.requireAuth(u.handleClearRecent))
 	mux.HandleFunc("GET /api/stats", u.requireAuth(u.handleStats))
@@ -606,12 +607,13 @@ type statusResponse struct {
 	Hostname string `json:"hostname,omitempty"`
 	// Sources lists the downloaded lists, the named lists and the
 	// allowlist, in that order.
-	Sources            []sourceInfo    `json:"sources"`
-	Blocklist          blocklistInfo   `json:"blocklist"`
-	Reload             *reloadInfo     `json:"reload,omitempty"`
-	LastBuild          json.RawMessage `json:"last_build,omitempty"`
-	RebuildRequestedAt *time.Time      `json:"rebuild_requested_at,omitempty"`
-	TotalBlocked       int64           `json:"total_blocked"`
+	Sources            []sourceInfo         `json:"sources"`
+	Blocklist          blocklistInfo        `json:"blocklist"`
+	Reload             *reloadInfo          `json:"reload,omitempty"`
+	LastBuild          json.RawMessage      `json:"last_build,omitempty"`
+	RebuildRequestedAt *time.Time           `json:"rebuild_requested_at,omitempty"`
+	TotalBlocked       int64                `json:"total_blocked"`
+	TempAllow          map[string]time.Time `json:"temp_allow,omitempty"`
 }
 
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -624,6 +626,15 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if ts := u.na.reg().loadedAt.Load(); ts != 0 {
 		t := time.Unix(ts, 0).UTC()
 		resp.Blocklist.LoadedAt = &t
+	}
+	if m := u.na.reg().tempAllow.Load(); m != nil && len(*m) > 0 {
+		now := time.Now()
+		resp.TempAllow = make(map[string]time.Time)
+		for k, v := range *m {
+			if v.After(now) {
+				resp.TempAllow[k] = v.UTC()
+			}
+		}
 	}
 	if tr := u.na.reg().downloaded.tr.Load(); tr != nil {
 		resp.Blocklist.Nodes = len(tr.Nodes)
@@ -954,6 +965,39 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 	// The pause applies even if saving fails; it is then lost on restart.
 	if err := u.na.saveSettings(u.dir); err != nil {
 		writeError(w, http.StatusInternalServerError, "applied, but not saved: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (u *webUI) handleTempAllow(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domain  string `json:"domain"`
+		Minutes int    `json:"minutes"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	domain := strings.TrimSpace(req.Domain)
+	if domain == "" {
+		writeError(w, http.StatusBadRequest, "empty domain")
+		return
+	}
+	if req.Minutes > 24*60 {
+		writeError(w, http.StatusBadRequest, "minutes too large")
+		return
+	}
+	var until time.Time
+	if req.Minutes > 0 {
+		until = time.Now().Add(time.Duration(req.Minutes) * time.Minute)
+	}
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if err := u.na.setTempAllow(u.dir, domain, until); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

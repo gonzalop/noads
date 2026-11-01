@@ -114,6 +114,7 @@ type sources struct {
 	loadedAt     atomic.Int64 // unix time of the last load
 	totalBlocked atomic.Int64 // requests blocked across all sources
 	aliases      atomic.Pointer[clientAliases]
+	tempAllow    atomic.Pointer[map[string]time.Time]
 }
 
 // registries holds the sources of each directory.
@@ -201,9 +202,32 @@ func (na *NoAds) blockedBy(name string, client netip.Addr) *source {
 // name. An allowed name is never blocked, not even through its CNAME chain.
 func (na *NoAds) allowed(name string, client netip.Addr) bool {
 	na.reg().init()
+	if na.reg().isTempAllowed(name) {
+		return true
+	}
 	a := na.reg().allow
 	tr := a.tr.Load()
 	return tr != nil && a.active() && a.appliesTo(client) && tr.Search(name)
+}
+
+func (s *sources) isTempAllowed(name string) bool {
+	m := s.tempAllow.Load()
+	if m == nil || len(*m) == 0 {
+		return false
+	}
+	now := time.Now()
+	n := strings.ToLower(strings.TrimSuffix(name, "."))
+	for d := n; d != ""; {
+		if until, ok := (*m)[d]; ok && now.Before(until) {
+			return true
+		}
+		if idx := strings.IndexByte(d, '.'); idx >= 0 {
+			d = d[idx+1:]
+		} else {
+			break
+		}
+	}
+	return false
 }
 
 // listRel returns the file of a named list or of the allowlist, relative
@@ -284,6 +308,8 @@ type settings struct {
 	// ClientAliases are the friendly names for client IP addresses, as
 	// lines of "IP name".
 	ClientAliases []string `json:"client_aliases,omitempty"`
+	// TempAllow maps a domain to when its temporary unblock ends.
+	TempAllow map[string]time.Time `json:"temp_allow,omitempty"`
 }
 
 type listInfo struct {
@@ -389,6 +415,15 @@ func (na *NoAds) loadSettings(dir string) {
 		}
 	}
 	na.reg().aliases.Store(al)
+	if s.TempAllow != nil {
+		temp := make(map[string]time.Time)
+		for k, v := range s.TempAllow {
+			if v.After(now) {
+				temp[strings.ToLower(strings.TrimSuffix(k, "."))] = v
+			}
+		}
+		na.reg().tempAllow.Store(&temp)
+	}
 
 	if migrate {
 		if err := na.saveSettings(dir); err != nil {
@@ -506,11 +541,47 @@ func (na *NoAds) saveSettings(dir string) error {
 	if al := na.reg().aliases.Load(); al != nil {
 		cur.ClientAliases = al.lines
 	}
+	if m := na.reg().tempAllow.Load(); m != nil && len(*m) > 0 {
+		now := time.Now()
+		cur.TempAllow = make(map[string]time.Time)
+		for k, v := range *m {
+			if v.After(now) {
+				cur.TempAllow[k] = v.UTC()
+			}
+		}
+	}
 	data, err := json.MarshalIndent(cur, "", "  ")
 	if err != nil {
 		return err
 	}
 	return writeFileAtomic(filepath.Join(dir, settingsFile), append(data, '\n'))
+}
+
+// setTempAllow temporarily unblocks domain until the given time, or removes
+// the temporary unblock if until is in the past.
+func (na *NoAds) setTempAllow(dir, domain string, until time.Time) error {
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if domain == "" {
+		return errors.New("empty domain")
+	}
+	reg := na.reg()
+	old := reg.tempAllow.Load()
+	m := make(map[string]time.Time)
+	now := time.Now()
+	if old != nil {
+		for k, v := range *old {
+			if v.After(now) {
+				m[k] = v
+			}
+		}
+	}
+	if until.After(now) {
+		m[domain] = until
+	} else {
+		delete(m, domain)
+	}
+	reg.tempAllow.Store(&m)
+	return na.saveSettings(dir)
 }
 
 const maxListName = 60

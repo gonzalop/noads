@@ -390,6 +390,7 @@ async function refreshStatus() {
   if (data.hostname) setHost(data.hostname);
   renderSources(data);
   updateBlResults(data);
+  renderTempAllows(data);
 
   const bl = data.blocklist;
   $("built").textContent = when(bl.built_at);
@@ -665,6 +666,25 @@ $("check-form").addEventListener("submit", async (ev) => {
         alert("Could not allow: " + (data && data.error || "error"));
       }
     });
+
+    const snoozeBtn = document.createElement("button");
+    snoozeBtn.style.padding = "4px 10px";
+    snoozeBtn.style.fontSize = "13px";
+    snoozeBtn.style.marginLeft = "8px";
+    snoozeBtn.textContent = "Snooze 15m";
+    snoozeBtn.title = "Unblock temporarily for 15 minutes";
+    snoozeBtn.addEventListener("click", async () => {
+      snoozeBtn.disabled = true;
+      const { ok, data } = await api("POST", "/api/tempallow", { domain: r.domain, minutes: 15 });
+      if (ok) {
+        snoozeBtn.textContent = "Snoozed 15m!";
+        setTimeout(() => $("check-form").requestSubmit(), 800);
+      } else {
+        snoozeBtn.disabled = false;
+        alert("Could not snooze: " + (data && data.error || "error"));
+      }
+    });
+    actDiv.append(snoozeBtn);
   } else {
     quickBtn.textContent = "Block domain";
     quickBtn.addEventListener("click", async () => {
@@ -959,6 +979,46 @@ function updateBlResults(s) {
     }
     cell.title = title;
     cell.className = "hide-sm small result " + cls;
+  }
+}
+
+function renderTempAllows(data) {
+  const el = $("temp-allow-banner");
+  if (!el) return;
+  const entries = data && data.temp_allow ? Object.entries(data.temp_allow) : [];
+  if (entries.length === 0) {
+    el.hidden = true;
+    el.replaceChildren();
+    return;
+  }
+  el.hidden = false;
+  el.replaceChildren();
+  const title = document.createElement("b");
+  title.textContent = "Temporarily unblocked: ";
+  el.append(title);
+  const now = Date.now();
+  for (const [dom, untilStr] of entries) {
+    const until = new Date(untilStr).getTime();
+    const mins = Math.max(1, Math.round((until - now) / 60000));
+    const span = document.createElement("span");
+    span.style.display = "inline-flex";
+    span.style.alignItems = "center";
+    span.style.gap = "4px";
+    span.style.marginRight = "12px";
+    span.textContent = dom + " (" + mins + "m left)";
+    const rm = document.createElement("button");
+    rm.style.padding = "1px 6px";
+    rm.style.fontSize = "11px";
+    rm.textContent = "✕";
+    rm.title = "Resume blocking " + dom;
+    rm.setAttribute("aria-label", "Resume blocking " + dom);
+    rm.addEventListener("click", async () => {
+      rm.disabled = true;
+      await api("POST", "/api/tempallow", { domain: dom, minutes: 0 });
+      refreshStatus();
+    });
+    span.append(rm);
+    el.append(span);
   }
 }
 
