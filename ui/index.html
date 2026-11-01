@@ -483,6 +483,31 @@ try {
         <div id="block-mode-msg" class="msg"></div>
       </div>
     </section>
+
+    <section id="log-config" hidden>
+      <h2>Query log</h2>
+      <div class="part">
+        <h3>Don't log these clients</h3>
+        <p class="small muted">Their queries are neither recorded nor counted, for example a guest's phone. One IP address or subnet per line, optionally followed by # and a note.
+          They are left out of Recently blocked too. What they asked before stays in the history.</p>
+        <textarea id="log-exclude" spellcheck="false" aria-label="Clients not to log" placeholder="192.168.1.50 # guest phone&#10;192.168.2.0/24"></textarea>
+        <div class="row" style="margin-top:8px"><button class="primary" id="log-exclude-save" disabled>Save</button></div>
+        <div id="log-exclude-msg" class="msg"></div>
+      </div>
+      <div class="part">
+        <h3>Client aliases</h3>
+        <p class="small muted">Friendly names replace IP addresses in query reports and recently blocked queries; hover to see the IP. One IP address and name per line.</p>
+        <textarea id="log-aliases" spellcheck="false" aria-label="Client aliases" placeholder="192.168.1.10 Living room TV&#10;192.168.1.50 # guest phone"></textarea>
+        <div class="row" style="margin-top:8px"><button class="primary" id="log-aliases-save" disabled>Save</button></div>
+        <div id="log-aliases-msg" class="msg"></div>
+      </div>
+      <div class="part">
+        <h3>Delete history</h3>
+        <p class="small muted">Deletes every logged query, the counts behind the charts and the Recently blocked list. Logging goes on.</p>
+        <button class="danger" id="log-delete">Delete history…</button>
+        <div id="log-delete-msg" class="msg"></div>
+      </div>
+    </section>
   </div>
 
   <div class="page" data-page="recent">
@@ -555,7 +580,7 @@ try {
     </section>
 
     <section id="log-settings" hidden>
-      <h2>Logging settings</h2>
+      <h2>Logging</h2>
       <div class="part">
         <h3>Pause logging</h3>
         <p class="small muted">Stops recording and counting queries for a while, which leaves a gap in the chart.</p>
@@ -567,27 +592,6 @@ try {
           <button id="log-resume" hidden>Resume logging</button>
         </div>
         <div id="log-switch-msg" class="msg"></div>
-      </div>
-      <div class="part">
-        <h3>Don't log these clients</h3>
-        <p class="small muted">Their queries are neither recorded nor counted, for example a guest's phone. One IP address or subnet per line, optionally followed by # and a note.
-          They are left out of Recently blocked too. What they asked before stays in the history.</p>
-        <textarea id="log-exclude" spellcheck="false" aria-label="Clients not to log" placeholder="192.168.1.50 # guest phone&#10;192.168.2.0/24"></textarea>
-        <div class="row" style="margin-top:8px"><button class="primary" id="log-exclude-save" disabled>Save</button></div>
-        <div id="log-exclude-msg" class="msg"></div>
-      </div>
-      <div class="part">
-        <h3>Client aliases</h3>
-        <p class="small muted">Friendly names replace IP addresses in query reports and recently blocked queries; hover to see the IP. One IP address and name per line.</p>
-        <textarea id="log-aliases" spellcheck="false" aria-label="Client aliases" placeholder="192.168.1.10 Living room TV&#10;192.168.1.50 # guest phone"></textarea>
-        <div class="row" style="margin-top:8px"><button class="primary" id="log-aliases-save" disabled>Save</button></div>
-        <div id="log-aliases-msg" class="msg"></div>
-      </div>
-      <div class="part">
-        <h3>Delete history</h3>
-        <p class="small muted">Deletes every logged query, the counts behind the charts and the Recently blocked list. Logging goes on.</p>
-        <button class="danger" id="log-delete">Delete history…</button>
-        <div id="log-delete-msg" class="msg"></div>
       </div>
     </section>
   </div>

@@ -1150,12 +1150,12 @@ func TestBrowserQueryLogSwitchNotSaved(t *testing.T) {
 
 func TestBrowserQueryLogSettings(t *testing.T) {
 	e := newBrowserEnv(t, nil)
-	out := e.run(`out.hidden = visible("#log-settings");`, "#queries", 3*time.Second)
+	out := e.run(`out.hidden = visible("#log-config");`, "#config", 3*time.Second)
 	want(t, out, "hidden", "false")
 
 	e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6)
 	out = e.run(`
-    out.shown = visible("#log-settings") + "|" + document.getElementById("log-exclude-save").disabled + "|" + document.getElementById("log-aliases-save").disabled;
+    out.shown = visible("#log-config") + "|" + document.getElementById("log-exclude-save").disabled + "|" + document.getElementById("log-aliases-save").disabled;
     const area = document.getElementById("log-exclude");
     area.value = "nope";
     area.dispatchEvent(new Event("input"));
@@ -1179,7 +1179,7 @@ func TestBrowserQueryLogSettings(t *testing.T) {
     document.getElementById("ask-form").requestSubmit();
     await sleep(500);
     out.deleted = text("#log-delete-msg") + "|" + $$("#log-rows td.name").length + "|" + text("#st-total") + "|" + document.getElementById("ask-dialog").open;
-`, "#queries", 5*time.Second)
+`, "#config", 5*time.Second)
 	want(t, out, "shown", "true|true|true")
 	want(t, out, "bad", "Not saved:", "not an IP address")
 	want(t, out, "saved", "Saved.|192.168.1.2 # phone|true")

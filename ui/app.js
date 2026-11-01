@@ -1641,7 +1641,7 @@ function renderLogSwitch(d) {
   $("log-resume").hidden = !stopped;
   const state = $("log-state");
   state.hidden = !stopped;
-  const tail = " Queries meanwhile are not recorded or counted. Resume it in Logging settings below.";
+  const tail = " Queries meanwhile are not recorded or counted. Resume it in Logging below.";
   if (d.off) state.textContent = "Logging is off until you resume it." + tail;
   else if (d.paused_until) state.textContent = "Logging is paused until " + clock(d.paused_until) + "." + tail;
 }
@@ -1664,8 +1664,11 @@ $("log-resume").addEventListener("click", () => setLogging({}));
 let excludeDirty = false, aliasesDirty = false;
 const excludeArea = $("log-exclude"), aliasesArea = $("log-aliases");
 
+// The pause stays on Queries, by the log; the rest is on Config. Both come
+// with the stats, which Config loads too.
 function renderLogSettings(d) {
   $("log-settings").hidden = !d.enabled;
+  $("log-config").hidden = !d.enabled;
   if (!excludeDirty) excludeArea.value = (d.exclude || []).join("\n");
   if (!aliasesDirty) aliasesArea.value = (d.aliases || []).join("\n");
 }
@@ -2292,6 +2295,7 @@ function showPage(name) {
     refreshStats();
     if (!logState.loaded) searchLog();
   }
+  if (name === "config" && appStarted) refreshStats(); // for the Query log settings
   try { localStorage.setItem("noads-page", name); } catch (e) { /* storage unavailable */ }
 }
 
@@ -2410,6 +2414,7 @@ function startApp() {
     refreshStats();
     if (!logState.loaded) searchLog();
   }
+  if (currentPage === "config") refreshStats(); // for the Query log settings
   if (!appStarted) {
     appStarted = true;
     setInterval(tick, 5000);
