@@ -164,6 +164,61 @@ func TestUIExtraValidation(t *testing.T) {
 	}
 }
 
+func TestUIAppendList(t *testing.T) {
+	u, h := newTestUI(t)
+	// 1. Append valid domain to blocked list.
+	w := do(h, http.MethodPost, "/api/lists/blocked/append", `{"domain":"ads.example.com."}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("append to blocked: got %d %s, want 200", w.Code, w.Body)
+	}
+	resp := decode[struct {
+		Ok             bool `json:"ok"`
+		AlreadyPresent bool `json:"already_present"`
+	}](t, w)
+	if !resp.Ok || resp.AlreadyPresent {
+		t.Errorf("got %+v, want ok=true, already_present=false", resp)
+	}
+	data, _ := os.ReadFile(blockedFile(u))
+	if !strings.Contains(string(data), "ads.example.com\n") {
+		t.Errorf("file does not contain domain: %q", data)
+	}
+
+	// 2. Append same domain again -> already_present: true.
+	w = do(h, http.MethodPost, "/api/lists/blocked/append", `{"domain":"ads.example.com"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("append again: got %d %s", w.Code, w.Body)
+	}
+	resp = decode[struct {
+		Ok             bool `json:"ok"`
+		AlreadyPresent bool `json:"already_present"`
+	}](t, w)
+	if !resp.AlreadyPresent {
+		t.Errorf("expected already_present=true, got %+v", resp)
+	}
+
+	// 3. Append invalid domain -> 422.
+	w = do(h, http.MethodPost, "/api/lists/blocked/append", `{"domain":"bad..example"}`)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("invalid domain: got %d, want 422", w.Code)
+	}
+
+	// 4. Append to allowlist.
+	w = do(h, http.MethodPost, "/api/lists/allow/append", `{"domain":"*.allowed.example"}`)
+	if w.Code != http.StatusOK {
+		t.Errorf("append to allow: got %d %s", w.Code, w.Body)
+	}
+	allowData, _ := os.ReadFile(filepath.Join(u.dir, allowFile))
+	if !strings.Contains(string(allowData), "*.allowed.example\n") {
+		t.Errorf("allow file does not contain domain: %q", allowData)
+	}
+
+	// 5. Append to unknown list -> 404.
+	w = do(h, http.MethodPost, "/api/lists/nonexistent/append", `{"domain":"example.com"}`)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("unknown list: got %d, want 404", w.Code)
+	}
+}
+
 func TestUIPause(t *testing.T) {
 	u, h := newTestUI(t)
 	query := func() int {

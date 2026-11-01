@@ -152,14 +152,15 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 #recent-table .src { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
   background: var(--line); color: var(--muted); }
 #recent-table .src.custom { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
-#recent-table td.act { width: 1%; padding: 2px 4px; }
+#recent-table td.act, #log-table td.act { width: 1%; padding: 2px 4px; white-space: nowrap; }
 .icon-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; border-color: transparent;
   background: none; color: var(--muted); }
 .icon-btn:hover { color: var(--accent); }
 .icon-btn svg { width: 15px; height: 15px; }
 @media (hover: hover) {
-  #recent-table .icon-btn { opacity: 0; }
-  #recent-table tr:hover .icon-btn, #recent-table .icon-btn:focus-visible, #recent-table .icon-btn.done { opacity: 1; }
+  #recent-table .icon-btn, #log-table .icon-btn { opacity: 0; }
+  #recent-table tr:hover .icon-btn, #recent-table .icon-btn:focus-visible, #recent-table .icon-btn.done,
+  #log-table tr:hover .icon-btn, #log-table .icon-btn:focus-visible, #log-table .icon-btn.done { opacity: 1; }
 }
 /* Queries */
 #stats-range button { padding: 3px 10px; font-size: 13px; }
@@ -462,7 +463,7 @@ try {
       </form>
       <div class="scroll">
         <table id="log-table">
-          <thead><tr><th>Time</th><th>Domain <span class="small muted" style="font-weight:normal">(click to check)</span></th><th class="hide-sm">Type</th><th class="hide-sm">Client</th><th>Result</th><th class="hide-sm">ms</th></tr></thead>
+          <thead><tr><th>Time</th><th>Domain <span class="small muted" style="font-weight:normal">(click to check)</span></th><th class="hide-sm">Type</th><th class="hide-sm">Client</th><th>Result</th><th class="hide-sm">ms</th><th><span class="sr-only">Actions</span></th></tr></thead>
           <tbody id="log-rows"></tbody>
         </table>
       </div>

@@ -646,6 +646,41 @@ $("check-form").addEventListener("submit", async (ev) => {
   }
   if (unsaved.length) out.push(...unsaved, reloadText(s));
   setMsg(el, r.blocked ? "warn" : "ok", out.join(" "));
+  const actDiv = document.createElement("div");
+  actDiv.style.marginTop = "8px";
+  const quickBtn = document.createElement("button");
+  quickBtn.style.padding = "4px 10px";
+  quickBtn.style.fontSize = "13px";
+  if (r.blocked) {
+    quickBtn.textContent = "Allow domain";
+    quickBtn.className = "primary";
+    quickBtn.addEventListener("click", async () => {
+      quickBtn.disabled = true;
+      const { ok, data } = await appendDomain("allow", r.domain);
+      if (ok) {
+        quickBtn.textContent = data && data.already_present ? "Already allowed" : "Allowed!";
+        setTimeout(() => $("check-form").requestSubmit(), 800);
+      } else {
+        quickBtn.disabled = false;
+        alert("Could not allow: " + (data && data.error || "error"));
+      }
+    });
+  } else {
+    quickBtn.textContent = "Block domain";
+    quickBtn.addEventListener("click", async () => {
+      quickBtn.disabled = true;
+      const { ok, data } = await appendDomain(targetBlockList(), r.domain);
+      if (ok) {
+        quickBtn.textContent = data && data.already_present ? "Already blocked" : "Blocked!";
+        setTimeout(() => $("check-form").requestSubmit(), 800);
+      } else {
+        quickBtn.disabled = false;
+        alert("Could not block: " + (data && data.error || "error"));
+      }
+    });
+  }
+  actDiv.append(quickBtn);
+  el.append(actDiv);
 });
 
 // --- list editors (named lists and allow.domains) ---
@@ -1109,6 +1144,24 @@ function sourceLabel(id) {
 
 const copyIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
 const checkIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>';
+const allowIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>';
+const blockIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>';
+
+async function appendDomain(listId, domain) {
+  const { ok, data } = await api("POST", "/api/lists/" + encodeURIComponent(listId) + "/append", { domain });
+  if (ok && editors[listId] && editors[listId].area.value === editors[listId].saved) {
+    loadList(editors[listId]);
+  }
+  return { ok, data };
+}
+
+function targetBlockList() {
+  if (lastStatus && lastStatus.sources) {
+    const named = lastStatus.sources.filter((s) => s.kind === "named");
+    if (named.length > 0) return named[0].id;
+  }
+  return "blocked";
+}
 
 function recentRow(e) {
   const tr = document.createElement("tr");
@@ -1170,6 +1223,27 @@ function recentRow(e) {
   src.className = e.source === "lists" ? "src" : "src custom";
   src.textContent = sourceLabel(e.source);
   cell("hide-sm").append(src);
+
+  const actCell = cell("act");
+  const allowBtn = document.createElement("button");
+  allowBtn.className = "icon-btn";
+  allowBtn.title = "Allow " + listed;
+  allowBtn.setAttribute("aria-label", "Allow " + listed);
+  allowBtn.innerHTML = allowIcon;
+  allowBtn.addEventListener("click", async () => {
+    allowBtn.disabled = true;
+    const { ok, data } = await appendDomain("allow", listed);
+    if (ok) {
+      allowBtn.innerHTML = checkIcon;
+      allowBtn.title = data && data.already_present ? "Already allowed" : "Allowed";
+      allowBtn.classList.add("done");
+      setTimeout(() => { allowBtn.innerHTML = allowIcon; allowBtn.classList.remove("done"); allowBtn.disabled = false; }, 2000);
+    } else {
+      allowBtn.disabled = false;
+      alert("Could not allow: " + (data && data.error || "error"));
+    }
+  });
+  actCell.append(allowBtn);
 
   const btn = document.createElement("button");
   btn.className = "icon-btn";
@@ -1742,6 +1816,60 @@ function logRow(e) {
   res.textContent = text;
   td("result").append(res);
   td("ms hide-sm", e.ms.toFixed(1));
+  const act = td("act");
+  const isBlocked = e.result === "blocked" || e.result === "cname";
+  const btnAction = document.createElement("button");
+  btnAction.className = "icon-btn";
+  const domainName = e.name.replace(/\.$/, "");
+  if (isBlocked) {
+    btnAction.title = "Allow " + domainName;
+    btnAction.setAttribute("aria-label", "Allow " + domainName);
+    btnAction.innerHTML = allowIcon;
+    btnAction.addEventListener("click", async () => {
+      btnAction.disabled = true;
+      const { ok, data } = await appendDomain("allow", domainName);
+      if (ok) {
+        btnAction.innerHTML = checkIcon;
+        btnAction.title = data && data.already_present ? "Already allowed" : "Allowed";
+        btnAction.classList.add("done");
+        setTimeout(() => { btnAction.innerHTML = allowIcon; btnAction.classList.remove("done"); btnAction.disabled = false; }, 2000);
+      } else {
+        btnAction.disabled = false;
+        alert("Could not allow: " + (data && data.error || "error"));
+      }
+    });
+  } else {
+    btnAction.title = "Block " + domainName;
+    btnAction.setAttribute("aria-label", "Block " + domainName);
+    btnAction.innerHTML = blockIcon;
+    btnAction.addEventListener("click", async () => {
+      btnAction.disabled = true;
+      const listId = targetBlockList();
+      const { ok, data } = await appendDomain(listId, domainName);
+      if (ok) {
+        btnAction.innerHTML = checkIcon;
+        btnAction.title = data && data.already_present ? "Already blocked" : "Blocked";
+        btnAction.classList.add("done");
+        setTimeout(() => { btnAction.innerHTML = blockIcon; btnAction.classList.remove("done"); btnAction.disabled = false; }, 2000);
+      } else {
+        btnAction.disabled = false;
+        alert("Could not block: " + (data && data.error || "error"));
+      }
+    });
+  }
+  act.append(btnAction);
+
+  const copyBtn = document.createElement("button");
+  copyBtn.className = "icon-btn";
+  copyBtn.title = "Copy " + domainName;
+  copyBtn.setAttribute("aria-label", "Copy " + domainName);
+  copyBtn.innerHTML = copyIcon;
+  copyBtn.addEventListener("click", async () => {
+    if (await copyText(domainName)) copyBtn.innerHTML = checkIcon;
+    copyBtn.classList.add("done");
+    setTimeout(() => { copyBtn.innerHTML = copyIcon; copyBtn.classList.remove("done"); }, 2000);
+  });
+  act.append(copyBtn);
   return tr;
 }
 

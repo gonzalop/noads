@@ -482,6 +482,7 @@ func (u *webUI) handler() http.Handler {
 	mux.HandleFunc("GET /api/status", u.requireAuth(u.handleStatus))
 	mux.HandleFunc("GET /api/lists/{list}", u.requireAuth(u.handleGetList))
 	mux.HandleFunc("PUT /api/lists/{list}", u.requireAuth(u.handlePutList))
+	mux.HandleFunc("POST /api/lists/{list}/append", u.requireAuth(u.handleAppendList))
 	mux.HandleFunc("POST /api/rebuild", u.requireAuth(u.handleRebuild))
 	mux.HandleFunc("GET /api/blocklists", u.requireAuth(u.handleGetBlocklists))
 	mux.HandleFunc("GET /api/blocklists/suggested", u.requireAuth(u.handleSuggestedBlocklists))
@@ -776,6 +777,72 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, listResponse{Content: content, Version: version(content)})
+}
+
+func (u *webUI) handleAppendList(w http.ResponseWriter, r *http.Request) {
+	file, ok := u.listFile(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Domain string `json:"domain"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return
+	}
+	domain := strings.TrimSpace(req.Domain)
+	domain = strings.TrimSuffix(domain, ".")
+	if domain == "" {
+		writeError(w, http.StatusBadRequest, "empty domain")
+		return
+	}
+	if errs := validateList(domain); len(errs) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": errs[0].Error})
+		return
+	}
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if _, ok := u.listFile(w, r); !ok {
+		return
+	}
+	current, err := u.readList(file)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	lines := strings.Split(current, "\n")
+	for _, l := range lines {
+		for _, d := range trie.HostsLineDomains(l) {
+			if strings.EqualFold(d, domain) {
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already_present": true})
+				return
+			}
+		}
+	}
+
+	newContent := current
+	if newContent != "" && !strings.HasSuffix(newContent, "\n") {
+		newContent += "\n"
+	}
+	newContent += domain + "\n"
+	if len(newContent) > maxListSize {
+		writeError(w, http.StatusRequestEntityTooLarge, "file too large")
+		return
+	}
+
+	path := filepath.Join(u.dir, file)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := writeFileAtomic(path, []byte(newContent)); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already_present": false, "version": version(newContent)})
 }
 
 // validateList checks a list with the rules the builder uses, and also
