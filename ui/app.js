@@ -1723,6 +1723,7 @@ function renderStats() {
   $("st-total").textContent = fmt(d.total);
   $("st-blocked").textContent = fmt(d.total_blocked);
   $("st-share").textContent = d.total ? (100 * d.total_blocked / d.total).toFixed(1) + " %" : "–";
+  if ($("st-latency")) $("st-latency").textContent = d.avg_duration_ms ? d.avg_duration_ms.toFixed(1) + " ms" : "–";
   renderTop($("st-domains"), d.top_domains, true);
   renderTop($("st-top-blocked"), d.top_blocked, true);
   renderTop($("st-clients"), d.top_clients, false, true);

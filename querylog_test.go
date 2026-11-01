@@ -305,8 +305,8 @@ func TestQueryLogStats(t *testing.T) {
 
 	l.mu.Lock()
 	l.cur = newHourSum(cur)
-	l.cur.count(now, "a.example", "192.168.1.41", false, "")
-	l.cur.count(now, "c.example", "192.168.1.41", true, "lists")
+	l.cur.count(now, "a.example", "192.168.1.41", false, "", 2*time.Millisecond)
+	l.cur.count(now, "c.example", "192.168.1.41", true, "lists", 4*time.Millisecond)
 	l.mu.Unlock()
 
 	st, ok := l.stats("24h", now)
@@ -324,6 +324,9 @@ func TestQueryLogStats(t *testing.T) {
 	}
 	if st.Total != 12 || st.TotalBlocked != 5 {
 		t.Errorf("totals %d / %d, want 12 / 5 (the hour two days ago is out of range)", st.Total, st.TotalBlocked)
+	}
+	if st.AvgDurationMs != 3.0 {
+		t.Errorf("avg duration = %v, want 3.0", st.AvgDurationMs)
 	}
 	if len(st.TopDomains) != 3 || st.TopDomains[0] != (countEntry{Name: "a.example", Count: 8}) {
 		t.Errorf("top domains %v", st.TopDomains)

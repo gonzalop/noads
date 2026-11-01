@@ -414,7 +414,7 @@ func (w *logWriter) record(e queryEntry) {
 		client = e.client.String()
 	}
 	w.l.mu.Lock()
-	w.l.cur.count(t, name, client, e.result.blocked(), e.by)
+	w.l.cur.count(t, name, client, e.result.blocked(), e.by, e.dur)
 	w.l.mu.Unlock()
 
 	if w.gz == nil && !w.open(t) {
@@ -561,6 +561,8 @@ type hourSum struct {
 	Clients map[string]int64 `json:"clients"`
 	// ClientsBlocked counts the blocked queries of the clients in Clients.
 	ClientsBlocked map[string]int64 `json:"clients_blocked"`
+	DurMsSum       float64          `json:"dur_ms_sum,omitempty"`
+	DurCount       int64            `json:"dur_count,omitempty"`
 }
 
 func newHourSum(h time.Time) *hourSum {
@@ -577,7 +579,7 @@ func (s *hourSum) init() {
 	}
 }
 
-func (s *hourSum) count(t time.Time, name, client string, blocked bool, by string) {
+func (s *hourSum) count(t time.Time, name, client string, blocked bool, by string, dur ...time.Duration) {
 	m := min(max(int(t.Sub(s.Hour)/time.Minute), 0), 59)
 	s.Minutes[m][0]++
 	bump(s.Domains, name)
@@ -591,6 +593,10 @@ func (s *hourSum) count(t time.Time, name, client string, blocked bool, by strin
 		if _, ok := s.Clients[client]; ok {
 			s.ClientsBlocked[client]++
 		}
+	}
+	if len(dur) > 0 && dur[0] > 0 {
+		s.DurMsSum += float64(dur[0].Nanoseconds()) / 1e6
+		s.DurCount++
 	}
 }
 
@@ -740,13 +746,14 @@ type statsResponse struct {
 	Blocked []int64   `json:"blocked"`
 	Total   int64     `json:"total"`
 	// TotalBlocked counts the blocked queries.
-	TotalBlocked int64        `json:"total_blocked"`
-	TopDomains   []countEntry `json:"top_domains"`
-	TopBlocked   []countEntry `json:"top_blocked"`
-	TopClients   []countEntry `json:"top_clients"`
-	Sources      []countEntry `json:"sources"` // blocked queries per source
-	Dropped      int64        `json:"dropped"` // entries dropped since CoreDNS started
-	Keep         int64        `json:"keep"`    // seconds of history kept
+	TotalBlocked  int64        `json:"total_blocked"`
+	AvgDurationMs float64      `json:"avg_duration_ms"`
+	TopDomains    []countEntry `json:"top_domains"`
+	TopBlocked    []countEntry `json:"top_blocked"`
+	TopClients    []countEntry `json:"top_clients"`
+	Sources       []countEntry `json:"sources"` // blocked queries per source
+	Dropped       int64        `json:"dropped"` // entries dropped since CoreDNS started
+	Keep          int64        `json:"keep"`    // seconds of history kept
 	// Off and PausedUntil say whether logging was stopped from the UI.
 	Off         bool       `json:"off"`
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
@@ -788,7 +795,11 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 		Keep:    l.keep.Load() / int64(time.Second),
 	}
 	acc := newHourSum(time.Time{})
+	var totalDurMs float64
+	var totalDurCount int64
 	add := func(s *hourSum) {
+		totalDurMs += s.DurMsSum
+		totalDurCount += s.DurCount
 		for m, c := range s.Minutes {
 			t := s.Hour.Add(time.Duration(m) * time.Minute)
 			if t.Before(start) || !t.Before(end) {
@@ -829,6 +840,9 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 		resp.TopClients[i].Blocked = acc.ClientsBlocked[resp.TopClients[i].Name]
 	}
 	resp.Sources = top(acc.Sources, statsTop)
+	if totalDurCount > 0 {
+		resp.AvgDurationMs = totalDurMs / float64(totalDurCount)
+	}
 	resp.Dropped = l.dropped.Load()
 	l.cache[rng] = cachedStats{at: now, resp: resp}
 	return resp, true
