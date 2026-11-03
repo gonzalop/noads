@@ -649,6 +649,10 @@ func (l *queryLog) saveCur() {
 		Domains: topMap(l.cur.Domains, sumKeepTop),
 		Blocked: topMap(l.cur.Blocked, sumKeepTop),
 		Clients: topMap(l.cur.Clients, sumKeepTop),
+		Types:   topMap(l.cur.Types, sumKeepTop),
+
+		DurMsSum: l.cur.DurMsSum,
+		DurCount: l.cur.DurCount,
 	}
 	s.ClientsBlocked = make(map[string]int64, len(s.Clients))
 	for c := range s.Clients {
