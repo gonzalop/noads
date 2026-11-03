@@ -292,6 +292,8 @@ func TestQueryLogStats(t *testing.T) {
 	prev.Domains = map[string]int64{"a.example": 7, "b.example": 3}
 	prev.Blocked = map[string]int64{"b.example": 3}
 	prev.Clients = map[string]int64{"192.168.1.40": 10}
+	prev.Types = map[string]int64{"A": 10}
+	prev.DurMsSum, prev.DurCount = 60, 10
 	l.mu.Lock()
 	l.cur = prev
 	l.mu.Unlock()
@@ -325,8 +327,8 @@ func TestQueryLogStats(t *testing.T) {
 	if st.Total != 12 || st.TotalBlocked != 5 {
 		t.Errorf("totals %d / %d, want 12 / 5 (the hour two days ago is out of range)", st.Total, st.TotalBlocked)
 	}
-	if st.AvgDurationMs != 3.0 {
-		t.Errorf("avg duration = %v, want 3.0", st.AvgDurationMs)
+	if st.AvgDurationMs != 5.5 {
+		t.Errorf("avg duration = %v, want 5.5 (66 ms over 12 queries, most from a saved hour)", st.AvgDurationMs)
 	}
 	if len(st.TopDomains) != 3 || st.TopDomains[0] != (countEntry{Name: "a.example", Count: 8}) {
 		t.Errorf("top domains %v", st.TopDomains)
@@ -334,8 +336,8 @@ func TestQueryLogStats(t *testing.T) {
 	if len(st.TopClients) != 2 || st.TopClients[1] != (countEntry{Name: "192.168.1.41", Count: 2, Blocked: 1}) {
 		t.Errorf("top clients %v, want .41 with 1 of 2 blocked", st.TopClients)
 	}
-	if len(st.Types) != 2 {
-		t.Errorf("expected 2 query types, got %v", st.Types)
+	if len(st.Types) != 2 || st.Types[0] != (countEntry{Name: "A", Count: 11}) {
+		t.Errorf("types %v, want A 11 (10 from a saved hour) and AAAA 1", st.Types)
 	}
 	if len(st.Sources) != 1 || st.Sources[0].Name != "lists" {
 		t.Errorf("sources %v", st.Sources)
