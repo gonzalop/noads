@@ -40,7 +40,7 @@ func setup(c *caddy.Controller) error {
 	})
 
 	c.OnStartup(func() error {
-		registerMetrics(c)
+		registerMetrics()
 		buildDir.Store(&dir)
 		reloading.add(stop)
 		na.loadSettings(dir)

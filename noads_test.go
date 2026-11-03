@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/coredns/caddy"
 	"github.com/coredns/coredns/plugin"
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
 	"github.com/coredns/coredns/plugin/test"
@@ -124,8 +123,7 @@ func TestLoadDir(t *testing.T) {
 	na := &NoAds{}
 	na.FromDir("dir/does/not/exist")
 	tr := downloaded(na)
-	ok := tr != nil
-	if !ok || (tr != nil && len(tr.Nodes) > 1) { // 1 node is dummy root
+	if tr == nil || len(tr.Nodes) > 1 { // 1 node is dummy root
 		t.Error("unexpected elements loaded")
 	}
 	// New dir
@@ -173,13 +171,10 @@ func TestServeDNSEmptyQuestion(t *testing.T) {
 }
 
 func TestRegisterMetricsIdempotent(t *testing.T) {
-	c1 := caddy.NewTestController("dns", "noads")
-	c2 := caddy.NewTestController("dns", "noads")
-
-	if err := registerMetrics(c1); err != nil {
+	if err := registerMetrics(); err != nil {
 		t.Fatalf("first registerMetrics failed: %v", err)
 	}
-	if err := registerMetrics(c2); err != nil {
+	if err := registerMetrics(); err != nil {
 		t.Fatalf("second registerMetrics failed: %v", err)
 	}
 }
