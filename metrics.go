@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/coredns/caddy"
 	"github.com/coredns/coredns/plugin"
 	"github.com/coredns/coredns/plugin/metrics"
 	"github.com/prometheus/client_golang/prometheus"
@@ -50,7 +49,7 @@ var (
 	buildDir atomic.Pointer[string]
 )
 
-func registerMetrics(c *caddy.Controller) error {
+func registerMetrics() error {
 	metricsOnce.Do(func() {
 		m := metrics.New(metrics.ListenAddr)
 		m.MustRegister(blockedRequests)

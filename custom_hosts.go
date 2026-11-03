@@ -21,7 +21,8 @@ type customHosts struct {
 	ptrs  map[netip.Addr]string   // IP -> first hostname
 }
 
-func parseCustomHosts(r io.Reader) *customHosts {
+// parseCustomHosts reads a hosts file. It fails only if reading fails.
+func parseCustomHosts(r io.Reader) (*customHosts, error) {
 	ch := &customHosts{
 		v4:    make(map[string][]netip.Addr),
 		v6:    make(map[string][]netip.Addr),
@@ -62,7 +63,10 @@ func parseCustomHosts(r io.Reader) *customHosts {
 			}
 		}
 	}
-	return ch
+	if err := s.Err(); err != nil {
+		return nil, err
+	}
+	return ch, nil
 }
 
 func (na *NoAds) loadCustomHosts(dir string) error {
@@ -80,7 +84,11 @@ func (na *NoAds) loadCustomHosts(dir string) error {
 		return err
 	}
 	defer f.Close()
-	na.reg().custom.Store(parseCustomHosts(f))
+	ch, err := parseCustomHosts(f)
+	if err != nil {
+		return err // keep the hosts loaded before, not a partly read file
+	}
+	na.reg().custom.Store(ch)
 	return nil
 }
 

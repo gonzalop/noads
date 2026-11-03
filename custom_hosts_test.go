@@ -20,7 +20,10 @@ func TestParseCustomHosts(t *testing.T) {
 192.168.1.100 nas.lan
 2001:db8::1 ipv6.lan
 `
-	ch := parseCustomHosts(strings.NewReader(input))
+	ch, err := parseCustomHosts(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(ch.v4["router.lan."]) != 1 || ch.v4["router.lan."][0].String() != "192.168.1.1" {
 		t.Fatalf("unexpected v4 for router.lan: %v", ch.v4["router.lan."])
 	}
