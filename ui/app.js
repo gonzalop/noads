@@ -1726,6 +1726,11 @@ function rangeTitles(refresh) {
   }
 }
 
+// fmtMs shows a response time in ms with two significant digits or so.
+function fmtMs(ms) {
+  return ms.toFixed(ms < 1 ? 2 : ms < 10 ? 1 : 0) + " ms";
+}
+
 function renderStats() {
   const d = statsData;
   rangeTitles(d.refresh);
@@ -1738,7 +1743,8 @@ function renderStats() {
   $("st-total").textContent = fmt(d.total);
   $("st-blocked").textContent = fmt(d.total_blocked);
   $("st-share").textContent = d.total ? (100 * d.total_blocked / d.total).toFixed(1) + " %" : "–";
-  if ($("st-latency")) $("st-latency").textContent = d.avg_duration_ms ? d.avg_duration_ms.toFixed(1) + " ms" : "–";
+  $("st-latency").textContent = d.median_ms ? fmtMs(d.median_ms) : "–";
+  $("st-p95").textContent = d.p95_ms ? "p95 " + fmtMs(d.p95_ms) : "";
   renderTop($("st-domains"), d.top_domains, true);
   renderTop($("st-top-blocked"), d.top_blocked, true);
   renderTop($("st-clients"), d.top_clients, false, true);

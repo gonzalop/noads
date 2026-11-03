@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -293,7 +294,8 @@ func TestQueryLogStats(t *testing.T) {
 	prev.Blocked = map[string]int64{"b.example": 3}
 	prev.Clients = map[string]int64{"192.168.1.40": 10}
 	prev.Types = map[string]int64{"A": 10}
-	prev.DurMsSum, prev.DurCount = 60, 10
+	prev.DurMsSum, prev.DurCount = 1.5, 10
+	prev.DurHist[2] = 10 // 0.1 to 0.2 ms
 	l.mu.Lock()
 	l.cur = prev
 	l.mu.Unlock()
@@ -327,8 +329,9 @@ func TestQueryLogStats(t *testing.T) {
 	if st.Total != 12 || st.TotalBlocked != 5 {
 		t.Errorf("totals %d / %d, want 12 / 5 (the hour two days ago is out of range)", st.Total, st.TotalBlocked)
 	}
-	if st.AvgDurationMs != 5.5 {
-		t.Errorf("avg duration = %v, want 5.5 (66 ms over 12 queries, most from a saved hour)", st.AvgDurationMs)
+	// 10 queries of 0.1-0.2 ms from a saved hour, then 2 and 4 ms.
+	if math.Abs(st.MedianMs-0.16) > 1e-9 || math.Abs(st.P95Ms-3.2) > 1e-9 {
+		t.Errorf("median %v, p95 %v, want 0.16 and 3.2", st.MedianMs, st.P95Ms)
 	}
 	if len(st.TopDomains) != 3 || st.TopDomains[0] != (countEntry{Name: "a.example", Count: 8}) {
 		t.Errorf("top domains %v", st.TopDomains)
@@ -900,5 +903,32 @@ func TestUIQueryLogSettings(t *testing.T) {
 	}
 	if got, _, _ := u.na.recent.since(0); len(got) != 0 {
 		t.Errorf("recent %v after deleting the history, want none", got)
+	}
+}
+
+func TestDurQuantile(t *testing.T) {
+	var h [len(durBounds) + 1]int64
+	if got := durQuantile(&h, 0.5); got != 0 {
+		t.Errorf("empty: %v, want 0", got)
+	}
+	h[0] = 1
+	h[len(durBounds)] = 99 // over 5 s
+	if got := durQuantile(&h, 0.95); got != 5000 {
+		t.Errorf("p95 in the open range: %v, want 5000", got)
+	}
+	if got := durQuantile(&h, 0.005); got != 0.025 {
+		t.Errorf("p0.5 = %v, want 0.025", got)
+	}
+}
+
+func TestQueryLogStatsOldHours(t *testing.T) {
+	l := newQueryLog(24 * time.Hour)
+	l.dir = t.TempDir()
+	now := time.Date(2026, 10, 29, 14, 20, 0, 0, time.UTC)
+	l.cur = newHourSum(now.Truncate(time.Hour))
+	l.cur.DurMsSum, l.cur.DurCount = 30, 10 // counted before DurHist
+	st, _ := l.stats("1h", now)
+	if st.MedianMs != 3 || st.P95Ms != 0 {
+		t.Errorf("median %v, p95 %v, want the average 3 and no p95", st.MedianMs, st.P95Ms)
 	}
 }
