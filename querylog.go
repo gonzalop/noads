@@ -564,7 +564,43 @@ type hourSum struct {
 	ClientsBlocked map[string]int64 `json:"clients_blocked"`
 	DurMsSum       float64          `json:"dur_ms_sum,omitempty"`
 	DurCount       int64            `json:"dur_count,omitempty"`
-	Types          map[string]int64 `json:"types,omitempty"`
+	// DurHist counts the queries per response time range, as bounded by
+	// durBounds, so the median and p95 can be found.
+	DurHist [len(durBounds) + 1]int64 `json:"dur_hist"`
+	Types   map[string]int64          `json:"types,omitempty"`
+}
+
+// durBounds are the upper bounds, in ms, of the response time ranges of
+// hourSum.DurHist. The last range has no bound.
+var durBounds = [...]float64{0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000}
+
+// durQuantile returns the response time, in ms, below which fraction q of
+// the queries counted in hist fall, interpolating within its range.
+func durQuantile(hist *[len(durBounds) + 1]int64, q float64) float64 {
+	var total int64
+	for _, c := range hist {
+		total += c
+	}
+	if total == 0 {
+		return 0
+	}
+	rank := q * float64(total)
+	var cum int64
+	for i, c := range hist {
+		if c == 0 || float64(cum+c) < rank {
+			cum += c
+			continue
+		}
+		lo := 0.0
+		if i > 0 {
+			lo = durBounds[i-1]
+		}
+		if i == len(durBounds) {
+			return lo
+		}
+		return lo + (rank-float64(cum))/float64(c)*(durBounds[i]-lo)
+	}
+	return durBounds[len(durBounds)-1]
 }
 
 func newHourSum(h time.Time) *hourSum {
@@ -597,8 +633,14 @@ func (s *hourSum) count(t time.Time, name, client string, blocked bool, by strin
 		}
 	}
 	if dur > 0 {
-		s.DurMsSum += float64(dur.Nanoseconds()) / 1e6
+		ms := float64(dur.Nanoseconds()) / 1e6
+		s.DurMsSum += ms
 		s.DurCount++
+		i := 0
+		for i < len(durBounds) && ms > durBounds[i] {
+			i++
+		}
+		s.DurHist[i]++
 	}
 	if qtype > 0 {
 		tn := dns.TypeToString[qtype]
@@ -653,6 +695,7 @@ func (l *queryLog) saveCur() {
 
 		DurMsSum: l.cur.DurMsSum,
 		DurCount: l.cur.DurCount,
+		DurHist:  l.cur.DurHist,
 	}
 	s.ClientsBlocked = make(map[string]int64, len(s.Clients))
 	for c := range s.Clients {
@@ -759,15 +802,19 @@ type statsResponse struct {
 	Blocked []int64   `json:"blocked"`
 	Total   int64     `json:"total"`
 	// TotalBlocked counts the blocked queries.
-	TotalBlocked  int64        `json:"total_blocked"`
-	AvgDurationMs float64      `json:"avg_duration_ms"`
-	TopDomains    []countEntry `json:"top_domains"`
-	TopBlocked    []countEntry `json:"top_blocked"`
-	TopClients    []countEntry `json:"top_clients"`
-	Types         []countEntry `json:"types,omitempty"`
-	Sources       []countEntry `json:"sources"` // blocked queries per source
-	Dropped       int64        `json:"dropped"` // entries dropped since CoreDNS started
-	Keep          int64        `json:"keep"`    // seconds of history kept
+	TotalBlocked int64 `json:"total_blocked"`
+	// MedianMs and P95Ms are response times in ms. Hours saved before
+	// response times were counted per range only give an average, shown
+	// as the median.
+	MedianMs   float64      `json:"median_ms"`
+	P95Ms      float64      `json:"p95_ms"`
+	TopDomains []countEntry `json:"top_domains"`
+	TopBlocked []countEntry `json:"top_blocked"`
+	TopClients []countEntry `json:"top_clients"`
+	Types      []countEntry `json:"types,omitempty"`
+	Sources    []countEntry `json:"sources"` // blocked queries per source
+	Dropped    int64        `json:"dropped"` // entries dropped since CoreDNS started
+	Keep       int64        `json:"keep"`    // seconds of history kept
 	// Off and PausedUntil say whether logging was stopped from the UI.
 	Off         bool       `json:"off"`
 	PausedUntil *time.Time `json:"paused_until,omitempty"`
@@ -811,9 +858,13 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 	acc := newHourSum(time.Time{})
 	var totalDurMs float64
 	var totalDurCount int64
+	var hist [len(durBounds) + 1]int64
 	add := func(s *hourSum) {
 		totalDurMs += s.DurMsSum
 		totalDurCount += s.DurCount
+		for i, c := range s.DurHist {
+			hist[i] += c
+		}
 		for m, c := range s.Minutes {
 			t := s.Hour.Add(time.Duration(m) * time.Minute)
 			if t.Before(start) || !t.Before(end) {
@@ -855,8 +906,10 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 	}
 	resp.Types = top(acc.Types, statsTop)
 	resp.Sources = top(acc.Sources, statsTop)
-	if totalDurCount > 0 {
-		resp.AvgDurationMs = totalDurMs / float64(totalDurCount)
+	resp.MedianMs = durQuantile(&hist, 0.5)
+	resp.P95Ms = durQuantile(&hist, 0.95)
+	if resp.MedianMs == 0 && totalDurCount > 0 {
+		resp.MedianMs = totalDurMs / float64(totalDurCount)
 	}
 	resp.Dropped = l.dropped.Load()
 	l.cache[rng] = cachedStats{at: now, resp: resp}
