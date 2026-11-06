@@ -1,7 +1,7 @@
 package noads
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -144,7 +144,7 @@ func TestUICheckBlocklistOutlivesWriteTimeout(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	var r checkResult
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil || resp.StatusCode != http.StatusOK || r.Domains != 1 {
+	if err := json.UnmarshalRead(resp.Body, &r); err != nil || resp.StatusCode != http.StatusOK || r.Domains != 1 {
 		t.Errorf("check: %d %+v %v", resp.StatusCode, r, err)
 	}
 }

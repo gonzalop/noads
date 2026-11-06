@@ -13,7 +13,7 @@ import (
 // client.
 type clientScope struct {
 	// Except makes the source apply to every client but these.
-	Except bool `json:"except,omitempty"`
+	Except bool `json:"except,omitzero"`
 	// Clients are IP addresses or subnets, each optionally followed by
 	// "# note", in the form normalizeClients gives them.
 	Clients []string `json:"clients"`

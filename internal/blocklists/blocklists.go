@@ -4,7 +4,7 @@
 package blocklists
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net/url"
 	"os"
@@ -15,7 +15,7 @@ type List struct {
 	URL  string `json:"url"`
 	Name string `json:"name,omitempty"`
 	// Disabled lists are kept in the file but not downloaded.
-	Disabled bool `json:"disabled,omitempty"`
+	Disabled bool `json:"disabled,omitzero"`
 }
 
 // File is the content of blocklists.json.

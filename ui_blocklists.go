@@ -4,7 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -132,7 +133,7 @@ func (u *webUI) handlePutBlocklists(w http.ResponseWriter, r *http.Request) {
 		Rebuild bool              `json:"rebuild"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -144,7 +145,7 @@ func (u *webUI) handlePutBlocklists(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	data, err := json.MarshalIndent(blocklists.File{Lists: req.Lists}, "", "  ")
+	data, err := json.Marshal(blocklists.File{Lists: req.Lists}, jsontext.WithIndent("  "))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -195,7 +196,7 @@ func (u *webUI) handleCheckBlocklist(w http.ResponseWriter, r *http.Request) {
 		URL string `json:"url"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}

@@ -1,7 +1,8 @@
 package noads
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -306,7 +307,7 @@ type settings struct {
 	// QueryLogOff and QueryLogPaused stop the query log from the web UI:
 	// until turned on again, or until a time (ignored once past, like
 	// Paused). Forgotten while the Corefile has no querylog.
-	QueryLogOff    bool       `json:"querylog_off,omitempty"`
+	QueryLogOff    bool       `json:"querylog_off,omitzero"`
 	QueryLogPaused *time.Time `json:"querylog_paused,omitempty"`
 	// QueryLogExclude are the clients whose queries are not logged, as
 	// lines of a client list.
@@ -317,7 +318,7 @@ type settings struct {
 	// TempAllow maps a domain to when its temporary unblock ends.
 	TempAllow map[string]time.Time `json:"temp_allow,omitempty"`
 	// SafeSearch enforces strict SafeSearch for major search engines.
-	SafeSearch bool `json:"safesearch,omitempty"`
+	SafeSearch bool `json:"safesearch,omitzero"`
 	// RebindProtect blocks external domains from resolving to private IP ranges. Nil defaults to true.
 	RebindProtect *bool `json:"rebind_protect,omitempty"`
 	// BlockMode configures response for blocked domains: "zero", "nxdomain", or "nodata".
@@ -579,7 +580,7 @@ func (na *NoAds) saveSettings(dir string) error {
 			}
 		}
 	}
-	data, err := json.MarshalIndent(cur, "", "  ")
+	data, err := json.Marshal(cur, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}

@@ -2,7 +2,7 @@ package noads
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"net"
 	"net/http"
@@ -151,7 +151,9 @@ func TestUIExtraValidation(t *testing.T) {
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("got %d, want 422", w.Code)
 	}
-	resp := decode[struct{ Lines []lineError }](t, w)
+	resp := decode[struct {
+		Lines []lineError `json:"lines"`
+	}](t, w)
 	var lines []int
 	for _, l := range resp.Lines {
 		lines = append(lines, l.Line)
@@ -1137,7 +1139,7 @@ func TestCustomHostsAPI(t *testing.T) {
 		t.Fatalf("GET /api/lists/custom: %d %s", w.Code, w.Body)
 	}
 	var res listResponse
-	json.NewDecoder(w.Body).Decode(&res)
+	json.UnmarshalRead(w.Body, &res)
 
 	w = do(h, http.MethodPut, "/api/lists/custom", fmt.Sprintf(`{"content":"192.168.1.1 router.lan\n","version":%q}`, res.Version))
 	if w.Code != http.StatusOK {
@@ -1149,7 +1151,7 @@ func TestCustomHostsAPI(t *testing.T) {
 		t.Fatalf("expected custom record loaded, got exists=%v, len=%d", exists, len(rrs))
 	}
 
-	json.NewDecoder(w.Body).Decode(&res)
+	json.UnmarshalRead(w.Body, &res)
 	w = do(h, http.MethodPut, "/api/lists/custom", fmt.Sprintf(`{"content":"not-an-ip router.lan\n","version":%q}`, res.Version))
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("PUT invalid: expected 422, got %d", w.Code)
