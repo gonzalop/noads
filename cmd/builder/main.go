@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
@@ -216,7 +217,7 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, list
 }
 
 func writeStatus(path string, st *buildStatus) error {
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := json.Marshal(st, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
 	}

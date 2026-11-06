@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -562,8 +562,8 @@ type hourSum struct {
 	Clients map[string]int64 `json:"clients"`
 	// ClientsBlocked counts the blocked queries of the clients in Clients.
 	ClientsBlocked map[string]int64 `json:"clients_blocked"`
-	DurMsSum       float64          `json:"dur_ms_sum,omitempty"`
-	DurCount       int64            `json:"dur_count,omitempty"`
+	DurMsSum       float64          `json:"dur_ms_sum,omitzero"`
+	DurCount       int64            `json:"dur_count,omitzero"`
 	// DurHist counts the queries per response time range, as bounded by
 	// durBounds, so the median and p95 can be found.
 	DurHist [len(durBounds) + 1]int64 `json:"dur_hist"`
@@ -730,7 +730,7 @@ type countEntry struct {
 	Alias string `json:"alias,omitempty"` // friendly name configured in client aliases
 	Note  string `json:"note,omitempty"`  // a client's note from the client scopes
 	// Blocked is how many of a client's queries were blocked.
-	Blocked int64 `json:"blocked,omitempty"`
+	Blocked int64 `json:"blocked,omitzero"`
 }
 
 // top returns the n largest counts, largest first, ties by name.

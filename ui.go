@@ -11,7 +11,8 @@ import (
 	"embed"
 	"encoding/csv"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -274,7 +275,7 @@ func (u *webUI) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
 	var req loginRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
 		return
 	}
@@ -616,7 +617,7 @@ type statusResponse struct {
 	Sources            []sourceInfo         `json:"sources"`
 	Blocklist          blocklistInfo        `json:"blocklist"`
 	Reload             *reloadInfo          `json:"reload,omitempty"`
-	LastBuild          json.RawMessage      `json:"last_build,omitempty"`
+	LastBuild          jsontext.Value       `json:"last_build,omitempty"`
 	RebuildRequestedAt *time.Time           `json:"rebuild_requested_at,omitempty"`
 	TotalBlocked       int64                `json:"total_blocked"`
 	TempAllow          map[string]time.Time `json:"temp_allow,omitempty"`
@@ -667,7 +668,7 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		resp.Reload = &reloadInfo{EverySeconds: every.Seconds(), NextCheck: next.UTC()}
 	}
-	if data, err := os.ReadFile(filepath.Join(u.dir, statusFile)); err == nil && json.Valid(data) {
+	if data, err := os.ReadFile(filepath.Join(u.dir, statusFile)); err == nil && jsontext.Value(data).IsValid() {
 		resp.LastBuild = data
 	}
 	// install.sh creates an empty rebuild.request; real requests are not
@@ -765,7 +766,7 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 	}
 	var req listRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxListSize+4096)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -828,7 +829,7 @@ func (u *webUI) handleAppendList(w http.ResponseWriter, r *http.Request) {
 		Domain string `json:"domain"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -949,7 +950,7 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 		Source  string `json:"source"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1005,7 +1006,7 @@ func (u *webUI) handleTempAllow(w http.ResponseWriter, r *http.Request) {
 		Minutes int    `json:"minutes"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1038,7 +1039,7 @@ func (u *webUI) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1066,7 +1067,7 @@ func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 		Name    *string `json:"name"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || (req.Enabled == nil && req.Name == nil) {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil || (req.Enabled == nil && req.Name == nil) {
 		writeError(w, http.StatusBadRequest, `invalid request: want {"enabled": true|false} and/or {"name": "..."}`)
 		return
 	}
@@ -1112,7 +1113,7 @@ func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		Windows []window `json:"windows"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1143,7 +1144,7 @@ func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
 		Clients []string `json:"clients"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1423,7 +1424,7 @@ func (u *webUI) handleQueryLogExclude(w http.ResponseWriter, r *http.Request) {
 		Clients []string `json:"clients"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1464,7 +1465,7 @@ func (u *webUI) handleQueryLogAliases(w http.ResponseWriter, r *http.Request) {
 		Aliases []string `json:"aliases"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1513,7 +1514,7 @@ func (u *webUI) handleSafeSearch(w http.ResponseWriter, r *http.Request) {
 		Enabled bool `json:"enabled"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1532,7 +1533,7 @@ func (u *webUI) handleRebind(w http.ResponseWriter, r *http.Request) {
 		Enabled bool `json:"enabled"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1551,7 +1552,7 @@ func (u *webUI) handleBlockMode(w http.ResponseWriter, r *http.Request) {
 		Mode string `json:"mode"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1587,7 +1588,7 @@ func (u *webUI) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 		Off     bool `json:"off"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.UnmarshalRead(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
@@ -1694,7 +1695,7 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
+	json.MarshalWrite(w, v)
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {
@@ -1706,8 +1707,8 @@ func writeError(w http.ResponseWriter, code int, msg string) {
 type backupData struct {
 	Version    int               `json:"version"`
 	Timestamp  time.Time         `json:"timestamp"`
-	Sources    json.RawMessage   `json:"sources,omitempty"`
-	Blocklists json.RawMessage   `json:"blocklists,omitempty"`
+	Sources    jsontext.Value    `json:"sources,omitempty"`
+	Blocklists jsontext.Value    `json:"blocklists,omitempty"`
 	Allow      string            `json:"allow,omitempty"`
 	Custom     string            `json:"custom,omitempty"`
 	Lists      map[string]string `json:"lists,omitempty"`
@@ -1755,13 +1756,13 @@ func (u *webUI) handleGetBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"noads-backup-%s.json\"", time.Now().Format("2006-01-02-150405")))
-	json.NewEncoder(w).Encode(b)
+	json.MarshalWrite(w, b)
 }
 
 func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 	var b backupData
-	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+	if err := json.UnmarshalRead(r.Body, &b); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid backup JSON: "+err.Error())
 		return
 	}
