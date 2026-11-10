@@ -1,11 +1,13 @@
 package noads
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -187,15 +189,14 @@ func (na *NoAds) resolveClientName(ipStr string) string {
 			}
 		}
 	}
-	if v, ok := na.reg().ptrCache.Load(ipStr); ok {
-		if name, _ := v.(string); name != "" {
-			return name
-		}
-		return ""
+	if v, loaded := na.reg().ptrCache.LoadOrStore(ipStr, ""); loaded {
+		name, _ := v.(string)
+		return name
 	}
-	na.reg().ptrCache.Store(ipStr, "")
 	go func(ip string) {
-		names, err := net.LookupAddr(ip)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		names, err := net.DefaultResolver.LookupAddr(ctx, ip)
 		if err == nil && len(names) > 0 {
 			name := strings.TrimSuffix(names[0], ".")
 			na.reg().ptrCache.Store(ip, name)
