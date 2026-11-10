@@ -318,7 +318,7 @@ type settings struct {
 	// TempAllow maps a domain to when its temporary unblock ends.
 	TempAllow map[string]time.Time `json:"temp_allow,omitempty"`
 	// SafeSearch enforces strict SafeSearch for major search engines.
-	SafeSearch bool `json:"safesearch,omitzero"`
+	SafeSearch *bool `json:"safesearch,omitempty"`
 	// RebindProtect blocks external domains from resolving to private IP ranges. Nil defaults to true.
 	RebindProtect *bool `json:"rebind_protect,omitempty"`
 	// BlockMode configures response for blocked domains: "zero", "nxdomain", or "nodata".
@@ -372,6 +372,10 @@ func (na *NoAds) loadSettings(dir string) {
 	// reload) are updated in place, keeping their trie and counts.
 	var named []*source
 	for _, l := range *s.Lists {
+		if !isSafeListID(l.ID) {
+			log.Warningf("Ignoring list with invalid id %q in %s", l.ID, settingsFile)
+			continue
+		}
 		src := na.reg().get(l.ID)
 		if src == nil || src.kind != kindList {
 			src = newSource(l.ID, l.Name, kindList)
@@ -428,17 +432,30 @@ func (na *NoAds) loadSettings(dir string) {
 		}
 	}
 	na.reg().aliases.Store(al)
-	na.reg().safeSearch.Store(s.SafeSearch)
+	if s.SafeSearch != nil {
+		na.reg().safeSearch.Store(*s.SafeSearch)
+	} else {
+		na.reg().safeSearch.Store(na.defSafeSearch)
+	}
 	if s.RebindProtect != nil {
 		na.reg().rebindProtect.Store(*s.RebindProtect)
+	} else if na.defRebindProtect != nil {
+		na.reg().rebindProtect.Store(*na.defRebindProtect)
 	} else {
 		na.reg().rebindProtect.Store(true)
 	}
 	if s.BlockMode != "" {
 		bm := s.BlockMode
 		na.reg().blockMode.Store(&bm)
+	} else if na.defBlockMode != "" {
+		bm := na.defBlockMode
+		na.reg().blockMode.Store(&bm)
+	} else {
+		na.reg().blockMode.Store(nil)
 	}
-	_ = na.loadCustomHosts(dir)
+	if err := na.loadCustomHosts(dir); err != nil {
+		log.Warningf("Ignoring %s: %v", customHostsFile, err)
+	}
 	if s.TempAllow != nil {
 		temp := make(map[string]time.Time)
 		for k, v := range s.TempAllow {
@@ -447,6 +464,8 @@ func (na *NoAds) loadSettings(dir string) {
 			}
 		}
 		na.reg().tempAllow.Store(&temp)
+	} else {
+		na.reg().tempAllow.Store(nil)
 	}
 
 	if migrate {
@@ -565,7 +584,8 @@ func (na *NoAds) saveSettings(dir string) error {
 	if al := na.reg().aliases.Load(); al != nil {
 		cur.ClientAliases = al.lines
 	}
-	cur.SafeSearch = na.reg().safeSearch.Load()
+	ss := na.reg().safeSearch.Load()
+	cur.SafeSearch = &ss
 	rb := na.reg().rebindProtect.Load()
 	cur.RebindProtect = &rb
 	if bm := na.reg().blockMode.Load(); bm != nil && *bm != "" {
@@ -658,10 +678,14 @@ func (na *NoAds) newListID(name string) string {
 		base = "list"
 	}
 	id := base
-	for n := 2; id == idDownloaded || id == idAllow || na.reg().get(id) != nil; n++ {
+	for n := 2; isReservedListID(id) || na.reg().get(id) != nil; n++ {
 		id = fmt.Sprintf("%s-%d", base, n)
 	}
 	return id
+}
+
+func isReservedListID(id string) bool {
+	return id == idDownloaded || id == idAllow || id == "custom" || id == "blocklists"
 }
 
 // createList adds an empty named block list. The caller serializes calls.

@@ -5,9 +5,15 @@ package blocklists
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
+	"syscall"
+	"time"
 )
 
 // List is one downloadable blocklist.
@@ -102,4 +108,45 @@ func Enabled(lists []List) []List {
 		}
 	}
 	return out
+}
+
+// AllowAddr refuses loopback, link-local (cloud metadata 169.254.169.254),
+// unspecified and multicast addresses. LAN addresses are allowed so lists may
+// be hosted on the local network.
+func AllowAddr(a netip.Addr) bool {
+	return !a.IsLoopback() && !a.IsLinkLocalUnicast() && !a.IsUnspecified() && !a.IsMulticast()
+}
+
+// NewClient returns an HTTP client that bounds each download to timeout,
+// keeps redirects on http(s), and only connects to addresses accepted by
+// allow.
+func NewClient(timeout time.Duration, allow func(netip.Addr) bool) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("too many redirects")
+			}
+			return ValidateURL(req.URL.String())
+		},
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout: 10 * time.Second,
+				// Runs on the resolved address of every connection, so it
+				// also covers redirects and names that resolve to these.
+				Control: func(network, address string, _ syscall.RawConn) error {
+					ap, err := netip.ParseAddrPort(address)
+					if err != nil {
+						return err
+					}
+					if !allow(ap.Addr().Unmap()) {
+						return fmt.Errorf("lists on %s cannot be checked", ap.Addr())
+					}
+					return nil
+				},
+			}).DialContext,
+			TLSHandshakeTimeout: 10 * time.Second,
+		},
+	}
 }
