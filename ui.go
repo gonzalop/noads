@@ -28,6 +28,7 @@ import (
 
 	"github.com/coredns/coredns/plugin/pkg/reuseport"
 	"github.com/gonzalop/noads/internal/atomicfile"
+	"github.com/gonzalop/noads/internal/blocklists"
 	"github.com/gonzalop/noads/internal/trie"
 	"github.com/miekg/dns"
 )
@@ -815,7 +816,10 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if file == customHostsFile {
-		_ = u.na.loadCustomHosts(u.dir)
+		if err := u.na.loadCustomHosts(u.dir); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, listResponse{Content: content, Version: version(content)})
 }
@@ -1715,7 +1719,7 @@ type backupData struct {
 }
 
 func isSafeListID(id string) bool {
-	if len(id) == 0 || len(id) > 60 {
+	if len(id) == 0 || len(id) > 60 || isReservedListID(id) {
 		return false
 	}
 	for i := 0; i < len(id); i++ {
@@ -1788,6 +1792,36 @@ func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(b.Blocklists) > 0 {
+		var bf blocklists.File
+		if err := json.Unmarshal(b.Blocklists, &bf); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid blocklists JSON: "+err.Error())
+			return
+		}
+		if err := blocklists.Validate(bf.Lists); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid blocklists: "+err.Error())
+			return
+		}
+	}
+	if len(b.Sources) > 0 {
+		var s settings
+		if err := json.Unmarshal(b.Sources, &s); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid sources JSON: "+err.Error())
+			return
+		}
+		if s.Lists != nil {
+			for _, l := range *s.Lists {
+				if !isSafeListID(l.ID) {
+					writeError(w, http.StatusBadRequest, "invalid list id in sources: "+l.ID)
+					return
+				}
+			}
+		}
+		if s.BlockMode != "" && s.BlockMode != "zero" && s.BlockMode != "nxdomain" && s.BlockMode != "nodata" && s.BlockMode != "default" {
+			writeError(w, http.StatusBadRequest, "invalid block_mode in sources: "+s.BlockMode)
+			return
+		}
+	}
 
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -1796,13 +1830,25 @@ func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+	} else {
+		_ = os.Remove(filepath.Join(u.dir, allowFile))
 	}
 	if b.Custom != "" {
 		if err := writeFileAtomic(filepath.Join(u.dir, customHostsFile), []byte(b.Custom)); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		_ = u.na.loadCustomHosts(u.dir)
+	} else {
+		_ = os.Remove(filepath.Join(u.dir, customHostsFile))
+	}
+	if entries, err := os.ReadDir(filepath.Join(u.dir, listsDir)); err == nil {
+		for _, e := range entries {
+			if id, ok := strings.CutSuffix(e.Name(), ".domains"); ok && !e.IsDir() {
+				if _, keep := b.Lists[id]; !keep {
+					_ = os.Remove(filepath.Join(u.dir, listsDir, e.Name()))
+				}
+			}
+		}
 	}
 	if len(b.Lists) > 0 {
 		os.MkdirAll(filepath.Join(u.dir, listsDir), 0755)
@@ -1818,12 +1864,16 @@ func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+	} else {
+		_ = os.Remove(filepath.Join(u.dir, blocklistsFile))
 	}
 	if len(b.Sources) > 0 {
 		if err := writeFileAtomic(filepath.Join(u.dir, settingsFile), b.Sources); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+	} else {
+		_ = os.Remove(filepath.Join(u.dir, settingsFile))
 	}
 	u.na.loadSettings(u.dir)
 	u.na.loadUserLists(u.dir)

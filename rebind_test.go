@@ -18,17 +18,22 @@ func TestIsPrivateIP(t *testing.T) {
 		{"172.16.0.1", true},
 		{"172.31.255.255", true},
 		{"192.168.1.1", true},
-		{"169.254.1.1", true}, // link-local
-		{"0.0.0.0", true},     // unspecified
-		{"::1", true},         // ipv6 loopback
-		{"::", true},          // ipv6 unspecified
-		{"fe80::1", true},     // ipv6 link-local
-		{"fc00::1", true},     // ipv6 ULA
-		{"fd00::1", true},     // ipv6 ULA
+		{"169.254.1.1", true},            // link-local
+		{"0.0.0.0", true},                // unspecified
+		{"::1", true},                    // ipv6 loopback
+		{"::", true},                     // ipv6 unspecified
+		{"fe80::1", true},                // ipv6 link-local
+		{"fc00::1", true},                // ipv6 ULA
+		{"fd00::1", true},                // ipv6 ULA
+		{"::ffff:127.0.0.1", true},       // ipv4-mapped loopback
+		{"::ffff:192.168.1.1", true},     // ipv4-mapped private
+		{"::ffff:169.254.169.254", true}, // ipv4-mapped link-local
+		{"::ffff:0.0.0.0", true},         // ipv4-mapped unspecified
 
 		{"8.8.8.8", false},
 		{"1.1.1.1", false},
 		{"93.184.216.34", false},
+		{"::ffff:93.184.216.34", false},
 		{"2606:4700:4700::1111", false},
 	}
 
@@ -66,6 +71,31 @@ func TestFilterRebind(t *testing.T) {
 	// No private IPs
 	if filterRebind(m) {
 		t.Error("expected filterRebind to return false when no private IPs present")
+	}
+}
+
+func TestFilterRebindIPv4MappedIPv6(t *testing.T) {
+	cases := []struct {
+		ip   string
+		drop bool
+	}{
+		{"::ffff:127.0.0.1", true},
+		{"::ffff:192.168.1.1", true},
+		{"::ffff:169.254.169.254", true},
+		{"::ffff:0.0.0.0", true},
+		{"::ffff:93.184.216.34", false},
+	}
+	for _, tc := range cases {
+		msg := new(dns.Msg)
+		msg.Answer = []dns.RR{&dns.AAAA{AAAA: netip.MustParseAddr(tc.ip).AsSlice()}}
+		if got := filterRebind(msg); got != tc.drop {
+			t.Errorf("filterRebind(%s) = %v, want %v", tc.ip, got, tc.drop)
+		}
+		if wantLen := 1; tc.drop {
+			wantLen = 0
+		} else if len(msg.Answer) != wantLen {
+			t.Errorf("filterRebind(%s) answer len = %d, want %d", tc.ip, len(msg.Answer), wantLen)
+		}
 	}
 }
 

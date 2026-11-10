@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,10 @@ import (
 	"github.com/gonzalop/noads/internal/blocklists"
 	"github.com/gonzalop/noads/internal/trie"
 )
+
+func init() {
+	allowAddr = func(netip.Addr) bool { return true }
+}
 
 func TestParseHosts(t *testing.T) {
 	input := `
@@ -572,5 +577,68 @@ func TestBuildDropsUnparseableStaleCache(t *testing.T) {
 		if _, err := os.Stat(f); !os.IsNotExist(err) {
 			t.Errorf("%s still exists", f)
 		}
+	}
+}
+
+func TestFetchWithCacheBlocksPrivateAndRedirectSSRF(t *testing.T) {
+	internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "0.0.0.0 leaked.internal\n")
+	}))
+	defer internal.Close()
+
+	redirLoopback := httptest.NewServer(http.RedirectHandler(internal.URL, http.StatusFound))
+	defer redirLoopback.Close()
+
+	redirFTP := httptest.NewServer(http.RedirectHandler("ftp://example.com/list.txt", http.StatusFound))
+	defer redirFTP.Close()
+
+	orig := allowAddr
+	t.Cleanup(func() { allowAddr = orig })
+
+	// 1. Direct loopback and link-local/metadata addresses are blocked by blocklists.AllowAddr.
+	allowAddr = blocklists.AllowAddr
+	if rc, _, err := fetchWithCache(internal.URL, t.TempDir()); err == nil {
+		rc.Close()
+		t.Fatal("expected direct loopback fetch to be blocked")
+	}
+	for _, tc := range []struct {
+		ip   string
+		want bool
+	}{
+		{"127.0.0.1", false},
+		{"::1", false},
+		{"::ffff:127.0.0.1", false},
+		{"169.254.169.254", false},
+		{"fe80::1", false},
+		{"0.0.0.0", false},
+		{"::", false},
+		{"224.0.0.1", false},
+		{"93.184.216.34", true},
+		{"2606:4700:4700::1111", true},
+	} {
+		if got := blocklists.AllowAddr(netip.MustParseAddr(tc.ip).Unmap()); got != tc.want {
+			t.Errorf("AllowAddr(%s) = %v, want %v", tc.ip, got, tc.want)
+		}
+	}
+
+	// 2. 302 redirect from an allowed public hop to loopback is blocked on the second hop.
+	first := true
+	allowAddr = func(a netip.Addr) bool {
+		if first {
+			first = false
+			return true
+		}
+		return blocklists.AllowAddr(a)
+	}
+	if rc, _, err := fetchWithCache(redirLoopback.URL, t.TempDir()); err == nil {
+		rc.Close()
+		t.Fatal("expected 302 redirect to loopback to be blocked")
+	}
+
+	// 3. 302 redirect to disallowed scheme is blocked by CheckRedirect.
+	allowAddr = func(netip.Addr) bool { return true }
+	if rc, _, err := fetchWithCache(redirFTP.URL, t.TempDir()); err == nil {
+		rc.Close()
+		t.Fatal("expected 302 redirect to ftp:// to be blocked")
 	}
 }

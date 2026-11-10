@@ -220,3 +220,45 @@ func TestSetupLifecycle(t *testing.T) {
 	}
 	ql.life.Unlock()
 }
+
+func TestSetupPreservesCorefileDirectives(t *testing.T) {
+	dir := t.TempDir()
+	corefile := fmt.Sprintf("noads %s {\n reload 0\n safesearch\n rebind_protect off\n block_mode nxdomain\n}\n", dir)
+	c := caddy.NewTestController("dns", corefile)
+	if err := setup(c); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	inst := caddyInstance(c)
+	for _, fn := range inst.OnStartup {
+		if err := fn(); err != nil {
+			t.Fatalf("OnStartup: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, fn := range inst.OnShutdown {
+			_ = fn()
+		}
+	})
+	src := sharedSources(dir)
+	if !src.safeSearch.Load() {
+		t.Error("safesearch = false, want true")
+	}
+	if src.rebindProtect.Load() {
+		t.Error("rebindProtect = true, want false")
+	}
+	if bm := src.blockMode.Load(); bm == nil || *bm != "nxdomain" {
+		t.Errorf("blockMode = %v, want nxdomain", bm)
+	}
+
+	// Turning SafeSearch off in settings must stick across loadSettings even
+	// when safesearch is enabled in the Corefile.
+	src.safeSearch.Store(false)
+	na := &NoAds{src: src, defSafeSearch: true}
+	if err := na.saveSettings(dir); err != nil {
+		t.Fatalf("saveSettings: %v", err)
+	}
+	na.loadSettings(dir)
+	if src.safeSearch.Load() {
+		t.Error("safesearch turned back on after loadSettings, want false")
+	}
+}

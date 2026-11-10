@@ -170,5 +170,8 @@ func validateCustomHosts(content string) []lineError {
 			break
 		}
 	}
+	if err := sc.Err(); err != nil {
+		errs = append(errs, lineError{0, "", err.Error()})
+	}
 	return errs
 }

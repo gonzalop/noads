@@ -9,6 +9,7 @@ import (
 
 // isPrivateIP reports whether ip is a private, loopback, or link-local address.
 func isPrivateIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
 	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
 }
 
