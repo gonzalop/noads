@@ -249,3 +249,25 @@ func TestUISchedule(t *testing.T) {
 		t.Errorf("unknown source: got %d", w.Code)
 	}
 }
+
+func TestUpdateSchedulesPrunesTempAllow(t *testing.T) {
+	na := &NoAds{}
+	now := time.Now()
+	m := map[string]time.Time{
+		"expired.example": now.Add(-time.Minute),
+		"active.example":  now.Add(10 * time.Minute),
+	}
+	na.reg().tempAllow.Store(&m)
+
+	na.updateSchedules(now)
+	got := na.reg().tempAllow.Load()
+	if got == nil {
+		t.Fatal("tempAllow is nil")
+	}
+	if _, ok := (*got)["expired.example"]; ok {
+		t.Error("expired.example was not pruned")
+	}
+	if _, ok := (*got)["active.example"]; !ok {
+		t.Error("active.example was pruned")
+	}
+}

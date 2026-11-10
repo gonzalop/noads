@@ -793,8 +793,24 @@ func TestQueryLogDeleteHistory(t *testing.T) {
 	for range 3 {
 		l.add(queryEntry{at: now.UnixNano(), name: "before.example."})
 	}
-	if st, _ := l.stats("1h", now); st.Total > 3 {
-		t.Fatalf("total %d", st.Total)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		l.mu.Lock()
+		n := int64(0)
+		if l.cur != nil {
+			n = l.cur.Domains["before.example"]
+		}
+		l.mu.Unlock()
+		if n == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("recorded %d, want 3 before delete", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st, _ := l.stats("1h", now); st.Total != 3 {
+		t.Fatalf("total %d, want 3", st.Total)
 	}
 
 	if err := l.deleteHistory(); err != nil {
@@ -803,7 +819,7 @@ func TestQueryLogDeleteHistory(t *testing.T) {
 	if st, _ := l.stats("1h", now); st.Total != 0 {
 		t.Errorf("total %d right after deleting, want 0 (no cached stats)", st.Total)
 	}
-	l.add(queryEntry{at: time.Now().UnixNano(), name: "after.example."})
+	l.add(queryEntry{at: now.UnixNano(), name: "after.example."})
 	l.stop()
 
 	lines := readSegments(t, l.dir)
@@ -814,7 +830,7 @@ func TestQueryLogDeleteHistory(t *testing.T) {
 	if len(sums) != 2 { // this hour's summary, saved on stop, and notes.txt
 		t.Errorf("summaries %v", sums)
 	}
-	s, _ := l.loadSum(time.Now().Truncate(time.Hour))
+	s, _ := l.loadSum(now.Truncate(time.Hour))
 	if s == nil || s.Domains["before.example"] != 0 || s.Domains["after.example"] != 1 {
 		t.Errorf("summary %+v, want only the query after deleting", s)
 	}

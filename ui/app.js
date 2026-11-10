@@ -665,6 +665,7 @@ $("check-close").addEventListener("click", () => checkDialog.close());
 checkDialog.addEventListener("click", (ev) => { if (ev.target === checkDialog) checkDialog.close(); });
 // "/" opens check, "?" opens help, unless the user is typing somewhere.
 document.addEventListener("keydown", (ev) => {
+  if (authRequired && !authenticated) return;
   const t = ev.target.tagName;
   if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT" || ev.ctrlKey || ev.metaKey) return;
   if (ev.key === "/") {
@@ -1344,7 +1345,7 @@ async function appendDomain(listId, domain) {
 
 function targetBlockList() {
   if (lastStatus && lastStatus.sources) {
-    const named = lastStatus.sources.filter((s) => s.kind === "named");
+    const named = lastStatus.sources.filter((s) => s.kind === "list");
     if (named.length > 0) return named[0].id;
   }
   return "blocked";
@@ -1948,6 +1949,7 @@ async function searchLog(more = false) {
   const before = more ? "&before=" + encodeURIComponent(logState.next) : "";
   const { ok, data } = await api("GET", "/api/queries?" + query + before);
   if (seq !== logState.seq) return;
+  ++logState.seq;
   btn.disabled = false;
   const msg = $("log-msg");
   if (!ok || !data) {
@@ -1988,12 +1990,13 @@ function showLogMsg() {
 // table keeps its scroll position, older pages and buttons while it updates.
 let liveBusy = false;
 async function liveLog() {
-  if (liveBusy || !logState.loaded) return;
+  if (liveBusy || !logState.loaded || (authRequired && !authenticated)) return;
   liveBusy = true;
   try {
     const seq = logState.seq;
-    const { ok, data } = await api("GET", "/api/queries?" + logState.query);
-    if (!ok || !data || seq !== logState.seq) return;
+    const query = logState.query;
+    const { ok, data } = await api("GET", "/api/queries?" + query);
+    if (!ok || !data || seq !== logState.seq || query !== logState.query) return;
     // Newest first: the new ones are those before the first one seen.
     const fresh = [];
     for (const e of data.entries) {
@@ -2337,12 +2340,13 @@ function showLogin() {
   $("logout-btn").hidden = true;
   $("app-view").hidden = true;
   $("header-controls").hidden = true;
-  $("login-password").value = "";
-  $("login-msg").textContent = "";
+  toggleLiveLog(false);
   if (loginDialog && !loginDialog.open) {
+    $("login-password").value = "";
+    $("login-msg").textContent = "";
     loginDialog.showModal();
+    $("login-password").focus();
   }
-  $("login-password").focus();
 }
 
 async function checkAuth() {
@@ -2383,6 +2387,9 @@ $("login-form").addEventListener("submit", async (e) => {
 
 $("logout-btn").addEventListener("click", async () => {
   await api("POST", "/api/logout");
+  $("log-rows")?.replaceChildren();
+  $("recent-rows")?.replaceChildren();
+  logState.loaded = false;
   showLogin();
 });
 

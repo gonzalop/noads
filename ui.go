@@ -829,6 +829,10 @@ func (u *webUI) handleAppendList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if file == customHostsFile {
+		writeError(w, http.StatusBadRequest, "cannot append a bare domain to custom hosts")
+		return
+	}
 	var req struct {
 		Domain string `json:"domain"`
 	}
@@ -1325,7 +1329,9 @@ func newRecentLog(n int) *recentLog { return &recentLog{buf: make([]recentEntry,
 
 func (l *recentLog) add(name, via string, qtype uint16, client net.Addr, by string) {
 	e := recentEntry{Time: time.Now().UTC(), Name: name, Via: via, Type: dns.TypeToString[qtype], Source: by}
-	if client != nil {
+	if ip := dnsClient(client); ip.IsValid() {
+		e.Client = ip.String()
+	} else if client != nil {
 		e.Client = client.String()
 		if host, _, err := net.SplitHostPort(e.Client); err == nil {
 			e.Client = host
