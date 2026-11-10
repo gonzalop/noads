@@ -157,7 +157,11 @@ func (na *NoAds) updateSchedules(t time.Time) {
 			log.Infof("Source %q is now scheduled %s", s.Name(), state)
 		}
 	}
-	if m := na.reg().tempAllow.Load(); m != nil && len(*m) > 0 {
+	for {
+		m := na.reg().tempAllow.Load()
+		if m == nil || len(*m) == 0 {
+			break
+		}
 		hasExpired := false
 		for _, v := range *m {
 			if !t.Before(v) {
@@ -165,14 +169,17 @@ func (na *NoAds) updateSchedules(t time.Time) {
 				break
 			}
 		}
-		if hasExpired {
-			fresh := make(map[string]time.Time)
-			for k, v := range *m {
-				if t.Before(v) {
-					fresh[k] = v
-				}
+		if !hasExpired {
+			break
+		}
+		fresh := make(map[string]time.Time)
+		for k, v := range *m {
+			if t.Before(v) {
+				fresh[k] = v
 			}
-			na.reg().tempAllow.Store(&fresh)
+		}
+		if na.reg().tempAllow.CompareAndSwap(m, &fresh) {
+			break
 		}
 	}
 }

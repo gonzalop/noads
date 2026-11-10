@@ -282,7 +282,9 @@ func (w *logWriter) run(quit, done chan struct{}) {
 		case <-flush.C:
 			w.flush()
 		case <-save.C:
-			w.l.saveCur()
+			if !w.rotate(time.Now()) {
+				w.l.saveCur()
+			}
 		case done := <-w.l.clearCh:
 			done <- w.clear()
 		case <-quit:
@@ -396,8 +398,7 @@ func (w *logWriter) startHour(h time.Time) {
 	w.l.mu.Unlock()
 }
 
-func (w *logWriter) record(e queryEntry) {
-	t := time.Unix(0, e.at)
+func (w *logWriter) rotate(t time.Time) bool {
 	if h := t.Truncate(time.Hour); h.After(w.hour) {
 		// An hour per file, so old ones can be deleted and searches can
 		// skip the hours they do not need.
@@ -405,7 +406,14 @@ func (w *logWriter) record(e queryEntry) {
 		w.l.saveCur()
 		w.startHour(h)
 		w.l.cleanup(t)
+		return true
 	}
+	return false
+}
+
+func (w *logWriter) record(e queryEntry) {
+	t := time.Unix(0, e.at)
+	w.rotate(t)
 	name := strings.ToLower(strings.TrimSuffix(e.name, "."))
 	if name == "" {
 		name = "."

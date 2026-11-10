@@ -3,6 +3,7 @@ package noads
 import (
 	"encoding/json/v2"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -160,13 +161,21 @@ func allowLocalChecks(t *testing.T) {
 // may read lists on the LAN. The rule runs on every connection, so it also
 // covers redirects and names that resolve to these addresses.
 func TestUICheckBlocklistRefusesLocalAddresses(t *testing.T) {
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		t.Setenv(k, "")
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "secret line\n")
 	}))
 	defer srv.Close()
 	_, h := newTestUI(t)
 
-	for _, url := range []string{srv.URL, "http://localhost:1/", "http://[::1]:1/", "http://169.254.169.254/latest/meta-data/"} {
+	urls := []string{srv.URL, "http://localhost:1/", "http://169.254.169.254/latest/meta-data/"}
+	if ln, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		ln.Close()
+		urls = append(urls, "http://[::1]:1/")
+	}
+	for _, url := range urls {
 		body, _ := json.Marshal(map[string]string{"url": url})
 		w := do(h, http.MethodPost, "/api/blocklists/check", string(body))
 		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "cannot be checked") {

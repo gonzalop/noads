@@ -219,6 +219,12 @@ func TestUIAppendList(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Errorf("unknown list: got %d, want 404", w.Code)
 	}
+
+	// 6. Append to custom hosts -> 400.
+	w = do(h, http.MethodPost, "/api/lists/custom/append", `{"domain":"example.com"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("custom list append: got %d, want 400", w.Code)
+	}
 }
 
 func TestUITempAllow(t *testing.T) {
