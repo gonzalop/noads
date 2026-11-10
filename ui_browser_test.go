@@ -1209,3 +1209,30 @@ func TestBrowserThemeToggle(t *testing.T) {
 	want(t, out, "theme2", "light|light")
 	want(t, out, "reset", "null|null")
 }
+
+func TestBrowserBackupRestoreRefreshesEditors(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	out := e.run(`
+    const dt = new DataTransfer();
+    dt.items.add(new File([JSON.stringify({
+      version: 1,
+      allow: "restored.example.com\n",
+      sources: { lists: [{ id: "blocked", name: "Blocked domains" }] }
+    })], "backup.json", { type: "application/json" }));
+    const input = document.getElementById("backup-file");
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change"));
+    click("#backup-import");
+    await sleep(400);
+    click('.tab[data-tab="allow"]');
+    const ta = document.querySelector('.panel[data-list="allow"] textarea');
+    out.afterRestore = ta.value.trim();
+    ta.value = "restored.example.com\nsecond.example.com\n";
+    ta.dispatchEvent(new Event("input"));
+    click('.panel[data-list="allow"] [data-act="save"]');
+    await sleep(400);
+    out.saveMsg = text('.panel[data-list="allow"] .msg');
+`, "", 5*time.Second)
+	want(t, out, "afterRestore", "restored.example.com")
+	want(t, out, "saveMsg", "Saved.")
+}

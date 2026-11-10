@@ -583,9 +583,15 @@ $("backup-import")?.addEventListener("click", async () => {
       return;
     }
     setMsg(msg, "ok", "Backup restored successfully! Reloading…");
+    const prevEditors = new Set(Object.keys(editors));
+    await refreshStatus();
+    for (const [id, ed] of Object.entries(editors)) {
+      if (prevEditors.has(id)) loadList(ed);
+    }
+    loadBlocklists();
+    if (currentPage === "queries" || currentPage === "config") refreshStats();
     setTimeout(() => {
       backupDialog.close();
-      refreshStatus();
     }, 1000);
   } catch (err) {
     setMsg(msg, "bad", "Invalid file: " + err.message);

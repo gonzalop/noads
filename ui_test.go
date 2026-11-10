@@ -1180,3 +1180,77 @@ func TestBlockModeAPI(t *testing.T) {
 		t.Fatalf("expected 400 for invalid mode, got %d", w.Code)
 	}
 }
+
+func TestUIBackupValidationAndStateReset(t *testing.T) {
+	u, h := newTestUI(t)
+	bm := "nxdomain"
+	u.na.reg().blockMode.Store(&bm)
+	do(h, http.MethodPost, "/api/temp-allow", `{"domain":"ads.example.com"}`)
+	do(h, http.MethodPost, "/api/lists/allow/append", `{"domain":"keep.example.com"}`)
+	do(h, http.MethodPost, "/api/lists/blocked/append", `{"domain":"later.example.com"}`)
+
+	bad := []struct {
+		name string
+		body string
+	}{
+		{"traversal-id", `{"sources":{"lists":[{"id":"../../escape","name":"x"}]}}`},
+		{"reserved-id-custom", `{"sources":{"lists":[{"id":"custom","name":"Custom"}]}}`},
+		{"reserved-id-blocklists", `{"sources":{"lists":[{"id":"blocklists","name":"Blocklists"}]}}`},
+		{"bad-blocklist-scheme", `{"blocklists":{"lists":[{"url":"file:///etc/passwd"}]}}`},
+		{"bad-blocklist-json", `{"blocklists":"not-an-object"}`},
+		{"bad-sources-blockmode", `{"sources":{"block_mode":"bogus"}}`},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			w := do(h, http.MethodPost, "/api/backup", tc.body)
+			if w.Code < 400 || w.Code >= 500 {
+				t.Fatalf("status = %d, want 4xx: %s", w.Code, w.Body.String())
+			}
+		})
+	}
+
+	w := do(h, http.MethodPost, "/api/backup", `{"sources":{"lists":[{"id":"blocked","name":"Blocked"}]}}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("valid restore status = %d: %s", w.Code, w.Body.String())
+	}
+	if got := u.na.reg().blockMode.Load(); got != nil && *got != "" {
+		t.Errorf("stale blockMode %q survived restore", *got)
+	}
+	if got := u.na.reg().tempAllow.Load(); got != nil && len(*got) > 0 {
+		t.Errorf("stale tempAllow %v survived restore", *got)
+	}
+	if _, err := os.Stat(filepath.Join(u.dir, allowFile)); !os.IsNotExist(err) {
+		t.Errorf("omitted allow.domains survived restore: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(u.dir, listsDir, "blocked.domains")); !os.IsNotExist(err) {
+		t.Errorf("omitted blocked.domains survived restore: %v", err)
+	}
+}
+
+func TestReservedListIDsAndLongCustomHostsLine(t *testing.T) {
+	u, h := newTestUI(t)
+	for _, tc := range []struct{ in, want string }{
+		{"Custom", "custom-2"},
+		{"Blocklists", "blocklists-2"},
+		{"Allow", "allow-2"},
+		{"Lists", "lists-2"},
+	} {
+		if got := u.na.newListID(tc.in); got != tc.want {
+			t.Errorf("newListID(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	longLine := "1.2.3.4 " + strings.Repeat("a", 70_000) + ".example\n"
+	if errs := validateCustomHosts(longLine); len(errs) == 0 {
+		t.Fatal("validateCustomHosts accepted >64KB line without error")
+	}
+
+	w := do(h, http.MethodGet, "/api/lists/custom", "")
+	var res listResponse
+	json.UnmarshalRead(w.Body, &res)
+	body, _ := json.Marshal(listRequest{Content: longLine, Version: res.Version})
+	w = do(h, http.MethodPut, "/api/lists/custom", string(body))
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("PUT /api/lists/custom with >64KB line: got %d, want 422", w.Code)
+	}
+}

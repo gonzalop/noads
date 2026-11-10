@@ -32,12 +32,15 @@ type NoAds struct {
 	src     *sources
 	srcOnce sync.Once
 
-	uiAddr      string // listen address of the web UI; empty disables it
-	reloadEvery time.Duration
-	lastCheck   atomic.Int64  // unix nanoseconds of the last reload check
-	recent      *recentLog    // recently blocked queries; nil without the UI
-	qlog        *queryLog     // nil without querylog
-	qlogKeep    time.Duration // querylog's keep; 0 without querylog
+	uiAddr           string // listen address of the web UI; empty disables it
+	reloadEvery      time.Duration
+	lastCheck        atomic.Int64  // unix nanoseconds of the last reload check
+	recent           *recentLog    // recently blocked queries; nil without the UI
+	qlog             *queryLog     // nil without querylog
+	qlogKeep         time.Duration // querylog's keep; 0 without querylog
+	defSafeSearch    bool
+	defRebindProtect *bool
+	defBlockMode     string
 }
 
 // reg returns the sources na uses.
@@ -45,7 +48,16 @@ func (na *NoAds) reg() *sources {
 	na.srcOnce.Do(func() {
 		if na.src == nil {
 			na.src = &sources{}
-			na.src.rebindProtect.Store(true)
+			na.src.safeSearch.Store(na.defSafeSearch)
+			if na.defRebindProtect != nil {
+				na.src.rebindProtect.Store(*na.defRebindProtect)
+			} else {
+				na.src.rebindProtect.Store(true)
+			}
+			if na.defBlockMode != "" {
+				bm := na.defBlockMode
+				na.src.blockMode.Store(&bm)
+			}
 		}
 	})
 	return na.src

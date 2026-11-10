@@ -245,7 +245,7 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 			}
 			na.qlogKeep = keep
 		case "safesearch":
-			na.reg().safeSearch.Store(true)
+			na.defSafeSearch = true
 		case "rebind_protect", "rebindprotect":
 			enabled := true
 			if c.NextArg() {
@@ -258,7 +258,7 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 					return c.Errf("invalid rebind_protect %q: must be on or off", c.Val())
 				}
 			}
-			na.reg().rebindProtect.Store(enabled)
+			na.defRebindProtect = &enabled
 		case "block_mode", "blockmode":
 			if !c.NextArg() {
 				return c.ArgErr()
@@ -267,7 +267,7 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 			if mode != "zero" && mode != "nxdomain" && mode != "nodata" && mode != "default" {
 				return c.Errf("invalid block_mode %q: must be zero, nxdomain, or nodata", mode)
 			}
-			na.reg().blockMode.Store(&mode)
+			na.defBlockMode = mode
 		default:
 			return c.Errf("unknown property '%s'", c.Val())
 		}

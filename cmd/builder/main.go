@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -242,8 +243,14 @@ func (r readerTo) WriteTo(w io.Writer) (int64, error) {
 	return n, err
 }
 
-// httpClient bounds each download (connect, headers and body) to 30s.
-var httpClient = &http.Client{Timeout: 30 * time.Second}
+var allowAddr = blocklists.AllowAddr
+
+// httpClient bounds each download (connect, headers and body) to 30s and
+// refuses loopback, link-local (cloud metadata), unspecified and multicast
+// addresses, including across redirects.
+var httpClient = blocklists.NewClient(30*time.Second, func(a netip.Addr) bool {
+	return allowAddr(a)
+})
 
 // cachePath is where the last good download of url is kept. The name is a
 // hash of the URL, so different URLs never share a file.
