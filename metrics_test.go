@@ -11,8 +11,8 @@ import (
 
 func TestBuildCollector(t *testing.T) {
 	dir := t.TempDir()
-	buildDir.Store(&dir)
-	t.Cleanup(func() { buildDir.Store(nil) })
+	acquireBuildDir(dir)
+	t.Cleanup(func() { releaseBuildDir(dir) })
 
 	// No file: no metrics, and no error.
 	if n := testutil.CollectAndCount(buildCollector{}); n != 0 {
@@ -52,5 +52,35 @@ coredns_noads_list_up{name="",url="https://b.example/hosts"} 0
 `
 	if err := testutil.CollectAndCompare(buildCollector{}, strings.NewReader(want)); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestBuildDirRefcounting(t *testing.T) {
+	dirA := filepath.Join(t.TempDir(), "a")
+	dirB := filepath.Join(t.TempDir(), "b")
+
+	acquireBuildDir(dirA + "/")
+	acquireBuildDir(dirA)
+	acquireBuildDir(dirB)
+	t.Cleanup(func() {
+		releaseBuildDir(dirA)
+		releaseBuildDir(dirA)
+		releaseBuildDir(dirB)
+	})
+
+	if got := currentBuildDir(); got != dirA {
+		t.Fatalf("currentBuildDir = %q, want %q", got, dirA)
+	}
+	releaseBuildDir(dirA + "/")
+	if got := currentBuildDir(); got != dirA {
+		t.Fatalf("after one release: currentBuildDir = %q, want %q", got, dirA)
+	}
+	releaseBuildDir(dirA)
+	if got := currentBuildDir(); got != dirB {
+		t.Fatalf("after releasing dirA: currentBuildDir = %q, want %q", got, dirB)
+	}
+	releaseBuildDir(dirB)
+	if got := currentBuildDir(); got != "" {
+		t.Fatalf("after releasing all: currentBuildDir = %q, want empty", got)
 	}
 }

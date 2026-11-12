@@ -141,6 +141,7 @@ var queryLogs = struct {
 }{m: map[string]*queryLog{}}
 
 func sharedQueryLog(dir string) *queryLog {
+	dir = filepath.Clean(dir)
 	queryLogs.Lock()
 	defer queryLogs.Unlock()
 	l := queryLogs.m[dir]

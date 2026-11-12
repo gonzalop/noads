@@ -478,6 +478,9 @@ func BenchmarkQueryLogRecord(b *testing.B) {
 func TestQueryLogSharedAcrossReload(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "querylog")
 	old := sharedQueryLog(dir)
+	if sharedQueryLog(dir+string(filepath.Separator)) != old {
+		t.Fatal("sharedQueryLog did not normalize directory path")
+	}
 	old.acquire(time.Hour)
 	l := sharedQueryLog(dir)
 	if l != old {

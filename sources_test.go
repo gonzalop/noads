@@ -346,6 +346,9 @@ func TestSourcesSharedAcrossInstances(t *testing.T) {
 		t.Error("a pause from the first instance's UI does not reach the second")
 	}
 
+	if sharedSources(dir+string(filepath.Separator)) != sharedSources(dir) {
+		t.Error("sharedSources did not normalize directory path")
+	}
 	if other := sharedSources(t.TempDir()); other == a.reg() {
 		t.Error("different directories share sources")
 	}
