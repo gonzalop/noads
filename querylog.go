@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -835,6 +836,20 @@ type statsResponse struct {
 	Refresh map[string]int64 `json:"refresh"`
 }
 
+func (r statsResponse) clone() statsResponse {
+	r.Queries = slices.Clone(r.Queries)
+	r.Blocked = slices.Clone(r.Blocked)
+	r.TopDomains = slices.Clone(r.TopDomains)
+	r.TopBlocked = slices.Clone(r.TopBlocked)
+	r.TopClients = slices.Clone(r.TopClients)
+	r.Types = slices.Clone(r.Types)
+	r.Sources = slices.Clone(r.Sources)
+	r.Exclude = slices.Clone(r.Exclude)
+	r.Aliases = slices.Clone(r.Aliases)
+	r.Refresh = maps.Clone(r.Refresh)
+	return r
+}
+
 // stats sums the hours of range rng ("1h", "24h", "7d" or "30d") up to now.
 // Buckets are aligned to the local clock. The top lists count whole hours,
 // so the first one in the range may add some queries from before it.
@@ -846,8 +861,9 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 	l.statsMu.Lock()
 	defer l.statsMu.Unlock()
 	if c, ok := l.cache[rng]; ok && now.Sub(c.at) < r.ttl && !now.Before(c.at) {
-		c.resp.Dropped = l.dropped.Load()
-		return c.resp, true
+		out := c.resp.clone()
+		out.Dropped = l.dropped.Load()
+		return out, true
 	}
 
 	_, off := now.Zone()
@@ -921,7 +937,7 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 	}
 	resp.Dropped = l.dropped.Load()
 	l.cache[rng] = cachedStats{at: now, resp: resp}
-	return resp, true
+	return resp.clone(), true
 }
 
 // parseKeep reads how long to keep the query log: a Go duration or a
