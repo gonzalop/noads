@@ -200,6 +200,7 @@ td.name { font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap:
 .tops td.name { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tops td.n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .tops td.pct { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; white-space: nowrap; }
+#log-section.disconnected { border-color: var(--bad); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 20%, transparent); }
 #log-form select { flex: 0 0 auto; }
 #log-settings h3 { font-size: 14px; margin: 0 0 4px; }
 #log-settings p { margin: 0 0 8px; }
@@ -569,7 +570,10 @@ try {
     </section>
 
     <section id="log-section" hidden>
-      <h2>Query log</h2>
+      <div class="row" style="justify-content:space-between;margin-bottom:12px">
+        <h2 style="margin:0">Query log</h2>
+        <span id="log-disconnected" class="pill bad" role="status" hidden>Cannot reach CoreDNS</span>
+      </div>
       <form id="log-form" class="row" style="margin-bottom:10px">
         <input type="text" id="log-name" placeholder="Domain contains…" aria-label="Domain contains" autocomplete="off" spellcheck="false">
         <input type="text" id="log-client" placeholder="Client IP or alias" aria-label="Client IP address or alias" autocomplete="off" spellcheck="false" style="flex:0 1 12em;min-width:8em">

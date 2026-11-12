@@ -25,10 +25,13 @@ async function api(method, path, body) {
   try {
     res = await fetch(path, opts);
   } catch (e) {
+    setDisconnected(true);
     return { ok: false, status: 0, data: { error: "Could not reach CoreDNS. Is it running?" } };
   }
   if (res.status === 401 && path !== "/api/login" && path !== "/api/auth") {
     showLogin();
+  } else if (res.ok && path !== "/api/status" && $("log-section")?.classList.contains("disconnected")) {
+    refreshStatus();
   }
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty or non-JSON body */ }
@@ -386,16 +389,26 @@ function renderSources(s) {
 let statusSeq = 0;
 let statusApplied = 0;
 
+function setDisconnected(disconnected) {
+  if (disconnected) {
+    $("state").className = "pill bad";
+    $("state").textContent = "Cannot reach CoreDNS";
+  }
+  $("log-section")?.classList.toggle("disconnected", disconnected);
+  const badge = $("log-disconnected");
+  if (badge) badge.hidden = !disconnected;
+}
+
 async function refreshStatus() {
   const seq = ++statusSeq;
-  const { ok, data } = await api("GET", "/api/status");
+  const { ok, status, data } = await api("GET", "/api/status");
   if (seq < statusApplied) return lastStatus;
   statusApplied = seq;
   if (!ok) {
-    $("state").className = "pill bad";
-    $("state").textContent = "Cannot reach CoreDNS";
+    if (status !== 401) setDisconnected(true);
     return null;
   }
+  setDisconnected(false);
   lastStatus = data;
   renderRecentTab(data.query_log);
   if (data.hostname) setHost(data.hostname);
@@ -2340,6 +2353,7 @@ function showLogin() {
   $("logout-btn").hidden = true;
   $("app-view").hidden = true;
   $("header-controls").hidden = true;
+  setDisconnected(false);
   toggleLiveLog(false);
   if (loginDialog && !loginDialog.open) {
     $("login-password").value = "";
