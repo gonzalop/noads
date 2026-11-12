@@ -134,11 +134,17 @@ func dnsClient(a net.Addr) netip.Addr {
 func (s *source) appliesTo(client netip.Addr) bool { return s.scope.Load().applies(client) }
 
 // setClients limits s to some clients, or to none with a nil scope, and
-// saves it. The caller serializes calls.
+// saves it.
 func (na *NoAds) setClients(dir string, s *source, sc *clientScope) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.get(s.id) != s {
+		return errUnknownSource
+	}
 	old := s.scope.Load()
 	s.scope.Store(sc)
-	if err := na.saveSettings(dir); err != nil {
+	if err := na.saveSettingsLocked(dir); err != nil {
 		s.scope.Store(old)
 		return errors.Join(errors.New("not saved"), err)
 	}

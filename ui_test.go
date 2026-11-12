@@ -3,6 +3,7 @@ package noads
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -719,12 +720,14 @@ func TestUIStaleSourceAfterIDReuse(t *testing.T) {
 	if again.ID != created.ID {
 		t.Fatalf("the new list got id %q, not %q, so this no longer tests id reuse", again.ID, created.ID)
 	}
-	w := httptest.NewRecorder()
-	u.mu.Lock()
-	ok := u.current(w, stale)
-	u.mu.Unlock()
-	if ok || w.Code != http.StatusNotFound {
-		t.Errorf("current(stale) = %v, code %d; want false, 404", ok, w.Code)
+	if err := u.na.setSchedule(u.dir, stale, nil); !errors.Is(err, errUnknownSource) {
+		t.Errorf("setSchedule(stale) = %v, want %v", err, errUnknownSource)
+	}
+	if err := u.na.setClients(u.dir, stale, nil); !errors.Is(err, errUnknownSource) {
+		t.Errorf("setClients(stale) = %v, want %v", err, errUnknownSource)
+	}
+	if err := u.na.deleteList(u.dir, stale); !errors.Is(err, errUnknownSource) {
+		t.Errorf("deleteList(stale) = %v, want %v", err, errUnknownSource)
 	}
 	if _, err := os.Stat(listPath(u.dir, u.na.reg().get(again.ID))); err != nil {
 		t.Errorf("new list's file: %v", err)

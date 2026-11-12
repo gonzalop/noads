@@ -103,12 +103,14 @@ func (s *source) pauseEnd() time.Time {
 
 // sources holds the registry of sources. The slice is replaced, never
 // changed, so lookups read it without locks.
+// Lock order: mu before loadMu.
 type sources struct {
 	once       sync.Once
 	list       atomic.Pointer[[]*source] // downloaded, named lists, allow
 	downloaded *source
 	allow      *source
 
+	mu     sync.Mutex // serializes settings, list metadata, and directory file mutations
 	loadMu sync.Mutex // serializes loads from the directory
 	stamp  string     // dirStamp of the last load, guarded by loadMu
 
@@ -338,6 +340,13 @@ const (
 // loadSettings reads sources.json: the named lists, and which sources are
 // off or paused. On first use it creates the first named list.
 func (na *NoAds) loadSettings(dir string) {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	na.loadSettingsLocked(dir)
+}
+
+func (na *NoAds) loadSettingsLocked(dir string) {
 	ensureREADME(dir)
 
 	var s settings
@@ -469,7 +478,7 @@ func (na *NoAds) loadSettings(dir string) {
 	}
 
 	if migrate {
-		if err := na.saveSettings(dir); err != nil {
+		if err := na.saveSettingsLocked(dir); err != nil {
 			log.Warningf("Could not save %s: %v", settingsFile, err)
 		}
 	}
@@ -551,8 +560,15 @@ This directory contains the runtime state, blocklists, and operational files for
 `
 
 // saveSettings writes the named lists, on/off state and pauses to
-// sources.json. The caller serializes calls.
+// sources.json.
 func (na *NoAds) saveSettings(dir string) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return na.saveSettingsLocked(dir)
+}
+
+func (na *NoAds) saveSettingsLocked(dir string) error {
 	cur := settings{Disabled: []string{}, Paused: map[string]time.Time{}, Lists: &[]listInfo{}, Schedules: map[string][]window{}, Clients: map[string]*clientScope{}}
 	for _, s := range na.reg().all() {
 		if s.disabled.Load() {
@@ -615,23 +631,34 @@ func (na *NoAds) setTempAllow(dir, domain string, until time.Time) error {
 		return errors.New("empty domain")
 	}
 	reg := na.reg()
-	old := reg.tempAllow.Load()
-	m := make(map[string]time.Time)
-	now := time.Now()
-	if old != nil {
-		for k, v := range *old {
-			if v.After(now) {
-				m[k] = v
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	var old *map[string]time.Time
+	for {
+		old = reg.tempAllow.Load()
+		m := make(map[string]time.Time)
+		now := time.Now()
+		if old != nil {
+			for k, v := range *old {
+				if v.After(now) {
+					m[k] = v
+				}
 			}
 		}
+		if until.After(now) {
+			m[domain] = until
+		} else {
+			delete(m, domain)
+		}
+		if reg.tempAllow.CompareAndSwap(old, &m) {
+			break
+		}
 	}
-	if until.After(now) {
-		m[domain] = until
-	} else {
-		delete(m, domain)
+	if err := na.saveSettingsLocked(dir); err != nil {
+		reg.tempAllow.Store(old)
+		return err
 	}
-	reg.tempAllow.Store(&m)
-	return na.saveSettings(dir)
+	return nil
 }
 
 const maxListName = 60
@@ -688,8 +715,16 @@ func isReservedListID(id string) bool {
 	return id == idDownloaded || id == idAllow || id == "custom" || id == "blocklists"
 }
 
-// createList adds an empty named block list. The caller serializes calls.
+var (
+	errUnknownSource = errors.New("unknown source")
+	errNotNamedList  = errors.New("only named lists can be renamed")
+)
+
+// createList adds an empty named block list.
 func (na *NoAds) createList(dir, name string) (*source, error) {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	name, err := na.checkListName(name, "")
 	if err != nil {
 		return nil, err
@@ -704,42 +739,193 @@ func (na *NoAds) createList(dir, name string) (*source, error) {
 	}
 	s.tr.Store(trie.NewBuilder().Build())
 
-	old := na.reg().named()
-	na.reg().setNamed(append(slices.Clone(old), s))
-	if err := na.saveSettings(dir); err != nil {
-		na.reg().setNamed(old)
+	old := r.named()
+	r.setNamed(append(slices.Clone(old), s))
+	if err := na.saveSettingsLocked(dir); err != nil {
+		r.setNamed(old)
 		os.Remove(path)
 		return nil, err
 	}
 	return s, nil
 }
 
-// renameList changes a named list's name. The caller serializes calls.
-func (na *NoAds) renameList(dir string, s *source, name string) error {
-	name, err := na.checkListName(name, s.id)
-	if err != nil {
+// deleteList removes a named list and its file.
+func (na *NoAds) deleteList(dir string, s *source) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.get(s.id) != s {
+		return errUnknownSource
+	}
+	old := r.named()
+	r.setNamed(slices.DeleteFunc(slices.Clone(old), func(x *source) bool { return x == s }))
+	if err := na.saveSettingsLocked(dir); err != nil {
+		r.setNamed(old)
 		return err
 	}
-	old := s.Name()
-	s.name.Store(&name)
-	if err := na.saveSettings(dir); err != nil {
-		s.name.Store(&old)
+	if err := os.Remove(listPath(dir, s)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Warningf("Could not delete the file of list %q: %v", s.Name(), err)
+	}
+	return nil
+}
+
+type listNameError struct{ err error }
+
+func (e listNameError) Error() string { return e.err.Error() }
+func (e listNameError) Unwrap() error { return e.err }
+
+// updateSource renames and/or enables or disables a source and saves settings.
+func (na *NoAds) updateSource(dir, id string, name *string, enabled *bool) (*source, error) {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.get(id)
+	if s == nil {
+		return nil, errUnknownSource
+	}
+	if name != nil && s.kind != kindList {
+		return nil, errNotNamedList
+	}
+	oldName := s.Name()
+	if name != nil {
+		checked, err := na.checkListName(*name, s.id)
+		if err != nil {
+			return nil, listNameError{err}
+		}
+		s.name.Store(&checked)
+	}
+	oldDisabled := s.disabled.Load()
+	if enabled != nil {
+		s.disabled.Store(!*enabled)
+	}
+	if err := na.saveSettingsLocked(dir); err != nil {
+		s.name.Store(&oldName)
+		s.disabled.Store(oldDisabled)
+		return nil, err
+	}
+	if name != nil {
+		log.Infof("List %q renamed to %q from the web UI", oldName, s.Name())
+	}
+	if enabled != nil {
+		log.Infof("Source %q turned %s from the web UI", s.Name(), map[bool]string{true: "on", false: "off"}[*enabled])
+	}
+	return s, nil
+}
+
+// pauseSources pauses one source (or all blocking sources when sourceID is empty)
+// for d, or resumes when d == 0.
+func (na *NoAds) pauseSources(dir, sourceID string, d time.Duration) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var targets []*source
+	if sourceID != "" {
+		s := r.get(sourceID)
+		if s == nil {
+			return errUnknownSource
+		}
+		targets = []*source{s}
+	} else {
+		for _, s := range r.all() {
+			if s.kind != kindAllow || d == 0 {
+				targets = append(targets, s)
+			}
+		}
+	}
+	var until int64
+	if d > 0 {
+		until = time.Now().Add(d).UnixNano()
+	}
+	resumeAll := d == 0 && sourceID == ""
+	for _, s := range targets {
+		s.pausedUntil.Store(until)
+		if resumeAll {
+			s.disabled.Store(false)
+		}
+		if d > 0 {
+			log.Infof("Source %q paused from the web UI for %v", s.Name(), d)
+		} else {
+			log.Infof("Source %q resumed from the web UI", s.Name())
+		}
+	}
+	// The pause applies even if saving fails; it is then lost on restart.
+	return na.saveSettingsLocked(dir)
+}
+
+func (na *NoAds) setQueryLogExclude(dir string, sc *clientScope) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	old := na.qlog.exclude.Load()
+	na.qlog.exclude.Store(sc)
+	if err := na.saveSettingsLocked(dir); err != nil {
+		na.qlog.exclude.Store(old)
 		return err
 	}
 	return nil
 }
 
-// deleteList removes a named list and its file. The caller serializes
-// calls.
-func (na *NoAds) deleteList(dir string, s *source) error {
-	old := na.reg().named()
-	na.reg().setNamed(slices.DeleteFunc(slices.Clone(old), func(x *source) bool { return x == s }))
-	if err := na.saveSettings(dir); err != nil {
-		na.reg().setNamed(old)
+func (na *NoAds) setClientAliases(dir string, al *clientAliases) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	old := r.aliases.Load()
+	r.aliases.Store(al)
+	if err := na.saveSettingsLocked(dir); err != nil {
+		r.aliases.Store(old)
 		return err
 	}
-	if err := os.Remove(listPath(dir, s)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Warningf("Could not delete the file of list %q: %v", s.Name(), err)
+	return nil
+}
+
+func (na *NoAds) setSafeSearch(dir string, enabled bool) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.safeSearch.Store(enabled)
+	return na.saveSettingsLocked(dir)
+}
+
+func (na *NoAds) setRebindProtect(dir string, enabled bool) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rebindProtect.Store(enabled)
+	return na.saveSettingsLocked(dir)
+}
+
+func (na *NoAds) setBlockMode(dir, mode string) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.blockMode.Store(&mode)
+	return na.saveSettingsLocked(dir)
+}
+
+func (na *NoAds) setQueryLogState(dir string, off bool, until int64) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	na.qlog.off.Store(off)
+	na.qlog.pausedUntil.Store(until)
+	// Like a source pause, it applies even if saving fails.
+	return na.saveSettingsLocked(dir)
+}
+
+// restoreBackup runs writeFiles and reloads settings and user lists while
+// blocking both settings mutations and directory reloads.
+func (na *NoAds) restoreBackup(dir string, writeFiles func() error) error {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.loadMu.Lock()
+	defer r.loadMu.Unlock()
+	if err := writeFiles(); err != nil {
+		return err
+	}
+	na.loadSettingsLocked(dir)
+	if !na.loadUserLists(dir) {
+		r.stamp = ""
 	}
 	return nil
 }

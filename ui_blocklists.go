@@ -122,8 +122,9 @@ func (u *webUI) handlePutBlocklists(w http.ResponseWriter, r *http.Request) {
 	}
 	data = append(data, '\n')
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	reg := u.na.reg()
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
 	current, err := u.readList(blocklistsFile)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

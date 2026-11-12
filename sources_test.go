@@ -1,11 +1,14 @@
 package noads
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,10 +161,12 @@ func TestListLifecycle(t *testing.T) {
 		t.Errorf("reserved id: %v %v", idOf(s3), err)
 	}
 
-	if err := na.renameList(dir, s, "Social"); err != nil || s.Name() != "Social" {
+	newName := "Social"
+	if _, err := na.updateSource(dir, s.id, &newName, nil); err != nil || s.Name() != "Social" {
 		t.Errorf("rename: %v", err)
 	}
-	if err := na.renameList(dir, s, "Blocked domains"); err == nil {
+	takenName := "Blocked domains"
+	if _, err := na.updateSource(dir, s.id, &takenName, nil); err == nil {
 		t.Error("renaming to a taken name should fail")
 	}
 
@@ -384,4 +389,93 @@ func TestTempAllow(t *testing.T) {
 	if !na.isBlocked("tracker.example.") {
 		t.Error("tracker.example. is not blocked after removing temporary allow")
 	}
+}
+
+func TestSourcesConcurrentMutationsAndReloads(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, allowFile), []byte("ok.example\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	na := newTestNoAds(t, dir)
+
+	const iters = 15
+	var wg sync.WaitGroup
+	wg.Add(5)
+
+	go func() {
+		defer wg.Done()
+		for i := range iters {
+			s, err := na.createList(dir, "Temp")
+			if err != nil {
+				t.Errorf("createList(%d): %v", i, err)
+				continue
+			}
+			renamed := fmt.Sprintf("Temp %d", i)
+			enabled := i%2 == 0
+			if _, err := na.updateSource(dir, s.id, &renamed, &enabled); err != nil && !errors.Is(err, errUnknownSource) {
+				t.Errorf("updateSource(%d): %v", i, err)
+			}
+			if err := na.setSchedule(dir, s, nil); err != nil && !errors.Is(err, errUnknownSource) {
+				t.Errorf("setSchedule(%d): %v", i, err)
+			}
+			if err := na.setClients(dir, s, nil); err != nil && !errors.Is(err, errUnknownSource) {
+				t.Errorf("setClients(%d): %v", i, err)
+			}
+			if err := na.deleteList(dir, s); err != nil && !errors.Is(err, errUnknownSource) {
+				t.Errorf("deleteList(%d): %v", i, err)
+			}
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for i := range iters {
+			until := time.Time{}
+			if i%2 == 0 {
+				until = time.Now().Add(time.Minute)
+			}
+			if err := na.setTempAllow(dir, "tracker.example", until); err != nil {
+				t.Errorf("setTempAllow(%d): %v", i, err)
+			}
+			na.updateSchedules(time.Now())
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for i := range iters {
+			allow := "ok.example\n"
+			if i%2 == 1 {
+				allow = "ok.example\nextra.example\n"
+			}
+			err := na.restoreBackup(dir, func() error {
+				if err := writeFileAtomic(filepath.Join(dir, allowFile), []byte(allow)); err != nil {
+					return err
+				}
+				return writeFileAtomic(filepath.Join(dir, settingsFile), []byte(`{"lists":[{"id":"blocked","name":"Blocked domains"}]}`))
+			})
+			if err != nil {
+				t.Errorf("restoreBackup(%d): %v", i, err)
+			}
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for range iters {
+			if err := na.ReloadIfChanged(dir); err != nil {
+				t.Errorf("ReloadIfChanged: %v", err)
+			}
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for range iters * 4 {
+			_ = na.isBlocked("tracker.example.")
+			_ = na.isBlocked("ok.example.")
+		}
+	}()
+
+	wg.Wait()
 }

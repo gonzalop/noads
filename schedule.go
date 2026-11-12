@@ -199,16 +199,21 @@ func (na *NoAds) runSchedules(quit <-chan struct{}) {
 	}
 }
 
-// setSchedule replaces a source's schedule and saves it. The caller
-// serializes calls.
+// setSchedule replaces a source's schedule and saves it.
 func (na *NoAds) setSchedule(dir string, s *source, ws []window) error {
 	ws, err := validateSchedule(ws)
 	if err != nil {
 		return err
 	}
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.get(s.id) != s {
+		return errUnknownSource
+	}
 	old := s.schedule()
 	s.sched.Store(&ws)
-	if err := na.saveSettings(dir); err != nil {
+	if err := na.saveSettingsLocked(dir); err != nil {
 		s.sched.Store(&old)
 		return errors.Join(errors.New("not saved"), err)
 	}
