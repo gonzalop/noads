@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // clientScope limits a source to some clients. A nil scope means every
@@ -49,7 +50,7 @@ func parseClients(lines []string, except bool) (*clientScope, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len([]rune(note)) > maxClientNote {
+		if utf8.RuneCountInString(note) > maxClientNote {
 			return nil, fmt.Errorf("the note of %s is longer than %d characters", addr, maxClientNote)
 		}
 		if strings.IndexFunc(note, unicode.IsControl) >= 0 {
@@ -384,7 +385,7 @@ func parseAliases(lines []string) (*clientAliases, error) {
 		}
 		ip = ip.Unmap()
 		ipStr := ip.String()
-		if len([]rune(name)) > maxClientAlias {
+		if utf8.RuneCountInString(name) > maxClientAlias {
 			return nil, fmt.Errorf("the alias of %s is longer than %d characters", ipStr, maxClientAlias)
 		}
 		if strings.IndexFunc(name, unicode.IsControl) >= 0 {

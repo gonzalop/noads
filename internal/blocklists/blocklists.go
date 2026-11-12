@@ -14,6 +14,7 @@ import (
 	"os"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // List is one downloadable blocklist.
@@ -111,7 +112,7 @@ func Validate(lists []List) error {
 			return fmt.Errorf("list %d: %s is listed twice", i+1, l.URL)
 		}
 		seen[l.URL] = true
-		if len(l.Name) > maxNameLen {
+		if utf8.RuneCountInString(l.Name) > maxNameLen {
 			return fmt.Errorf("list %d: name longer than %d characters", i+1, maxNameLen)
 		}
 	}

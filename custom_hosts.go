@@ -94,8 +94,11 @@ func (na *NoAds) loadCustomHosts(dir string) error {
 	return nil
 }
 
-// lookupCustom returns DNS answers for name and qtype, and whether the name exists.
-func (na *NoAds) lookupCustom(name string, qtype uint16) ([]dns.RR, bool) {
+// lookupCustom returns DNS answers for name, qtype, and qclass, and whether the name exists.
+func (na *NoAds) lookupCustom(name string, qtype, qclass uint16) ([]dns.RR, bool) {
+	if qclass != dns.ClassINET {
+		return nil, false
+	}
 	ch := na.reg().custom.Load()
 	if ch == nil {
 		return nil, false
@@ -107,10 +110,6 @@ func (na *NoAds) lookupCustom(name string, qtype uint16) ([]dns.RR, bool) {
 	if !ch.names[name] {
 		return nil, false
 	}
-	ttl := na.ttl
-	if ttl == 0 {
-		ttl = defaultTTL
-	}
 	var rrs []dns.RR
 	if qtype == dns.TypeA || qtype == dns.TypeANY {
 		for _, ip := range ch.v4[name] {
@@ -119,7 +118,7 @@ func (na *NoAds) lookupCustom(name string, qtype uint16) ([]dns.RR, bool) {
 					Name:   name,
 					Rrtype: dns.TypeA,
 					Class:  dns.ClassINET,
-					Ttl:    ttl,
+					Ttl:    na.ttl,
 				},
 				A: net.IP(ip.AsSlice()),
 			})
@@ -132,7 +131,7 @@ func (na *NoAds) lookupCustom(name string, qtype uint16) ([]dns.RR, bool) {
 					Name:   name,
 					Rrtype: dns.TypeAAAA,
 					Class:  dns.ClassINET,
-					Ttl:    ttl,
+					Ttl:    na.ttl,
 				},
 				AAAA: net.IP(ip.AsSlice()),
 			})

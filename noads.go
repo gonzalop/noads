@@ -49,17 +49,10 @@ type NoAds struct {
 func (na *NoAds) reg() *sources {
 	na.srcOnce.Do(func() {
 		if na.src == nil {
-			na.src = &sources{}
-			na.src.safeSearch.Store(na.defSafeSearch)
-			if na.defRebindProtect != nil {
-				na.src.rebindProtect.Store(*na.defRebindProtect)
-			} else {
-				na.src.rebindProtect.Store(true)
-			}
-			if na.defBlockMode != "" {
-				bm := na.defBlockMode
-				na.src.blockMode.Store(&bm)
-			}
+			r := &sources{}
+			r.init()
+			na.applyOptions(r, nil)
+			na.src = r
 		}
 	})
 	return na.src
@@ -94,7 +87,8 @@ func (na *NoAds) ServeDNS(ctx context.Context, w dns.ResponseWriter, r *dns.Msg)
 
 // serve answers r. qw, if not nil, is told why the answer was given.
 func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, client netip.Addr, qw *queryWriter) (int, error) {
-	name := r.Question[0].Name
+	q := r.Question[0]
+	name := q.Name
 	if isSignalName(name) && !na.allowed(name, client) {
 		if na.verbose {
 			log.Infof("Answering NXDOMAIN for %q from client at %v", name, w.RemoteAddr())
@@ -106,7 +100,7 @@ func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, cl
 		m.SetRcode(r, dns.RcodeNameError)
 		return dns.RcodeNameError, w.WriteMsg(m)
 	}
-	if rrs, exists := na.lookupCustom(name, r.Question[0].Qtype); exists {
+	if rrs, exists := na.lookupCustom(name, q.Qtype, q.Qclass); exists {
 		if qw != nil {
 			qw.result = resForwarded
 		}
@@ -126,7 +120,7 @@ func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, cl
 		return plugin.NextOrFailure(na.Name(), na.next, ctx, w, r)
 	}
 	if na.reg().safeSearch.Load() {
-		if rrs, match := safeSearchRecords(name, r.Question[0].Qtype, na.ttl); match {
+		if rrs, match := safeSearchRecords(name, q.Qtype, q.Qclass, na.ttl); match {
 			if qw != nil {
 				qw.result = resSafeSearch
 			}
@@ -268,7 +262,7 @@ func (na *NoAds) answer(name string, rtype uint16) dns.RR {
 // scope names.
 func (na *NoAds) isBlocked(name string) bool { return na.blockedBy(name, netip.Addr{}) != nil }
 
-func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
+func (na *NoAds) addPlugin(next plugin.Handler) plugin.Handler {
 	na.next = next
 	return na
 }

@@ -204,10 +204,14 @@ const (
 	sessionDuration   = 7 * 24 * time.Hour
 )
 
-func (u *webUI) signSession(expiry int64) string {
+func (u *webUI) sessionMAC(expiry int64) []byte {
 	mac := hmac.New(sha256.New, u.authKey)
 	fmt.Fprintf(mac, "%d:%s", expiry, u.password)
-	return hex.EncodeToString(mac.Sum(nil))
+	return mac.Sum(nil)
+}
+
+func (u *webUI) signSession(expiry int64) string {
+	return hex.EncodeToString(u.sessionMAC(expiry))
 }
 
 func (u *webUI) verifySession(token string) bool {
@@ -226,12 +230,7 @@ func (u *webUI) verifySession(token string) bool {
 	if err != nil {
 		return false
 	}
-	expectedHex := u.signSession(exp)
-	expectedSig, err := hex.DecodeString(expectedHex)
-	if err != nil {
-		return false
-	}
-	return hmac.Equal(sig, expectedSig)
+	return hmac.Equal(sig, u.sessionMAC(exp))
 }
 
 func (u *webUI) isAuthenticated(r *http.Request) bool {
@@ -614,7 +613,7 @@ func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	zone, _ := now.Zone()
 	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname}
-	u.na.fillStatus(&resp)
+	u.na.fillStatus(&resp, now)
 	if data, err := os.ReadFile(filepath.Join(u.dir, statusFile)); err == nil && jsontext.Value(data).IsValid() {
 		resp.LastBuild = data
 	}
@@ -708,9 +707,7 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req listRequest
-	r.Body = http.MaxBytesReader(w, r.Body, maxListSize+4096)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, maxListSize+4096, &req) {
 		return
 	}
 	content := strings.ReplaceAll(req.Content, "\r\n", "\n")
@@ -778,15 +775,13 @@ func (u *webUI) handleAppendList(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Domain string `json:"domain"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 1024, &req) {
 		return
 	}
 	domain := strings.TrimSpace(req.Domain)
 	domain = strings.TrimSuffix(domain, ".")
 	if domain == "" {
-		writeError(w, http.StatusBadRequest, "empty domain")
+		writeError(w, http.StatusUnprocessableEntity, "empty domain")
 		return
 	}
 	if errs := validateList(domain); len(errs) > 0 {
@@ -899,9 +894,7 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 		Minutes int    `json:"minutes"`
 		Source  string `json:"source"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 1024, &req) {
 		return
 	}
 	d := time.Duration(req.Minutes) * time.Minute
@@ -909,13 +902,12 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("minutes must be between 0 and %d", int(maxPause.Minutes())))
 		return
 	}
-	// The pause applies even if saving fails; it is then lost on restart.
 	if err := u.na.pauseSources(u.dir, req.Source, d); err != nil {
 		if errors.Is(err, errUnknownSource) {
 			writeError(w, http.StatusBadRequest, "unknown source")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "applied, but not saved: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -926,18 +918,17 @@ func (u *webUI) handleTempAllow(w http.ResponseWriter, r *http.Request) {
 		Domain  string `json:"domain"`
 		Minutes int    `json:"minutes"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 1024, &req) {
 		return
 	}
 	domain := strings.TrimSpace(req.Domain)
+	domain = strings.TrimSuffix(domain, ".")
 	if domain == "" {
-		writeError(w, http.StatusBadRequest, "empty domain")
+		writeError(w, http.StatusUnprocessableEntity, "empty domain")
 		return
 	}
-	if req.Minutes > 24*60 {
-		writeError(w, http.StatusBadRequest, "minutes too large")
+	if req.Minutes < 0 || req.Minutes > 24*60 {
+		writeError(w, http.StatusBadRequest, "minutes must be between 0 and 1440")
 		return
 	}
 	var until time.Time
@@ -957,14 +948,17 @@ func (u *webUI) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 1024, &req) {
 		return
 	}
 	s, err := u.na.createList(u.dir, req.Name)
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		var nameErr listNameError
+		if errors.As(err, &nameErr) {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
 		return
 	}
 	log.Infof("List %q created from the web UI", s.Name())
@@ -983,8 +977,10 @@ func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 		Enabled *bool   `json:"enabled"`
 		Name    *string `json:"name"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil || (req.Enabled == nil && req.Name == nil) {
+	if !decodeJSON(w, r, 1024, &req) {
+		return
+	}
+	if req.Enabled == nil && req.Name == nil {
 		writeError(w, http.StatusBadRequest, `invalid request: want {"enabled": true|false} and/or {"name": "..."}`)
 		return
 	}
@@ -1017,17 +1013,19 @@ func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Windows []window `json:"windows"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 8<<10, &req) {
 		return
 	}
 	if err := u.na.setSchedule(u.dir, s, req.Windows); err != nil {
-		if errors.Is(err, errUnknownSource) {
+		var schedErr scheduleError
+		switch {
+		case errors.Is(err, errUnknownSource):
 			writeError(w, http.StatusNotFound, "unknown source")
-			return
+		case errors.As(err, &schedErr):
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
 		}
-		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	log.Infof("Schedule of %q set from the web UI (%d windows)", s.Name(), len(req.Windows))
@@ -1046,9 +1044,7 @@ func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
 		Except  bool     `json:"except"`
 		Clients []string `json:"clients"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 32<<10, &req) {
 		return
 	}
 	var sc *clientScope
@@ -1208,9 +1204,7 @@ func (u *webUI) handleQueryLogExclude(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Clients []string `json:"clients"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 32<<10, &req) {
 		return
 	}
 	var sc *clientScope
@@ -1243,9 +1237,7 @@ func (u *webUI) handleQueryLogAliases(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Aliases []string `json:"aliases"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 32<<10, &req) {
 		return
 	}
 	al, err := parseAliases(req.Aliases)
@@ -1284,13 +1276,12 @@ func (u *webUI) handleSafeSearch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 1024, &req) {
 		return
 	}
 	if err := u.na.setSafeSearch(u.dir, req.Enabled); err != nil {
-		log.Warningf("Could not save %s: %v", settingsFile, err)
+		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
+		return
 	}
 	log.Infof("SafeSearch set to %v from the web UI", req.Enabled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": req.Enabled})
@@ -1300,13 +1291,12 @@ func (u *webUI) handleRebind(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 1024, &req) {
 		return
 	}
 	if err := u.na.setRebindProtect(u.dir, req.Enabled); err != nil {
-		log.Warningf("Could not save %s: %v", settingsFile, err)
+		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
+		return
 	}
 	log.Infof("DNS rebinding protection set to %v from the web UI", req.Enabled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": req.Enabled})
@@ -1316,9 +1306,7 @@ func (u *webUI) handleBlockMode(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Mode string `json:"mode"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 1024, &req) {
 		return
 	}
 	mode := strings.ToLower(req.Mode)
@@ -1330,7 +1318,8 @@ func (u *webUI) handleBlockMode(w http.ResponseWriter, r *http.Request) {
 		mode = "zero"
 	}
 	if err := u.na.setBlockMode(u.dir, mode); err != nil {
-		log.Warningf("Could not save %s: %v", settingsFile, err)
+		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
+		return
 	}
 	log.Infof("Block mode set to %q from the web UI", mode)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": mode})
@@ -1348,9 +1337,7 @@ func (u *webUI) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 		Minutes int  `json:"minutes"`
 		Off     bool `json:"off"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1024)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 1024, &req) {
 		return
 	}
 	d := time.Duration(req.Minutes) * time.Minute
@@ -1359,18 +1346,20 @@ func (u *webUI) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var until int64
+	if d > 0 {
+		until = time.Now().Add(d).UnixNano()
+	}
+	if err := u.na.setQueryLogState(u.dir, req.Off, until); err != nil {
+		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
+		return
+	}
 	switch {
 	case req.Off:
 		log.Infof("Query log turned off from the web UI")
 	case d > 0:
-		until = time.Now().Add(d).UnixNano()
 		log.Infof("Query log paused from the web UI for %v", d)
 	default:
 		log.Infof("Query log turned on from the web UI")
-	}
-	if err := u.na.setQueryLogState(u.dir, req.Off, until); err != nil {
-		writeError(w, http.StatusInternalServerError, "applied, but not saved: "+err.Error())
-		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -1443,6 +1432,20 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 
 // --- helpers ---
 
+func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
+	if err := json.UnmarshalRead(r.Body, dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
+		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+		return false
+	}
+	return true
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -1497,11 +1500,17 @@ func (u *webUI) handleGetBackup(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+const backupUploadTimeout = 60 * time.Second
+
 func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+	// A multi-megabyte restore over a slow link may outlast the 10s ReadTimeout
+	// and WriteTimeout (which starts when headers arrive).
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(backupUploadTimeout)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline.Add(5 * time.Second))
 	var b backupData
-	if err := json.UnmarshalRead(r.Body, &b); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid backup JSON: "+err.Error())
+	if !decodeJSON(w, r, 10<<20, &b) {
 		return
 	}
 	if b.Allow != "" {

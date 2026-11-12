@@ -107,7 +107,7 @@ func query(t *testing.T, na *NoAds, name, client string) bool {
 func TestClientsBlockAndPersist(t *testing.T) {
 	dir := t.TempDir()
 	na := newTestNoAds(t, dir)
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	kids, err := na.createList(dir, "Kids")
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestClientsBlockAndPersist(t *testing.T) {
 	}
 
 	fresh := newTestNoAds(t, dir)
-	fresh.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	fresh.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	if sc := fresh.src.get(kids.id).scope.Load(); sc == nil || sc.Except || strings.Join(sc.Clients, "|") != "192.168.1.40 # tablet" {
 		t.Errorf("scope not restored: %+v", sc)
 	}

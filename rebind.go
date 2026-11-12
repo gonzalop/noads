@@ -13,6 +13,18 @@ func isPrivateIP(ip netip.Addr) bool {
 	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
 }
 
+var localSuffixes = [...]string{
+	".local",
+	".lan",
+	".home",
+	".home.arpa",
+	".internal",
+	".intranet",
+	".corp",
+	".in-addr.arpa",
+	".ip6.arpa",
+}
+
 // isLocalDomain reports whether name is a local/private hostname or local TLD.
 func isLocalDomain(name string) bool {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
@@ -22,17 +34,6 @@ func isLocalDomain(name string) bool {
 	// Single label names (e.g. "localhost", "router", "printer")
 	if !strings.Contains(name, ".") {
 		return true
-	}
-	localSuffixes := []string{
-		".local",
-		".lan",
-		".home",
-		".home.arpa",
-		".internal",
-		".intranet",
-		".corp",
-		".in-addr.arpa",
-		".ip6.arpa",
 	}
 	for _, suffix := range localSuffixes {
 		if strings.HasSuffix(name, suffix) {

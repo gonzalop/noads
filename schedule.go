@@ -199,11 +199,16 @@ func (na *NoAds) runSchedules(quit <-chan struct{}) {
 	}
 }
 
+type scheduleError struct{ err error }
+
+func (e scheduleError) Error() string { return e.err.Error() }
+func (e scheduleError) Unwrap() error { return e.err }
+
 // setSchedule replaces a source's schedule and saves it.
 func (na *NoAds) setSchedule(dir string, s *source, ws []window) error {
 	ws, err := validateSchedule(ws)
 	if err != nil {
-		return err
+		return scheduleError{err}
 	}
 	r := na.reg()
 	r.mu.Lock()
