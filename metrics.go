@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/coredns/coredns/plugin"
 	"github.com/coredns/coredns/plugin/metrics"
+	"github.com/gonzalop/noads/internal/blocklists"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -129,17 +129,7 @@ func (buildCollector) Collect(ch chan<- prometheus.Metric) {
 	if dir == "" {
 		return
 	}
-	var st struct {
-		Finished time.Time `json:"finished"`
-		OK       bool      `json:"ok"`
-		Lists    []struct {
-			URL     string    `json:"url"`
-			Name    string    `json:"name"`
-			Entries int       `json:"entries"`
-			Status  string    `json:"status"`
-			Changed time.Time `json:"changed"`
-		} `json:"lists"`
-	}
+	var st blocklists.BuildStatus
 	data, err := os.ReadFile(filepath.Join(dir, statusFile))
 	if err != nil || json.Unmarshal(data, &st) != nil {
 		return

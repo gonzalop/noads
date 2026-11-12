@@ -256,6 +256,66 @@ func (l *queryLog) stop() {
 	}
 }
 
+func (na *NoAds) hasQueryLog() bool { return na.qlog != nil }
+
+func (na *NoAds) queryLogStats(rng string, now time.Time) (statsResponse, bool, bool) {
+	if na.qlog == nil {
+		return statsResponse{}, false, true
+	}
+	st, ok := na.qlog.stats(rng, now)
+	if !ok {
+		return statsResponse{}, true, false
+	}
+	notes := na.clientNotes()
+	for i := range st.TopClients {
+		st.TopClients[i].Note = notes[st.TopClients[i].Name]
+		st.TopClients[i].Alias = na.resolveClientName(st.TopClients[i].Name)
+	}
+	st.Refresh = make(map[string]int64, len(statsRanges))
+	for name, r := range statsRanges {
+		st.Refresh[name] = int64(r.ttl / time.Second)
+	}
+	st.Exclude = []string{}
+	if sc := na.qlog.exclude.Load(); sc != nil {
+		st.Exclude = sc.Clients
+	}
+	st.Aliases = []string{}
+	if al := na.reg().aliases.Load(); al != nil {
+		st.Aliases = al.lines
+	}
+	st.Off = na.qlog.off.Load()
+	if t := na.qlog.pauseEnd(); !t.IsZero() {
+		st.PausedUntil = &t
+	}
+	return st, true, true
+}
+
+func (na *NoAds) searchQueries(q searchQuery, deadline time.Time) (searchResult, error) {
+	if na.qlog == nil {
+		return searchResult{Entries: []logLine{}}, nil
+	}
+	res, err := na.qlog.search(q, deadline)
+	if err != nil {
+		return res, err
+	}
+	notes := na.clientNotes()
+	for i := range res.Entries {
+		res.Entries[i].Note = notes[res.Entries[i].Client]
+		res.Entries[i].Alias = na.resolveClientName(res.Entries[i].Client)
+	}
+	return res, nil
+}
+
+func (na *NoAds) deleteQueryHistory() error {
+	if na.qlog != nil {
+		if err := na.qlog.deleteHistory(); err != nil {
+			return err
+		}
+	}
+	na.clearRecent()
+	return nil
+}
+
 // logWriter is the state of the writer goroutine.
 type logWriter struct {
 	l       *queryLog

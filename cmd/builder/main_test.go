@@ -190,7 +190,7 @@ func TestBuildWritesStatus(t *testing.T) {
 	out := filepath.Join(dir, "baddomains.bin")
 	statusPath := filepath.Join(dir, "last-build.json")
 
-	st := buildStatus{Started: time.Now()}
+	st := blocklists.BuildStatus{Started: time.Now()}
 	if err := build(&st, out, extra, filepath.Join(dir, "allow.domains"), filepath.Join(dir, "cache"), urlLists(srv.URL)); err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestBuildWritesStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got buildStatus
+	var got blocklists.BuildStatus
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatalf("status is not valid JSON: %v\n%s", err, data)
 	}
@@ -232,7 +232,7 @@ func TestBuildMissingExtraIsOK(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	var st buildStatus
+	var st blocklists.BuildStatus
 	err := build(&st, filepath.Join(dir, "out.bin"), filepath.Join(dir, "nope"), filepath.Join(dir, "nope2"), filepath.Join(dir, "cache"), urlLists(srv.URL))
 	if err != nil {
 		t.Fatalf("missing extra file should not fail the build: %v", err)
@@ -241,7 +241,7 @@ func TestBuildMissingExtraIsOK(t *testing.T) {
 
 func TestBuildFailsOnUnreadableExtra(t *testing.T) {
 	dir := t.TempDir()
-	var st buildStatus
+	var st blocklists.BuildStatus
 	// A directory cannot be read as a domains file.
 	err := build(&st, filepath.Join(dir, "out.bin"), dir, filepath.Join(dir, "nope"), filepath.Join(dir, "cache"), nil)
 	if err == nil {
@@ -251,7 +251,7 @@ func TestBuildFailsOnUnreadableExtra(t *testing.T) {
 
 func TestBuildFailsOnUnreadableAllow(t *testing.T) {
 	dir := t.TempDir()
-	var st buildStatus
+	var st blocklists.BuildStatus
 	err := build(&st, filepath.Join(dir, "out.bin"), filepath.Join(dir, "nope"), dir, filepath.Join(dir, "cache"), nil)
 	if err == nil {
 		t.Fatal("expected an error for an unreadable allowed domains file")
@@ -265,7 +265,7 @@ func TestBuildWithoutUserLists(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	var st buildStatus
+	var st blocklists.BuildStatus
 	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", filepath.Join(dir, "cache"), urlLists(srv.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestBuildFallsBackToCache(t *testing.T) {
 
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "cache")
-	var st buildStatus
+	var st blocklists.BuildStatus
 	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestBuildFallsBackToCache(t *testing.T) {
 	}
 
 	fail = true
-	st = buildStatus{}
+	st = blocklists.BuildStatus{}
 	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err != nil {
 		t.Fatalf("a failed download with a cached copy should not fail the build: %v", err)
 	}
@@ -313,7 +313,7 @@ func TestBuildFallsBackToCache(t *testing.T) {
 	}
 
 	// No cached copy: the build fails and the list is reported.
-	st = buildStatus{}
+	st = blocklists.BuildStatus{}
 	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", filepath.Join(dir, "empty-cache"), urlLists(srv.URL)); err == nil {
 		t.Fatal("expected an error without a cached copy")
 	}
@@ -433,13 +433,13 @@ func TestBuildDropsCacheThatDoesNotParse(t *testing.T) {
 
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "cache")
-	var st buildStatus
+	var st blocklists.BuildStatus
 	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err == nil {
 		t.Fatal("expected a parse error")
 	}
 
 	body = "ads.example.com\n"
-	st = buildStatus{}
+	st = blocklists.BuildStatus{}
 	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err != nil {
 		t.Fatalf("second build: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestBuildFailsOnListWithNoDomains(t *testing.T) {
 
 	dir := t.TempDir()
 	out, cache := filepath.Join(dir, "out.bin"), filepath.Join(dir, "cache")
-	var st buildStatus
+	var st blocklists.BuildStatus
 	if err := build(&st, out, "", "", cache, urlLists(srv.URL)); err != nil {
 		t.Fatalf("first build: %v", err)
 	}
@@ -472,7 +472,7 @@ func TestBuildFailsOnListWithNoDomains(t *testing.T) {
 	}
 
 	body = "<!DOCTYPE html>\n<html>\n<body>Moved</body>\n</html>\n"
-	st = buildStatus{}
+	st = blocklists.BuildStatus{}
 	if err := build(&st, out, "", "", cache, urlLists(srv.URL)); err == nil {
 		t.Fatal("expected an error for a list with no valid domains")
 	}
@@ -510,9 +510,9 @@ func TestBuildReportsWhenListChanged(t *testing.T) {
 
 	dir := t.TempDir()
 	cache := filepath.Join(dir, "cache")
-	run := func() listResult {
+	run := func() blocklists.ListResult {
 		t.Helper()
-		var st buildStatus
+		var st blocklists.BuildStatus
 		if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err != nil {
 			t.Fatal(err)
 		}
@@ -566,7 +566,7 @@ func TestBuildDropsUnparseableStaleCache(t *testing.T) {
 	os.WriteFile(p, []byte(strings.Repeat("a", 70*1024)+"\n"), 0644)
 	os.WriteFile(p+".etag", []byte(`"x"`), 0644)
 
-	var st buildStatus
+	var st blocklists.BuildStatus
 	if err := build(&st, filepath.Join(dir, "out.bin"), "", "", cache, urlLists(srv.URL)); err == nil {
 		t.Fatal("expected an error for an unparseable cached copy")
 	}

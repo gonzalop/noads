@@ -178,8 +178,8 @@ func TestUICheckBlocklistRefusesLocalAddresses(t *testing.T) {
 	for _, url := range urls {
 		body, _ := json.Marshal(map[string]string{"url": url})
 		w := do(h, http.MethodPost, "/api/blocklists/check", string(body))
-		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "cannot be checked") {
-			t.Errorf("%s: got %d %s, want 422 cannot be checked", url, w.Code, w.Body.String())
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "is not allowed") {
+			t.Errorf("%s: got %d %s, want 422 is not allowed", url, w.Code, w.Body.String())
 		}
 	}
 

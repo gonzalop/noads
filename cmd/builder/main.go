@@ -47,7 +47,7 @@ func main() {
 		return
 	}
 
-	st := buildStatus{Version: version, Started: time.Now().UTC()}
+	st := blocklists.BuildStatus{Version: version, Started: time.Now().UTC()}
 	lists, config, err := resolveLists(*listsPath, urls)
 	st.Config = config
 	if err == nil {
@@ -66,40 +66,6 @@ func main() {
 	if err != nil {
 		fatalf("%v", err)
 	}
-}
-
-// buildStatus is the summary written by -status, so other tools (such as a
-// web UI) can show the outcome of the last build.
-type buildStatus struct {
-	Version  string    `json:"version"`
-	Started  time.Time `json:"started"`
-	Finished time.Time `json:"finished"`
-	OK       bool      `json:"ok"`
-	Error    string    `json:"error,omitempty"`
-	// Entries is the number of domains accepted from all sources. A domain
-	// listed in several sources is counted once per source.
-	Entries int `json:"entries"`
-	// Allowed is the number of entries in the allowlist.
-	Allowed int `json:"allowed"`
-	Nodes   int `json:"nodes"`
-	// Config says where the lists came from: "file" (-lists), "flags"
-	// (-url) or "defaults".
-	Config string       `json:"config"`
-	Lists  []listResult `json:"lists"`
-}
-
-// listResult is the outcome for one downloaded list.
-type listResult struct {
-	URL     string `json:"url"`
-	Name    string `json:"name,omitempty"`
-	Entries int    `json:"entries"`
-	// Status is "ok" (downloaded), "not_modified" (cache still current),
-	// "stale" (download failed, the cached copy was used) or "error".
-	Status string `json:"status"`
-	Error  string `json:"error,omitempty"`
-	// Changed is when the list's content last changed, as far as the
-	// cache knows: the time of the last download that brought new content.
-	Changed time.Time `json:"changed,omitzero"`
 }
 
 // resolveLists picks the lists to download: blocklists.json if it exists,
@@ -131,7 +97,7 @@ func resolveLists(listsPath string, urls []string) ([]blocklists.List, string, e
 	return blocklists.Default, "defaults", nil
 }
 
-func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, lists []blocklists.List) error {
+func build(st *blocklists.BuildStatus, outFile, extraPath, allowPath, cacheDir string, lists []blocklists.List) error {
 	builder := trie.NewBuilder()
 
 	var n int
@@ -171,7 +137,7 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, list
 		return fmt.Errorf("creating cache dir: %w", err)
 	}
 	for _, l := range lists {
-		res := listResult{URL: l.URL, Name: l.Name, Status: "ok"}
+		res := blocklists.ListResult{URL: l.URL, Name: l.Name, Status: "ok"}
 		fmt.Printf("Fetching %s...\n", l.URL)
 		data, notModified, err := fetchWithCache(l.URL, cacheDir)
 		if notModified {
@@ -218,7 +184,7 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, list
 	return nil
 }
 
-func writeStatus(path string, st *buildStatus) error {
+func writeStatus(path string, st *blocklists.BuildStatus) error {
 	data, err := json.Marshal(st, jsontext.WithIndent("  "))
 	if err != nil {
 		return err
@@ -231,7 +197,7 @@ func fatalf(format string, args ...any) {
 	os.Exit(1)
 }
 
-var maxListBytes int64 = 50 << 20 // 50 MB, matching ui_blocklists.go maxCheckSize
+var maxListBytes = blocklists.MaxListBytes
 
 // readerTo lets atomicfile.Write stream from a reader up to maxListBytes.
 type readerTo struct{ io.Reader }
