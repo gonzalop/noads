@@ -92,7 +92,7 @@ type queryWriter struct {
 }
 
 func (qw *queryWriter) WriteMsg(m *dns.Msg) error {
-	if !qw.wrote {
+	if !qw.wrote && m != nil {
 		qw.wrote, qw.rcode = true, m.Rcode
 	}
 	return qw.ResponseWriter.WriteMsg(m)

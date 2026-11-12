@@ -217,6 +217,9 @@ type cnameWriter struct {
 }
 
 func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
+	if res == nil {
+		return cw.ResponseWriter.WriteMsg(nil)
+	}
 	for _, rr := range res.Answer {
 		c, ok := rr.(*dns.CNAME)
 		if !ok {
@@ -227,7 +230,7 @@ func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
 			return nil
 		}
 	}
-	if cw.na.reg().rebindProtect.Load() && res != nil && !res.Authoritative {
+	if cw.na.reg().rebindProtect.Load() && !res.Authoritative {
 		var name string
 		if cw.req != nil && len(cw.req.Question) > 0 {
 			name = cw.req.Question[0].Name

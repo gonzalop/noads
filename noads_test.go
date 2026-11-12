@@ -571,3 +571,25 @@ func TestServeDNSBlockModes(t *testing.T) {
 		t.Fatalf("nodata block: code %d, answer %v", code, rec.Msg.Answer)
 	}
 }
+
+type captureNilWriter struct {
+	*test.ResponseWriter
+	wroteNil bool
+}
+
+func (w *captureNilWriter) WriteMsg(m *dns.Msg) error {
+	w.wroteNil = m == nil
+	return nil
+}
+
+func TestCNAMEWriterNilMsg(t *testing.T) {
+	w := &captureNilWriter{ResponseWriter: &test.ResponseWriter{}}
+	qw := &queryWriter{ResponseWriter: w}
+	cw := &cnameWriter{ResponseWriter: qw, na: &NoAds{}}
+	if err := cw.WriteMsg(nil); err != nil {
+		t.Fatalf("WriteMsg(nil) = %v", err)
+	}
+	if !w.wroteNil || qw.wrote {
+		t.Errorf("wroteNil=%v qw.wrote=%v, want true/false", w.wroteNil, qw.wrote)
+	}
+}
