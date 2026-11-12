@@ -586,30 +586,6 @@ type sourceInfo struct {
 	Clients *clientScope `json:"clients,omitempty"`
 }
 
-func infoOf(s *source) sourceInfo {
-	info := sourceInfo{ID: s.id, Name: s.Name(), Kind: s.kind.String(), Enabled: !s.disabled.Load(), Entries: s.entries.Load(), Blocked: s.blocked.Load()}
-	if t := s.pauseEnd(); !t.IsZero() {
-		t = t.UTC()
-		info.PausedUntil = &t
-	}
-	info.Schedule = s.schedule()
-	if info.Schedule == nil {
-		info.Schedule = []window{}
-	}
-	info.ScheduledOff = s.schedOff.Load()
-	info.Clients = s.scope.Load()
-	now := time.Now()
-	if t := nextChange(info.Schedule, now); !t.IsZero() {
-		info.NextChangeClock = t.Format("15:04")
-		if t.YearDay() != now.YearDay() || t.Year() != now.Year() {
-			info.NextChangeClock = t.Format("Mon 15:04")
-		}
-		t = t.UTC()
-		info.NextChange = &t
-	}
-	return info
-}
-
 type statusResponse struct {
 	Now time.Time `json:"now"`
 	// Clock and Zone are the server's local time and zone, which
@@ -637,42 +613,8 @@ type statusResponse struct {
 func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	zone, _ := now.Zone()
-	mode := "zero"
-	if bm := u.na.reg().blockMode.Load(); bm != nil && *bm != "" {
-		mode = *bm
-	}
-	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname, TotalBlocked: u.na.reg().totalBlocked.Load(), SafeSearch: u.na.reg().safeSearch.Load(), RebindProtect: u.na.reg().rebindProtect.Load(), BlockMode: mode}
-	resp.QueryLog = u.na.qlog != nil && u.na.qlog.logging()
-	for _, s := range u.na.reg().all() {
-		resp.Sources = append(resp.Sources, infoOf(s))
-	}
-	if ts := u.na.reg().loadedAt.Load(); ts != 0 {
-		t := time.Unix(ts, 0).UTC()
-		resp.Blocklist.LoadedAt = &t
-	}
-	if m := u.na.reg().tempAllow.Load(); m != nil && len(*m) > 0 {
-		now := time.Now()
-		resp.TempAllow = make(map[string]time.Time)
-		for k, v := range *m {
-			if v.After(now) {
-				resp.TempAllow[k] = v.UTC()
-			}
-		}
-	}
-	if tr := u.na.reg().downloaded.tr.Load(); tr != nil {
-		resp.Blocklist.Nodes = len(tr.Nodes)
-		if tr.BuildTime != 0 {
-			t := time.Unix(tr.BuildTime, 0).UTC()
-			resp.Blocklist.BuiltAt = &t
-		}
-	}
-	if every := u.na.reloadEvery; every > 0 {
-		next := time.Unix(0, u.na.lastCheck.Load()).Add(every)
-		if now := time.Now(); next.Before(now) {
-			next = now // a check is due now
-		}
-		resp.Reload = &reloadInfo{EverySeconds: every.Seconds(), NextCheck: next.UTC()}
-	}
+	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname}
+	u.na.fillStatus(&resp)
 	if data, err := os.ReadFile(filepath.Join(u.dir, statusFile)); err == nil && jsontext.Value(data).IsValid() {
 		resp.LastBuild = data
 	}
@@ -739,16 +681,12 @@ func version(content string) string {
 // listFile returns the file, relative to the blocklist directory, of the
 // editable list named in the URL: "allow" or a named list's id.
 func (u *webUI) listFile(w http.ResponseWriter, r *http.Request) (string, bool) {
-	name := r.PathValue("list")
-	if name == "custom" {
-		return customHostsFile, true
-	}
-	s := u.na.reg().get(name)
-	if s == nil || s.kind == kindDownloaded {
+	file, ok := u.na.editableListFile(r.PathValue("list"))
+	if !ok {
 		writeError(w, http.StatusNotFound, "unknown list")
 		return "", false
 	}
-	return listRel(s), true
+	return file, true
 }
 
 func (u *webUI) handleGetList(w http.ResponseWriter, r *http.Request) {
@@ -793,40 +731,39 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reg := u.na.reg()
-	reg.mu.Lock()
-	defer reg.mu.Unlock()
-	if _, ok := u.listFile(w, r); !ok { // deleted while the body was read
-		return
-	}
-	current, err := u.readList(file)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if req.Version != version(current) {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"error":   "the file was changed by someone else; reload it and apply your edits again",
-			"version": version(current),
-		})
-		return
-	}
-	path := filepath.Join(u.dir, file)
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := writeFileAtomic(path, []byte(content)); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if file == customHostsFile {
-		if err := u.na.loadCustomHosts(u.dir); err != nil {
+	u.na.withLock(func() {
+		if _, ok := u.listFile(w, r); !ok { // deleted while the body was read
+			return
+		}
+		current, err := u.readList(file)
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-	}
-	writeJSON(w, http.StatusOK, listResponse{Content: content, Version: version(content)})
+		if req.Version != version(current) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":   "the file was changed by someone else; reload it and apply your edits again",
+				"version": version(current),
+			})
+			return
+		}
+		path := filepath.Join(u.dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := writeFileAtomic(path, []byte(content)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if file == customHostsFile {
+			if err := u.na.loadCustomHosts(u.dir); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, listResponse{Content: content, Version: version(content)})
+	})
 }
 
 func (u *webUI) handleAppendList(w http.ResponseWriter, r *http.Request) {
@@ -857,47 +794,46 @@ func (u *webUI) handleAppendList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reg := u.na.reg()
-	reg.mu.Lock()
-	defer reg.mu.Unlock()
-	if _, ok := u.listFile(w, r); !ok {
-		return
-	}
-	current, err := u.readList(file)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	lines := strings.Split(current, "\n")
-	for _, l := range lines {
-		for _, d := range trie.HostsLineDomains(l) {
-			if strings.EqualFold(d, domain) {
-				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already_present": true})
-				return
+	u.na.withLock(func() {
+		if _, ok := u.listFile(w, r); !ok {
+			return
+		}
+		current, err := u.readList(file)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		lines := strings.Split(current, "\n")
+		for _, l := range lines {
+			for _, d := range trie.HostsLineDomains(l) {
+				if strings.EqualFold(d, domain) {
+					writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already_present": true})
+					return
+				}
 			}
 		}
-	}
 
-	newContent := current
-	if newContent != "" && !strings.HasSuffix(newContent, "\n") {
-		newContent += "\n"
-	}
-	newContent += domain + "\n"
-	if len(newContent) > maxListSize {
-		writeError(w, http.StatusRequestEntityTooLarge, "file too large")
-		return
-	}
+		newContent := current
+		if newContent != "" && !strings.HasSuffix(newContent, "\n") {
+			newContent += "\n"
+		}
+		newContent += domain + "\n"
+		if len(newContent) > maxListSize {
+			writeError(w, http.StatusRequestEntityTooLarge, "file too large")
+			return
+		}
 
-	path := filepath.Join(u.dir, file)
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := writeFileAtomic(path, []byte(newContent)); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already_present": false, "version": version(newContent)})
+		path := filepath.Join(u.dir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := writeFileAtomic(path, []byte(newContent)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already_present": false, "version": version(newContent)})
+	})
 }
 
 // validateList checks a list with the rules the builder uses, and also
@@ -1032,14 +968,14 @@ func (u *webUI) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Infof("List %q created from the web UI", s.Name())
-	writeJSON(w, http.StatusOK, infoOf(s))
+	writeJSON(w, http.StatusOK, s.info())
 }
 
 // handleSource turns a source on or off and, for named lists, renames it.
 // On/off is saved, so it survives restarts.
 func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("source")
-	if u.na.reg().get(id) == nil {
+	if u.na.sourceByID(id) == nil {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return
 	}
@@ -1067,13 +1003,13 @@ func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, infoOf(s))
+	writeJSON(w, http.StatusOK, s.info())
 }
 
 // handleSchedule sets the windows when a source is active; none means
 // always.
 func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
-	s := u.na.reg().get(r.PathValue("source"))
+	s := u.na.sourceByID(r.PathValue("source"))
 	if s == nil {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return
@@ -1095,13 +1031,13 @@ func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Infof("Schedule of %q set from the web UI (%d windows)", s.Name(), len(req.Windows))
-	writeJSON(w, http.StatusOK, infoOf(s))
+	writeJSON(w, http.StatusOK, s.info())
 }
 
 // handleClients sets the clients a source applies to. No clients means
 // every client.
 func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
-	s := u.na.reg().get(r.PathValue("source"))
+	s := u.na.sourceByID(r.PathValue("source"))
 	if s == nil {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return
@@ -1136,13 +1072,13 @@ func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
 		n = len(sc.Clients)
 	}
 	log.Infof("Clients of %q set from the web UI (%d clients)", s.Name(), n)
-	writeJSON(w, http.StatusOK, infoOf(s))
+	writeJSON(w, http.StatusOK, s.info())
 }
 
 // handleDeleteSource deletes a named list and its file.
 func (u *webUI) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
-	s := u.na.reg().get(r.PathValue("source"))
-	if s == nil || s.kind != kindList {
+	s := u.na.sourceByID(r.PathValue("source"))
+	if s == nil || !s.isNamedList() {
 		writeError(w, http.StatusNotFound, "unknown list")
 		return
 	}
@@ -1194,22 +1130,17 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 		client = p.Addr()
 	}
 	fqdn := dns.Fqdn(name)
-	resp := checkResponse{Domain: name, Loaded: map[string]bool{}, Saved: map[string]bool{}, Applies: map[string]bool{}}
+	byID, applies, loaded, savedFiles := u.na.inspectDomain(fqdn, client)
+	resp := checkResponse{Domain: name, Loaded: loaded, Saved: map[string]bool{}, Applies: applies}
 	if client.IsValid() {
 		resp.Client = client.String()
 	}
-	if by := u.na.blockedBy(fqdn, client); by != nil {
-		resp.Blocked, resp.By = true, by.id
+	if byID != "" {
+		resp.Blocked, resp.By = true, byID
 	}
-	for _, s := range u.na.reg().all() {
-		resp.Applies[s.id] = s.appliesTo(client)
-		if tr := s.tr.Load(); tr != nil {
-			resp.Loaded[s.id] = tr.Search(fqdn)
-		}
-		if s.kind != kindDownloaded {
-			if tr, err := u.listTrie(listRel(s)); err == nil {
-				resp.Saved[s.id] = tr.Search(fqdn)
-			}
+	for id, rel := range savedFiles {
+		if tr, err := u.listTrie(rel); err == nil {
+			resp.Saved[id] = tr.Search(fqdn)
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -1224,7 +1155,7 @@ func (u *webUI) handleCheck(w http.ResponseWriter, r *http.Request) {
 // cleared; either means the page should start over.
 func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 	after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
-	entries, last, cleared := u.na.recent.since(after)
+	entries, last, cleared, size := u.na.recentBlocks(after)
 	notes := u.na.clientNotes()
 	for i := range entries {
 		entries[i].Note = notes[entries[i].Client]
@@ -1234,92 +1165,16 @@ func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 		"instance":      strconv.FormatInt(u.startedAt.UnixNano(), 10),
 		"last_id":       last,
 		"clear_id":      cleared,
-		"size":          len(u.na.recent.buf),
+		"size":          size,
 		"entries":       entries,
-		"total_blocked": u.na.reg().totalBlocked.Load(),
+		"total_blocked": u.na.totalBlocked(),
 	})
 }
 
 // handleClearRecent empties the recently blocked list for every viewer.
 func (u *webUI) handleClearRecent(w http.ResponseWriter, r *http.Request) {
-	u.na.recent.clear()
+	u.na.clearRecent()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-type recentEntry struct {
-	ID     uint64    `json:"id"` // increases by one per entry, from 1
-	Time   time.Time `json:"time"`
-	Name   string    `json:"name"`
-	Via    string    `json:"via,omitempty"` // CNAME target that was blocked, if any
-	Type   string    `json:"type"`
-	Client string    `json:"client"`
-	Alias  string    `json:"alias,omitempty"`
-	Note   string    `json:"note,omitempty"`
-	Source string    `json:"source"` // id of the source that blocked it
-}
-
-// recentLog keeps the last few blocked queries in a ring buffer.
-type recentLog struct {
-	mu   sync.Mutex
-	buf  []recentEntry
-	next int
-	full bool
-	seq  uint64 // id of the newest entry
-	// clearID is seq at the last clear (0 if never), so pages can tell
-	// that their rows were cleared.
-	clearID uint64
-}
-
-func newRecentLog(n int) *recentLog { return &recentLog{buf: make([]recentEntry, n)} }
-
-func (l *recentLog) add(name, via string, qtype uint16, client net.Addr, by string) {
-	e := recentEntry{Time: time.Now().UTC(), Name: name, Via: via, Type: dns.TypeToString[qtype], Source: by}
-	if ip := dnsClient(client); ip.IsValid() {
-		e.Client = ip.String()
-	} else if client != nil {
-		e.Client = client.String()
-		if host, _, err := net.SplitHostPort(e.Client); err == nil {
-			e.Client = host
-		}
-	}
-	l.mu.Lock()
-	l.seq++
-	e.ID = l.seq
-	l.buf[l.next] = e
-	l.next = (l.next + 1) % len(l.buf)
-	if l.next == 0 {
-		l.full = true
-	}
-	l.mu.Unlock()
-}
-
-// clear forgets all entries. Ids keep increasing.
-func (l *recentLog) clear() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	clear(l.buf)
-	l.next, l.full = 0, false
-	l.clearID = l.seq
-}
-
-// since returns the logged queries with an id above after, newest first,
-// the id of the newest one and the clear id.
-func (l *recentLog) since(after uint64) ([]recentEntry, uint64, uint64) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	n := l.next
-	if l.full {
-		n = len(l.buf)
-	}
-	out := []recentEntry{}
-	for i := 1; i <= n; i++ {
-		e := l.buf[(l.next-i+len(l.buf))%len(l.buf)]
-		if e.ID <= after {
-			break
-		}
-		out = append(out, e)
-	}
-	return out, l.seq, l.clearID
 }
 
 // --- query stats ---
@@ -1327,39 +1182,18 @@ func (l *recentLog) since(after uint64) ([]recentEntry, uint64, uint64) {
 // handleStats returns query counts over ?range= (1h, 24h, 7d or 30d,
 // default 24h) from the query log, with enabled false when it is off.
 func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
-	if u.na.qlog == nil {
-		writeJSON(w, http.StatusOK, statsResponse{})
-		return
-	}
 	rng := r.URL.Query().Get("range")
 	if rng == "" {
 		rng = "24h"
 	}
-	st, ok := u.na.qlog.stats(rng, time.Now())
+	st, hasQLog, ok := u.na.queryLogStats(rng, time.Now())
+	if !hasQLog {
+		writeJSON(w, http.StatusOK, statsResponse{})
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusBadRequest, "range must be 1h, 24h, 7d or 30d")
 		return
-	}
-	notes := u.na.clientNotes()
-	for i := range st.TopClients {
-		st.TopClients[i].Note = notes[st.TopClients[i].Name]
-		st.TopClients[i].Alias = u.na.resolveClientName(st.TopClients[i].Name)
-	}
-	st.Refresh = make(map[string]int64, len(statsRanges))
-	for name, r := range statsRanges {
-		st.Refresh[name] = int64(r.ttl / time.Second)
-	}
-	st.Exclude = []string{}
-	if sc := u.na.qlog.exclude.Load(); sc != nil {
-		st.Exclude = sc.Clients
-	}
-	st.Aliases = []string{}
-	if al := u.na.reg().aliases.Load(); al != nil {
-		st.Aliases = al.lines
-	}
-	st.Off = u.na.qlog.off.Load()
-	if t := u.na.qlog.pauseEnd(); !t.IsZero() {
-		st.PausedUntil = &t
 	}
 	writeJSON(w, http.StatusOK, st)
 }
@@ -1367,8 +1201,7 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 // handleQueryLogExclude sets the clients whose queries are not logged:
 // {"clients": [lines of a client list]}; none logs every client.
 func (u *webUI) handleQueryLogExclude(w http.ResponseWriter, r *http.Request) {
-	l := u.na.qlog
-	if l == nil {
+	if !u.na.hasQueryLog() {
 		writeError(w, http.StatusConflict, "the Corefile has no querylog")
 		return
 	}
@@ -1403,8 +1236,7 @@ func (u *webUI) handleQueryLogExclude(w http.ResponseWriter, r *http.Request) {
 // handleQueryLogAliases sets the client aliases:
 // {"aliases": [lines of IP and alias]}; none clears them.
 func (u *webUI) handleQueryLogAliases(w http.ResponseWriter, r *http.Request) {
-	l := u.na.qlog
-	if l == nil {
+	if !u.na.hasQueryLog() {
 		writeError(w, http.StatusConflict, "the Corefile has no querylog")
 		return
 	}
@@ -1435,18 +1267,15 @@ func (u *webUI) handleQueryLogAliases(w http.ResponseWriter, r *http.Request) {
 
 // handleQueryLogDelete deletes the query history. Logging goes on.
 func (u *webUI) handleQueryLogDelete(w http.ResponseWriter, r *http.Request) {
-	l := u.na.qlog
-	if l == nil {
+	if !u.na.hasQueryLog() {
 		writeError(w, http.StatusConflict, "the Corefile has no querylog")
 		return
 	}
-	err := l.deleteHistory()
-	if err != nil {
+	if err := u.na.deleteQueryHistory(); err != nil {
 		log.Errorf("Deleting the query history: %v", err)
 		writeError(w, http.StatusInternalServerError, "not all of it was deleted: "+err.Error())
 		return
 	}
-	u.na.recent.clear() // it shows recent queries too, with their clients
 	log.Infof("Query history deleted from the web UI")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -1511,8 +1340,7 @@ func (u *webUI) handleBlockMode(w http.ResponseWriter, r *http.Request) {
 // n minutes, {"off": true} stops it until it is turned on again, and {}
 // turns it on. Saved in sources.json, so it survives restarts.
 func (u *webUI) handleQueryLog(w http.ResponseWriter, r *http.Request) {
-	l := u.na.qlog
-	if l == nil {
+	if !u.na.hasQueryLog() {
 		writeError(w, http.StatusConflict, "the Corefile has no querylog")
 		return
 	}
@@ -1551,7 +1379,7 @@ func (u *webUI) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 // domain), ?client= (an IP address), ?result= (blocked, forwarded, allowed
 // or signal) and ?before= (the next cursor of a previous response).
 func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
-	if u.na.qlog == nil {
+	if !u.na.hasQueryLog() {
 		writeJSON(w, http.StatusOK, searchResult{Entries: []logLine{}})
 		return
 	}
@@ -1580,7 +1408,7 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "result must be blocked, forwarded, allowed, signal or safesearch")
 		return
 	}
-	res, err := u.na.qlog.search(q, time.Now().Add(searchBudget))
+	res, err := u.na.searchQueries(q, time.Now().Add(searchBudget))
 	if errors.Is(err, errBadCursor) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -1588,11 +1416,6 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	notes := u.na.clientNotes()
-	for i := range res.Entries {
-		res.Entries[i].Note = notes[res.Entries[i].Client]
-		res.Entries[i].Alias = u.na.resolveClientName(res.Entries[i].Client)
 	}
 	if p.Get("format") == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -1662,33 +1485,7 @@ func isSafeListID(id string) bool {
 }
 
 func (u *webUI) handleGetBackup(w http.ResponseWriter, r *http.Request) {
-	reg := u.na.reg()
-	reg.mu.Lock()
-	defer reg.mu.Unlock()
-	b := backupData{
-		Version:   1,
-		Timestamp: time.Now().UTC(),
-		Lists:     make(map[string]string),
-	}
-	if data, err := os.ReadFile(filepath.Join(u.dir, settingsFile)); err == nil {
-		b.Sources = data
-	}
-	if data, err := os.ReadFile(filepath.Join(u.dir, blocklistsFile)); err == nil {
-		b.Blocklists = data
-	}
-	if data, err := os.ReadFile(filepath.Join(u.dir, allowFile)); err == nil {
-		b.Allow = string(data)
-	}
-	if data, err := os.ReadFile(filepath.Join(u.dir, customHostsFile)); err == nil {
-		b.Custom = string(data)
-	}
-	for _, s := range u.na.reg().all() {
-		if s.kind == kindList {
-			if data, err := os.ReadFile(listPath(u.dir, s)); err == nil {
-				b.Lists[s.id] = string(data)
-			}
-		}
-	}
+	b := u.na.collectBackup(u.dir)
 	data, err := json.Marshal(b)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

@@ -37,10 +37,47 @@ var Default = []List{
 }
 
 const (
+	// MaxListBytes bounds downloaded blocklists in both the builder and UI checker.
+	MaxListBytes int64 = 50 << 20
+
 	maxLists   = 100
 	maxNameLen = 100
 	maxURLLen  = 2048
 )
+
+// BuildStatus is the summary written by the builder (-status) and read by
+// the UI and Prometheus metrics collector.
+type BuildStatus struct {
+	Version  string    `json:"version"`
+	Started  time.Time `json:"started"`
+	Finished time.Time `json:"finished"`
+	OK       bool      `json:"ok"`
+	Error    string    `json:"error,omitempty"`
+	// Entries is the number of domains accepted from all sources. A domain
+	// listed in several sources is counted once per source.
+	Entries int `json:"entries"`
+	// Allowed is the number of entries in the allowlist.
+	Allowed int `json:"allowed"`
+	Nodes   int `json:"nodes"`
+	// Config says where the lists came from: "file" (-lists), "flags"
+	// (-url) or "defaults".
+	Config string       `json:"config"`
+	Lists  []ListResult `json:"lists"`
+}
+
+// ListResult is the outcome for one downloaded list in BuildStatus.
+type ListResult struct {
+	URL     string `json:"url"`
+	Name    string `json:"name,omitempty"`
+	Entries int    `json:"entries"`
+	// Status is "ok" (downloaded), "not_modified" (cache still current),
+	// "stale" (download failed, the cached copy was used) or "error".
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+	// Changed is when the list's content last changed, as far as the
+	// cache knows: the time of the last download that brought new content.
+	Changed time.Time `json:"changed,omitzero"`
+}
 
 // Load reads and validates a blocklists.json file. A missing file returns
 // an error for which errors.Is(err, fs.ErrNotExist) is true.
@@ -119,8 +156,11 @@ func AllowAddr(a netip.Addr) bool {
 
 // NewClient returns an HTTP client that bounds each download to timeout,
 // keeps redirects on http(s), and only connects to addresses accepted by
-// allow.
+// allow (a nil allow refuses all addresses).
 func NewClient(timeout time.Duration, allow func(netip.Addr) bool) *http.Client {
+	if allow == nil {
+		allow = func(netip.Addr) bool { return false }
+	}
 	return &http.Client{
 		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -141,7 +181,7 @@ func NewClient(timeout time.Duration, allow func(netip.Addr) bool) *http.Client 
 						return err
 					}
 					if !allow(ap.Addr().Unmap()) {
-						return fmt.Errorf("lists on %s cannot be checked", ap.Addr())
+						return fmt.Errorf("address %s is not allowed", ap.Addr())
 					}
 					return nil
 				},

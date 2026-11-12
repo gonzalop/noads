@@ -2,10 +2,14 @@ package blocklists
 
 import (
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidate(t *testing.T) {
@@ -53,5 +57,22 @@ func TestLoad(t *testing.T) {
 	os.WriteFile(p, []byte(`not json`), 0644)
 	if _, err := Load(p); err == nil {
 		t.Error("expected a parse error")
+	}
+}
+
+func TestNewClientNilAllowFailsClosed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ok\n")
+	}))
+	defer srv.Close()
+
+	c := NewClient(time.Second, nil)
+	resp, err := c.Get(srv.URL)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("expected NewClient with nil allow to refuse connection")
+	}
+	if !strings.Contains(err.Error(), "is not allowed") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

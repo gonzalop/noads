@@ -22,7 +22,6 @@ import (
 const (
 	blocklistsFile = "blocklists.json" // read by the builder's -lists
 
-	maxCheckSize    = 50 << 20 // largest list a check downloads
 	checkTimeout    = 30 * time.Second
 	maxCheckSamples = 5
 )
@@ -75,12 +74,7 @@ func (u *webUI) handleGetBlocklists(w http.ResponseWriter, r *http.Request) {
 // blocklists.json: its -url flags if the last build says so, else the
 // defaults.
 func (u *webUI) lastBuildLists() ([]blocklists.List, string) {
-	var lb struct {
-		Config string `json:"config"`
-		Lists  []struct {
-			URL string `json:"url"`
-		} `json:"lists"`
-	}
+	var lb blocklists.BuildStatus
 	data, err := os.ReadFile(filepath.Join(u.dir, statusFile))
 	if err == nil && json.Unmarshal(data, &lb) == nil && lb.Config == "flags" {
 		var lists []blocklists.List
@@ -122,33 +116,32 @@ func (u *webUI) handlePutBlocklists(w http.ResponseWriter, r *http.Request) {
 	}
 	data = append(data, '\n')
 
-	reg := u.na.reg()
-	reg.mu.Lock()
-	defer reg.mu.Unlock()
-	current, err := u.readList(blocklistsFile)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if req.Version != version(current) {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"error":   "the lists were changed by someone else; reload them and apply your edits again",
-			"version": version(current),
-		})
-		return
-	}
-	if err := writeFileAtomic(filepath.Join(u.dir, blocklistsFile), data); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	log.Infof("Blocklists saved from the web UI (%d lists)", len(req.Lists))
-	if req.Rebuild {
-		if err := u.requestRebuild(); err != nil {
-			writeError(w, http.StatusInternalServerError, "saved, but requesting a rebuild failed: "+err.Error())
+	u.na.withLock(func() {
+		current, err := u.readList(blocklistsFile)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-	}
-	writeJSON(w, http.StatusOK, blocklistsResponse{Lists: req.Lists, Source: "file", Version: version(string(data))})
+		if req.Version != version(current) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":   "the lists were changed by someone else; reload them and apply your edits again",
+				"version": version(current),
+			})
+			return
+		}
+		if err := writeFileAtomic(filepath.Join(u.dir, blocklistsFile), data); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		log.Infof("Blocklists saved from the web UI (%d lists)", len(req.Lists))
+		if req.Rebuild {
+			if err := u.requestRebuild(); err != nil {
+				writeError(w, http.StatusInternalServerError, "saved, but requesting a rebuild failed: "+err.Error())
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, blocklistsResponse{Lists: req.Lists, Source: "file", Version: version(string(data))})
+	})
 }
 
 // checkResult describes a downloaded list, so the user can tell a real
@@ -211,7 +204,7 @@ func checkBlocklist(ctx context.Context, url string) (*checkResult, error) {
 	}
 
 	res := &checkResult{URL: url, Samples: []string{}}
-	body := &io.LimitedReader{R: resp.Body, N: maxCheckSize + 1}
+	body := &io.LimitedReader{R: resp.Body, N: blocklists.MaxListBytes + 1}
 	br := bufio.NewReader(body)
 	if peek, _ := br.Peek(512); bytes.HasPrefix(bytes.TrimSpace(peek), []byte("<")) ||
 		strings.Contains(resp.Header.Get("Content-Type"), "html") {
@@ -240,9 +233,9 @@ func checkBlocklist(ctx context.Context, url string) (*checkResult, error) {
 			}
 		}
 	}
-	res.Bytes = maxCheckSize + 1 - body.N
-	if res.Bytes > maxCheckSize {
-		return nil, fmt.Errorf("the list is larger than %d MB", maxCheckSize>>20)
+	res.Bytes = blocklists.MaxListBytes + 1 - body.N
+	if res.Bytes > blocklists.MaxListBytes {
+		return nil, fmt.Errorf("the list is larger than %d MB", blocklists.MaxListBytes>>20)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("reading the list: %w", err)

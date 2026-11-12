@@ -931,3 +931,153 @@ func (na *NoAds) restoreBackup(dir string, writeFiles func() error) error {
 	}
 	return nil
 }
+
+func (s *source) isNamedList() bool { return s.kind == kindList }
+
+func (s *source) info() sourceInfo {
+	info := sourceInfo{
+		ID:           s.id,
+		Name:         s.Name(),
+		Kind:         s.kind.String(),
+		Enabled:      !s.disabled.Load(),
+		Entries:      s.entries.Load(),
+		Blocked:      s.blocked.Load(),
+		Schedule:     s.schedule(),
+		ScheduledOff: s.schedOff.Load(),
+		Clients:      s.scope.Load(),
+	}
+	if t := s.pauseEnd(); !t.IsZero() {
+		t = t.UTC()
+		info.PausedUntil = &t
+	}
+	if info.Schedule == nil {
+		info.Schedule = []window{}
+	}
+	now := time.Now()
+	if t := nextChange(info.Schedule, now); !t.IsZero() {
+		info.NextChangeClock = t.Format("15:04")
+		if t.YearDay() != now.YearDay() || t.Year() != now.Year() {
+			info.NextChangeClock = t.Format("Mon 15:04")
+		}
+		t = t.UTC()
+		info.NextChange = &t
+	}
+	return info
+}
+
+func (na *NoAds) withLock(fn func()) {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	fn()
+}
+
+func (na *NoAds) sourceByID(id string) *source { return na.reg().get(id) }
+
+func (na *NoAds) editableListFile(id string) (string, bool) {
+	if id == "custom" {
+		return customHostsFile, true
+	}
+	s := na.reg().get(id)
+	if s == nil || s.kind == kindDownloaded {
+		return "", false
+	}
+	return listRel(s), true
+}
+
+func (na *NoAds) totalBlocked() int64 { return na.reg().totalBlocked.Load() }
+
+func (na *NoAds) fillStatus(resp *statusResponse) {
+	r := na.reg()
+	mode := "zero"
+	if bm := r.blockMode.Load(); bm != nil && *bm != "" {
+		mode = *bm
+	}
+	resp.TotalBlocked = r.totalBlocked.Load()
+	resp.SafeSearch = r.safeSearch.Load()
+	resp.RebindProtect = r.rebindProtect.Load()
+	resp.BlockMode = mode
+	resp.QueryLog = na.qlog != nil && na.qlog.logging()
+	for _, s := range r.all() {
+		resp.Sources = append(resp.Sources, s.info())
+	}
+	if ts := r.loadedAt.Load(); ts != 0 {
+		t := time.Unix(ts, 0).UTC()
+		resp.Blocklist.LoadedAt = &t
+	}
+	if m := r.tempAllow.Load(); m != nil && len(*m) > 0 {
+		now := time.Now()
+		resp.TempAllow = make(map[string]time.Time)
+		for k, v := range *m {
+			if v.After(now) {
+				resp.TempAllow[k] = v.UTC()
+			}
+		}
+	}
+	if r.downloaded != nil {
+		if tr := r.downloaded.tr.Load(); tr != nil {
+			resp.Blocklist.Nodes = len(tr.Nodes)
+			if tr.BuildTime != 0 {
+				t := time.Unix(tr.BuildTime, 0).UTC()
+				resp.Blocklist.BuiltAt = &t
+			}
+		}
+	}
+	if every := na.reloadEvery; every > 0 {
+		next := time.Unix(0, na.lastCheck.Load()).Add(every)
+		if now := time.Now(); next.Before(now) {
+			next = now // a check is due now
+		}
+		resp.Reload = &reloadInfo{EverySeconds: every.Seconds(), NextCheck: next.UTC()}
+	}
+}
+
+func (na *NoAds) inspectDomain(fqdn string, client netip.Addr) (byID string, applies, loaded map[string]bool, savedFiles map[string]string) {
+	applies = map[string]bool{}
+	loaded = map[string]bool{}
+	savedFiles = map[string]string{}
+	if by := na.blockedBy(fqdn, client); by != nil {
+		byID = by.id
+	}
+	for _, s := range na.reg().all() {
+		applies[s.id] = s.appliesTo(client)
+		if tr := s.tr.Load(); tr != nil {
+			loaded[s.id] = tr.Search(fqdn)
+		}
+		if s.kind != kindDownloaded {
+			savedFiles[s.id] = listRel(s)
+		}
+	}
+	return byID, applies, loaded, savedFiles
+}
+
+func (na *NoAds) collectBackup(dir string) backupData {
+	r := na.reg()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := backupData{
+		Version:   1,
+		Timestamp: time.Now().UTC(),
+		Lists:     make(map[string]string),
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, settingsFile)); err == nil {
+		b.Sources = data
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, blocklistsFile)); err == nil {
+		b.Blocklists = data
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, allowFile)); err == nil {
+		b.Allow = string(data)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, customHostsFile)); err == nil {
+		b.Custom = string(data)
+	}
+	for _, s := range r.all() {
+		if s.kind == kindList {
+			if data, err := os.ReadFile(listPath(dir, s)); err == nil {
+				b.Lists[s.id] = string(data)
+			}
+		}
+	}
+	return b
+}
