@@ -108,14 +108,19 @@ func (u *webUI) start() error {
 	if err != nil {
 		return fmt.Errorf("noads ui: %w", err)
 	}
-	u.srv = &http.Server{
+	srv := &http.Server{
 		Handler:           u.handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	go u.srv.Serve(ln)
+	u.srv = srv
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Errorf("Web UI server stopped: %v", err)
+		}
+	}()
 	log.Infof("Web UI listening on http://%s/", ln.Addr())
 	if host, _, _ := net.SplitHostPort(u.na.uiAddr); !isLoopback(host) && u.password == "" {
 		log.Warningf("Web UI on %s is reachable from other machines and has no authentication", u.na.uiAddr)

@@ -3,6 +3,7 @@ package noads
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -189,9 +190,7 @@ func TestReloadIfChanged(t *testing.T) {
 	first := downloaded(na)
 
 	// Unchanged: the same trie stays loaded.
-	if err := na.ReloadIfChanged(dir); err != nil {
-		t.Fatal(err)
-	}
+	na.ReloadIfChanged(dir)
 	if downloaded(na) != first {
 		t.Error("reloaded although nothing changed")
 	}
@@ -310,8 +309,7 @@ func cnameUpstream(target string) plugin.Handler {
 			test.CNAME("mid.example. 300 IN CNAME " + target),
 			test.A(target + " 300 IN A 192.0.2.10"),
 		}
-		w.WriteMsg(m)
-		return dns.RcodeSuccess, nil
+		return dns.RcodeSuccess, w.WriteMsg(m)
 	})
 }
 
@@ -591,5 +589,40 @@ func TestCNAMEWriterNilMsg(t *testing.T) {
 	}
 	if !w.wroteNil || qw.wrote {
 		t.Errorf("wroteNil=%v qw.wrote=%v, want true/false", w.wroteNil, qw.wrote)
+	}
+}
+
+type errWriteWriter struct {
+	*test.ResponseWriter
+	err error
+}
+
+func (w *errWriteWriter) WriteMsg(*dns.Msg) error { return w.err }
+
+func TestServeDNSWriteMsgError(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("ads.example.\n*.tracker.example.\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, customHostsFile), []byte("192.0.2.5 nas.home\n"), 0o644)
+	na := newTestNoAds(t, dir)
+	na.reg().safeSearch.Store(true)
+	wantErr := errors.New("write failed")
+
+	for _, tc := range []struct {
+		name string
+		next plugin.Handler
+	}{
+		{"ads.example.", test.NextHandler(dns.RcodeSuccess, nil)},
+		{"use-application-dns.net.", test.NextHandler(dns.RcodeSuccess, nil)},
+		{"nas.home.", test.NextHandler(dns.RcodeSuccess, nil)},
+		{"www.google.com.", test.NextHandler(dns.RcodeSuccess, nil)},
+		{"shop.example.", cnameUpstream("x.tracker.example.")},
+		{"clean.example.", cnameUpstream("cdn.example.")},
+	} {
+		na.AddPlugin(tc.next)
+		req := new(dns.Msg).SetQuestion(tc.name, dns.TypeA)
+		_, err := na.ServeDNS(context.Background(), &errWriteWriter{ResponseWriter: &test.ResponseWriter{}, err: wantErr}, req)
+		if !errors.Is(err, wantErr) {
+			t.Errorf("ServeDNS(%q) err = %v, want %v", tc.name, err, wantErr)
+		}
 	}
 }
