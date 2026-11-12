@@ -2,11 +2,15 @@ package noads
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coredns/coredns/plugin/pkg/dnstest"
 	"github.com/coredns/coredns/plugin/test"
@@ -288,7 +292,7 @@ func TestResolveClientName(t *testing.T) {
 		t.Errorf("empty IP resolved to %q", name)
 	}
 
-	na.reg().ptrCache.Store("192.168.1.99", "cached-device")
+	na.reg().ptrCache.set("192.168.1.99", "cached-device", time.Now().Add(time.Hour))
 	if name := na.resolveClientName("192.168.1.99"); name != "cached-device" {
 		t.Errorf("got %q, want cached-device", name)
 	}
@@ -311,5 +315,82 @@ func TestResolveClientName(t *testing.T) {
 	aliases := na.clientAliases()
 	if aliases["192.168.1.99"] != "My Tablet" {
 		t.Errorf("clientAliases()[192.168.1.99] = %q", aliases["192.168.1.99"])
+	}
+}
+
+func drainPTRSem(c *ptrCache) {
+	for range maxPTRLookups {
+		c.sem <- struct{}{}
+	}
+	for range maxPTRLookups {
+		<-c.sem
+	}
+}
+
+func TestPTRCacheBoundsRetryAndConcurrency(t *testing.T) {
+	orig := lookupPTR
+	t.Cleanup(func() { lookupPTR = orig })
+
+	// 1. Transient failure uses negative TTL and retries after expiry.
+	var calls atomic.Int32
+	lookupPTR = func(context.Context, string) ([]string, error) {
+		if calls.Add(1) == 1 {
+			return nil, errors.New("temporary failure")
+		}
+		return []string{"laptop.lan."}, nil
+	}
+	var c ptrCache
+	now := time.Now()
+	if got := c.getOrLookup("192.0.2.10", now); got != "" {
+		t.Fatalf("first lookup returned %q, want empty", got)
+	}
+	drainPTRSem(&c)
+	if got := c.getOrLookup("192.0.2.10", now.Add(10*time.Second)); got != "" || calls.Load() != 1 {
+		t.Fatalf("negative cache miss/retry too early: got=%q calls=%d", got, calls.Load())
+	}
+	if got := c.getOrLookup("192.0.2.10", now.Add(ptrNegativeTTL+time.Second)); got != "" {
+		t.Fatalf("retry trigger returned %q, want empty", got)
+	}
+	drainPTRSem(&c)
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2 after negative TTL expired", calls.Load())
+	}
+	if got := c.getOrLookup("192.0.2.10", now.Add(ptrNegativeTTL+2*time.Second)); got != "laptop.lan" {
+		t.Errorf("got %q, want laptop.lan", got)
+	}
+
+	// 2. Concurrent background lookups are bounded by maxPTRLookups.
+	started := make(chan struct{}, maxPTRLookups+4)
+	release := make(chan struct{})
+	lookupPTR = func(context.Context, string) ([]string, error) {
+		started <- struct{}{}
+		<-release
+		return nil, errors.New("done")
+	}
+	var bounded ptrCache
+	for i := range maxPTRLookups + 4 {
+		bounded.getOrLookup(fmt.Sprintf("192.0.2.%d", i+1), now)
+	}
+	for range maxPTRLookups {
+		<-started
+	}
+	select {
+	case <-started:
+		t.Fatal("more than maxPTRLookups concurrent PTR lookups ran")
+	default:
+	}
+	close(release)
+	drainPTRSem(&bounded)
+
+	// 3. Cache entry count is capped at maxPTRCache.
+	var capped ptrCache
+	for i := range maxPTRCache + 50 {
+		capped.set(fmt.Sprintf("10.0.%d.%d", i/256, i%256), "host", now.Add(time.Duration(i+1)*time.Minute))
+	}
+	capped.mu.Lock()
+	n := len(capped.entries)
+	capped.mu.Unlock()
+	if n > maxPTRCache {
+		t.Errorf("cache size = %d, want <= %d", n, maxPTRCache)
 	}
 }

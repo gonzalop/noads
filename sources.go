@@ -122,7 +122,7 @@ type sources struct {
 	rebindProtect atomic.Bool
 	custom        atomic.Pointer[customHosts]
 	blockMode     atomic.Pointer[string]
-	ptrCache      sync.Map
+	ptrCache      ptrCache
 }
 
 // registries holds the sources of each directory.
