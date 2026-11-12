@@ -2,6 +2,7 @@ package trie
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -89,8 +90,8 @@ func TestSerialization(t *testing.T) {
 		t.Fatalf("ReadFrom failed: %v", err)
 	}
 
-	if len(tr.Nodes) != len(tr2.Nodes) {
-		t.Errorf("Nodes count mismatch: %d != %d", len(tr.Nodes), len(tr2.Nodes))
+	if tr.NodeCount() != tr2.NodeCount() {
+		t.Errorf("Nodes count mismatch: %d != %d", tr.NodeCount(), tr2.NodeCount())
 	}
 
 	tests := []struct {
@@ -119,8 +120,8 @@ func TestRedundantWildcards(t *testing.T) {
 
 	// Root (0), com (1), example (2)
 	// 'a' (3) should be pruned.
-	if len(tr.Nodes) != 3 {
-		t.Errorf("Expected 3 nodes (root, com, example), got %d", len(tr.Nodes))
+	if tr.NodeCount() != 3 {
+		t.Errorf("Expected 3 nodes (root, com, example), got %d", tr.NodeCount())
 	}
 
 	// Verify it still works
@@ -239,9 +240,9 @@ func TestLabelDeduplication(t *testing.T) {
 	}
 	tr := b.Build()
 
-	// "ads" should appear only once in tr.Labels
-	if count := bytes.Count(tr.Labels, []byte("ads")); count != 1 {
-		t.Errorf("got %d occurrences of 'ads' in Labels, want 1", count)
+	// "ads" should appear only once in tr.labels
+	if count := bytes.Count(tr.labels, []byte("ads")); count != 1 {
+		t.Errorf("got %d occurrences of 'ads' in labels, want 1", count)
 	}
 
 	for _, domain := range []string{"ads.foo.com", "ads.bar.com", "ads.baz.org"} {
@@ -265,6 +266,59 @@ func TestLabelDeduplication(t *testing.T) {
 	for _, domain := range []string{"ads.foo.com", "ads.bar.com", "ads.baz.org"} {
 		if !tr2.Search(domain) {
 			t.Errorf("tr2.Search(%q) = false, want true", domain)
+		}
+	}
+}
+
+func TestBuilderSingleUse(t *testing.T) {
+	mustPanic := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: expected panic after Build", name)
+			}
+		}()
+		fn()
+	}
+
+	b := NewBuilder()
+	if err := b.Add("a.example"); err != nil {
+		t.Fatal(err)
+	}
+	tr := b.Build()
+	if !tr.Search("a.example.") {
+		t.Fatal("built trie missing a.example.")
+	}
+
+	mustPanic("Add", func() { _ = b.Add("b.example") })
+	mustPanic("Allow", func() { _ = b.Allow("a.example") })
+	mustPanic("Build", func() { _ = b.Build() })
+}
+
+func TestReadFromMultiChunk(t *testing.T) {
+	b := NewBuilder()
+	// Exceed both readChunkBytes/8 nodes (32768) and readChunkBytes labels (256 KB).
+	const total = 35000
+	for i := range total {
+		if err := b.Add("host" + strconv.Itoa(i) + "padding.example.com"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tr := b.Build()
+	var buf bytes.Buffer
+	if _, err := tr.WriteTo(&buf); err != nil {
+		t.Fatal(err)
+	}
+	var got Trie
+	if _, err := got.ReadFrom(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if got.NodeCount() != tr.NodeCount() {
+		t.Fatalf("NodeCount = %d, want %d", got.NodeCount(), tr.NodeCount())
+	}
+	for _, i := range []int{0, 12345, total - 1} {
+		if !got.Search("host" + strconv.Itoa(i) + "padding.example.com.") {
+			t.Errorf("missing entry %d after multi-chunk ReadFrom", i)
 		}
 	}
 }

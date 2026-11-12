@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"math"
 )
 
 const (
@@ -12,44 +13,47 @@ const (
 	TrieVersion         uint32 = 7 // 8-byte nodes laid out level by level
 )
 
-// Node represents a node in the packed trie. It is 8 bytes:
+// node represents a node in the packed trie. It is 8 bytes:
 //
 //	ChildInfo: [FirstChildIdx:30 bits][Flags:2 bits]
 //	LabelInfo: [LabelOffset:26 bits][LabelLen:6 bits]
 //
 // Nodes are laid out level by level, so the children of node i run from
-// its FirstChildIdx up to the next node's FirstChildIdx (len(Nodes) for
-// the last node) and no child count is stored. See Trie.Children.
-type Node struct {
+// its FirstChildIdx up to the next node's FirstChildIdx (len(nodes) for
+// the last node) and no child count is stored. See Trie.children.
+type node struct {
 	ChildInfo uint32
 	LabelInfo uint32
 }
 
-func (n *Node) FirstChildIdx() uint32 { return n.ChildInfo >> 2 }
-func (n *Node) Flags() uint8          { return uint8(n.ChildInfo & 0x03) }
-func (n *Node) LabelOffset() uint32   { return n.LabelInfo >> 6 }
-func (n *Node) LabelLen() uint8       { return uint8(n.LabelInfo & 0x3F) }
+func (n *node) firstChildIdx() uint32 { return n.ChildInfo >> 2 }
+func (n *node) flags() uint8          { return uint8(n.ChildInfo & 0x03) }
+func (n *node) labelOffset() uint32   { return n.LabelInfo >> 6 }
+func (n *node) labelLen() uint8       { return uint8(n.LabelInfo & 0x3F) }
 
 // maxLabelBytes is the most label data a trie can hold: LabelOffset has
 // 26 bits. A variable so tests can lower it.
 var maxLabelBytes = 1 << 26
 
 // Trie is the packed representation of the domain blocklist.
-// It uses a single flat array of Nodes to maximize memory locality
+// It uses a single flat array of nodes to maximize memory locality
 // and eliminate the need for an external children indirection table.
 type Trie struct {
-	Nodes     []Node
-	Labels    []byte
+	nodes     []node
+	labels    []byte
 	BuildTime int64
 }
 
-// Children returns the range [first, end) of node i's children in Nodes.
-func (t *Trie) Children(i uint32) (first, end uint32) {
-	first = t.Nodes[i].FirstChildIdx()
-	if int(i)+1 < len(t.Nodes) {
-		end = t.Nodes[i+1].FirstChildIdx()
+// NodeCount returns the number of packed nodes in the trie.
+func (t *Trie) NodeCount() int { return len(t.nodes) }
+
+// children returns the range [first, end) of node i's children in nodes.
+func (t *Trie) children(i uint32) (first, end uint32) {
+	first = t.nodes[i].firstChildIdx()
+	if int(i)+1 < len(t.nodes) {
+		end = t.nodes[i+1].firstChildIdx()
 	} else {
-		end = uint32(len(t.Nodes))
+		end = uint32(len(t.nodes))
 	}
 	return first, end
 }
@@ -59,7 +63,7 @@ func (t *Trie) Children(i uint32) (first, end uint32) {
 // This implementation is allocation-free, scanning the domain right-to-left with binary search.
 func (t *Trie) Search(domain string) bool {
 	nlen := len(domain)
-	if len(t.Nodes) == 0 || nlen == 0 {
+	if len(t.nodes) == 0 || nlen == 0 {
 		return false
 	}
 
@@ -75,7 +79,7 @@ func (t *Trie) Search(domain string) bool {
 
 	// Local copies let the compiler drop bounds checks it would otherwise
 	// repeat through t on every step.
-	nodes, labels := t.Nodes, t.Labels
+	nodes, labels := t.nodes, t.labels
 	numNodes := uint32(len(nodes))
 	currIdx := uint32(0) // Start at root (dummy node at index 0)
 	pos := nlen
@@ -102,10 +106,10 @@ func (t *Trie) Search(domain string) bool {
 			label0 |= 0x20
 		}
 
-		// Inlined Children: the end is the next node's first child.
-		first, end := nodes[currIdx].FirstChildIdx(), numNodes
+		// Inlined children: the end is the next node's first child.
+		first, end := nodes[currIdx].firstChildIdx(), numNodes
 		if next := currIdx + 1; next < numNodes {
-			end = nodes[next].FirstChildIdx()
+			end = nodes[next].firstChildIdx()
 		}
 		if first >= end {
 			return inBlocked
@@ -117,9 +121,9 @@ func (t *Trie) Search(domain string) bool {
 		// Single child fast-path
 		if childCount == 1 {
 			child := &nodes[first]
-			childLabelLen := child.LabelLen()
+			childLabelLen := child.labelLen()
 			if childLabelLen == labelLen {
-				childOff := child.LabelOffset()
+				childOff := child.labelOffset()
 				childLabel := labels[childOff : childOff+uint32(childLabelLen)]
 				match := true
 				for i := uint8(0); i < labelLen; i++ {
@@ -133,7 +137,7 @@ func (t *Trie) Search(domain string) bool {
 					}
 				}
 				if match {
-					flags := child.Flags()
+					flags := child.flags()
 					last := labelStart == 0
 					if inBlocked {
 						if flags == FlagBlocked|FlagBlockSubdomains {
@@ -166,7 +170,7 @@ func (t *Trie) Search(domain string) bool {
 			childIdx := first + mid
 			child := &nodes[childIdx]
 
-			childOff := child.LabelOffset()
+			childOff := child.labelOffset()
 			childLabel0 := labels[childOff]
 
 			if label0 < childLabel0 {
@@ -182,7 +186,7 @@ func (t *Trie) Search(domain string) bool {
 			}
 
 			// First character matches: compare full labels
-			childLabelLen := child.LabelLen()
+			childLabelLen := child.labelLen()
 			minLen := childLabelLen
 			if labelLen < minLen {
 				minLen = labelLen
@@ -217,7 +221,7 @@ func (t *Trie) Search(domain string) bool {
 			}
 
 			if cmp == 0 {
-				flags := child.Flags()
+				flags := child.flags()
 				last := labelStart == 0
 				if inBlocked {
 					if flags == FlagBlocked|FlagBlockSubdomains {
@@ -280,11 +284,17 @@ func (cr *countingReader) Read(p []byte) (int, error) {
 
 // WriteTo serializes the trie to an io.Writer.
 func (t *Trie) WriteTo(w io.Writer) (int64, error) {
+	if int64(len(t.nodes)) > math.MaxUint32 {
+		return 0, fmt.Errorf("trie node count %d exceeds uint32 limit", len(t.nodes))
+	}
+	if int64(len(t.labels)) > math.MaxUint32 {
+		return 0, fmt.Errorf("trie label size %d exceeds uint32 limit", len(t.labels))
+	}
 	cw := &countingWriter{w: w}
 	var header [3]uint32
 	header[0] = TrieVersion
-	header[1] = uint32(len(t.Nodes))
-	header[2] = uint32(len(t.Labels))
+	header[1] = uint32(len(t.nodes))
+	header[2] = uint32(len(t.labels))
 
 	if err := binary.Write(cw, binary.LittleEndian, header); err != nil {
 		return cw.n, err
@@ -292,16 +302,32 @@ func (t *Trie) WriteTo(w io.Writer) (int64, error) {
 	if err := binary.Write(cw, binary.LittleEndian, t.BuildTime); err != nil {
 		return cw.n, err
 	}
-	if err := binary.Write(cw, binary.LittleEndian, t.Nodes); err != nil {
+	if err := binary.Write(cw, binary.LittleEndian, t.nodes); err != nil {
 		return cw.n, err
 	}
-	if _, err := cw.Write(t.Labels); err != nil {
+	if _, err := cw.Write(t.labels); err != nil {
 		return cw.n, err
 	}
 	return cw.n, nil
 }
 
-// ReadFrom deserializes the trie from an io.Reader.
+const readChunkBytes = 256 * 1024 // cap per-chunk allocation before the stream delivers data
+
+func readChunked[T any](r io.Reader, total, chunk int) ([]T, error) {
+	out := make([]T, 0, min(total, chunk))
+	buf := make([]T, min(total, chunk))
+	for len(out) < total {
+		n := min(total-len(out), len(buf))
+		if err := binary.Read(r, binary.LittleEndian, buf[:n]); err != nil {
+			return nil, err
+		}
+		out = append(out, buf[:n]...)
+	}
+	return out, nil
+}
+
+// ReadFrom deserializes the trie from an io.Reader. On error, t is left
+// untouched.
 func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 	cr := &countingReader{r: r}
 	var header [3]uint32
@@ -313,7 +339,8 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 		return cr.n, fmt.Errorf("unsupported trie version: %d (expected %d)", header[0], TrieVersion)
 	}
 
-	if err := binary.Read(cr, binary.LittleEndian, &t.BuildTime); err != nil {
+	var buildTime int64
+	if err := binary.Read(cr, binary.LittleEndian, &buildTime); err != nil {
 		return cr.n, err
 	}
 
@@ -326,13 +353,13 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 		return cr.n, fmt.Errorf("trie label size %d exceeds maximum sanity limit", header[2])
 	}
 
-	t.Nodes = make([]Node, header[1])
-	if err := binary.Read(cr, binary.LittleEndian, t.Nodes); err != nil {
+	nodes, err := readChunked[node](cr, int(header[1]), readChunkBytes/8)
+	if err != nil {
 		return cr.n, err
 	}
 
-	t.Labels = make([]byte, header[2])
-	if _, err := io.ReadFull(cr, t.Labels); err != nil {
+	labels, err := readChunked[byte](cr, int(header[2]), readChunkBytes)
+	if err != nil {
 		return cr.n, err
 	}
 
@@ -341,18 +368,18 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 	// the node and where the previous node's end, as pack lays them out.
 	// So the child ranges cover each node but the root exactly once, and
 	// walks over the trie (see Entries) stay linear on any input that passes.
-	numNodes := uint32(len(t.Nodes))
-	numLabels := uint32(len(t.Labels))
+	numNodes := uint32(len(nodes))
+	numLabels := uint32(len(labels))
 	prevFirst := uint32(1)
-	for i, node := range t.Nodes {
-		off, labelLen := node.LabelOffset(), uint32(node.LabelLen())
+	for i, nd := range nodes {
+		off, labelLen := nd.labelOffset(), uint32(nd.labelLen())
 		if i > 0 && labelLen == 0 {
 			return cr.n, fmt.Errorf("node %d has empty label", i)
 		}
 		if off > numLabels || off+labelLen > numLabels {
 			return cr.n, fmt.Errorf("node %d label range [%d, %d) out of bounds [0, %d)", i, off, off+labelLen, numLabels)
 		}
-		first := node.FirstChildIdx()
+		first := nd.firstChildIdx()
 		if first > numNodes {
 			return cr.n, fmt.Errorf("node %d children start at %d, past the end %d", i, first, numNodes)
 		}
@@ -365,6 +392,9 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 		prevFirst = first
 	}
 
+	t.nodes = nodes
+	t.labels = labels
+	t.BuildTime = buildTime
 	return cr.n, nil
 }
 
@@ -375,11 +405,11 @@ func (t *Trie) Entries() int {
 	// inBlocked[i] reports whether an ancestor of node i blocks its
 	// subdomains, which changes what its flags mean (see Builder.resolve).
 	// Children always come after their parent, so one pass fills it.
-	inBlocked := make([]bool, len(t.Nodes))
+	inBlocked := make([]bool, len(t.nodes))
 	n := 0
-	for i := range t.Nodes {
-		node := &t.Nodes[i]
-		f := node.Flags()
+	for i := range t.nodes {
+		nd := &t.nodes[i]
+		f := nd.flags()
 		childIn := inBlocked[i]
 		if !childIn {
 			if f != 0 {
@@ -387,7 +417,7 @@ func (t *Trie) Entries() int {
 			}
 			childIn = f&FlagBlockSubdomains != 0
 		}
-		first, end := t.Children(uint32(i))
+		first, end := t.children(uint32(i))
 		for c := first; c < end; c++ {
 			inBlocked[c] = childIn
 		}

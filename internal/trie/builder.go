@@ -135,6 +135,9 @@ func splitDomain(domain string) ([]string, bool, error) {
 
 // node validates domain and returns its node, creating the path to it.
 func (b *Builder) node(domain string) (*builderNode, bool, error) {
+	if b.root == nil {
+		panic("trie: Builder cannot be reused after Build")
+	}
 	labels, wildcard, err := splitDomain(domain)
 	if err != nil {
 		return nil, false, err
@@ -164,8 +167,12 @@ func (b *Builder) node(domain string) (*builderNode, bool, error) {
 
 // Build compacts the tree into a Trie, laying the nodes out level by level
 // so that each node's children are contiguous and directly follow the
-// previous node's (see Node). It consumes the builder: call it only once.
+// previous node's (see node). It consumes the builder: calling Add, Allow,
+// or Build again after Build panics.
 func (b *Builder) Build() *Trie {
+	if b.root == nil {
+		panic("trie: Builder cannot be reused after Build")
+	}
 	totalNodes := 1 // index 0 is dummy root
 	for label, child := range b.root.children {
 		keep, count := b.resolve(child, false)
@@ -181,11 +188,12 @@ func (b *Builder) Build() *Trie {
 		labelCap = maxLabelBytes
 	}
 	t := &Trie{
-		Nodes:     make([]Node, 1, totalNodes),
-		Labels:    make([]byte, 0, labelCap),
+		nodes:     make([]node, 1, totalNodes),
+		labels:    make([]byte, 0, labelCap),
 		BuildTime: time.Now().Unix(),
 	}
 	b.pack(t, totalNodes)
+	b.root = nil
 	return t
 }
 
@@ -244,10 +252,10 @@ func (b *Builder) resolve(bn *builderNode, inBlocked bool) (bool, int) {
 	return false, 0
 }
 
-// pack fills t breadth first: queue[i] is the builder node for t.Nodes[i],
+// pack fills t breadth first: queue[i] is the builder node for t.nodes[i],
 // so appending a node's children to both keeps them in step. Children are
 // sorted for binary search, and identical labels share their bytes in
-// t.Labels.
+// t.labels.
 func (b *Builder) pack(t *Trie, totalNodes int) {
 	queue := make([]*builderNode, 1, totalNodes)
 	queue[0] = b.root
@@ -256,7 +264,7 @@ func (b *Builder) pack(t *Trie, totalNodes int) {
 	for i := 0; i < len(queue); i++ {
 		bn := queue[i]
 		queue[i] = nil // done with it
-		t.Nodes[i].ChildInfo |= uint32(len(t.Nodes)) << 2
+		t.nodes[i].ChildInfo |= uint32(len(t.nodes)) << 2
 
 		labels = labels[:0]
 		for l := range bn.children {
@@ -267,11 +275,11 @@ func (b *Builder) pack(t *Trie, totalNodes int) {
 			child := bn.children[label]
 			offset, ok := labelOffsets[label]
 			if !ok {
-				offset = uint32(len(t.Labels))
+				offset = uint32(len(t.labels))
 				labelOffsets[label] = offset
-				t.Labels = append(t.Labels, label...)
+				t.labels = append(t.labels, label...)
 			}
-			t.Nodes = append(t.Nodes, Node{
+			t.nodes = append(t.nodes, node{
 				ChildInfo: uint32(child.flags),
 				LabelInfo: offset<<6 | uint32(len(label)),
 			})

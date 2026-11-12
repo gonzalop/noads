@@ -78,10 +78,10 @@ func TestAllow(t *testing.T) {
 func TestAllowAddsNoNodesOutsideBlocks(t *testing.T) {
 	b := NewBuilder()
 	b.Add("ads.example.com")
-	n := len(builderWith(t, "ads.example.com").Build().Nodes)
+	n := builderWith(t, "ads.example.com").Build().NodeCount()
 	b.Allow("other.example.org")
 	b.Allow("*.example.net")
-	if got := len(b.Build().Nodes); got != n {
+	if got := b.Build().NodeCount(); got != n {
 		t.Errorf("got %d nodes, want %d", got, n)
 	}
 }
