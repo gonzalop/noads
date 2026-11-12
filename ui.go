@@ -61,7 +61,6 @@ type webUI struct {
 	authKey     []byte // secret key for signing session tokens
 	logins      loginLimiter
 
-	mu       sync.Mutex    // serializes changes to the files the UI writes
 	checking chan struct{} // holds a token while a blocklist is checked
 	srv      *http.Server
 }
@@ -789,8 +788,9 @@ func (u *webUI) handlePutList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	reg := u.na.reg()
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
 	if _, ok := u.listFile(w, r); !ok { // deleted while the body was read
 		return
 	}
@@ -852,8 +852,9 @@ func (u *webUI) handleAppendList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	reg := u.na.reg()
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
 	if _, ok := u.listFile(w, r); !ok {
 		return
 	}
@@ -967,41 +968,12 @@ func (u *webUI) handlePause(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("minutes must be between 0 and %d", int(maxPause.Minutes())))
 		return
 	}
-	var targets []*source
-	if req.Source != "" {
-		s := u.na.reg().get(req.Source)
-		if s == nil {
+	// The pause applies even if saving fails; it is then lost on restart.
+	if err := u.na.pauseSources(u.dir, req.Source, d); err != nil {
+		if errors.Is(err, errUnknownSource) {
 			writeError(w, http.StatusBadRequest, "unknown source")
 			return
 		}
-		targets = []*source{s}
-	} else {
-		for _, s := range u.na.reg().all() {
-			if s.kind != kindAllow || d == 0 {
-				targets = append(targets, s)
-			}
-		}
-	}
-	var until int64
-	if d > 0 {
-		until = time.Now().Add(d).UnixNano()
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	resumeAll := d == 0 && req.Source == ""
-	for _, s := range targets {
-		s.pausedUntil.Store(until)
-		if resumeAll {
-			s.disabled.Store(false)
-		}
-		if d > 0 {
-			log.Infof("Source %q paused from the web UI for %v", s.Name(), d)
-		} else {
-			log.Infof("Source %q resumed from the web UI", s.Name())
-		}
-	}
-	// The pause applies even if saving fails; it is then lost on restart.
-	if err := u.na.saveSettings(u.dir); err != nil {
 		writeError(w, http.StatusInternalServerError, "applied, but not saved: "+err.Error())
 		return
 	}
@@ -1032,8 +1004,6 @@ func (u *webUI) handleTempAllow(w http.ResponseWriter, r *http.Request) {
 		until = time.Now().Add(time.Duration(req.Minutes) * time.Minute)
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	if err := u.na.setTempAllow(u.dir, domain, until); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1051,9 +1021,7 @@ func (u *webUI) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
-	u.mu.Lock()
 	s, err := u.na.createList(u.dir, req.Name)
-	u.mu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -1065,8 +1033,8 @@ func (u *webUI) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 // handleSource turns a source on or off and, for named lists, renames it.
 // On/off is saved, so it survives restarts.
 func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
-	s := u.na.reg().get(r.PathValue("source"))
-	if s == nil {
+	id := r.PathValue("source")
+	if u.na.reg().get(id) == nil {
 		writeError(w, http.StatusNotFound, "unknown source")
 		return
 	}
@@ -1079,32 +1047,20 @@ func (u *webUI) handleSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `invalid request: want {"enabled": true|false} and/or {"name": "..."}`)
 		return
 	}
-	if req.Name != nil && s.kind != kindList {
-		writeError(w, http.StatusBadRequest, "only named lists can be renamed")
-		return
-	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if !u.current(w, s) {
-		return
-	}
-	if req.Name != nil {
-		old := s.Name()
-		if err := u.na.renameList(u.dir, s, *req.Name); err != nil {
+	s, err := u.na.updateSource(u.dir, id, req.Name, req.Enabled)
+	if err != nil {
+		var nameErr listNameError
+		switch {
+		case errors.Is(err, errUnknownSource):
+			writeError(w, http.StatusNotFound, "unknown source")
+		case errors.Is(err, errNotNamedList):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.As(err, &nameErr):
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
-		}
-		log.Infof("List %q renamed to %q from the web UI", old, s.Name())
-	}
-	if req.Enabled != nil {
-		was := !s.disabled.Load()
-		s.disabled.Store(!*req.Enabled)
-		if err := u.na.saveSettings(u.dir); err != nil {
-			s.disabled.Store(!was) // keep memory and file in agreement
+		default:
 			writeError(w, http.StatusInternalServerError, err.Error())
-			return
 		}
-		log.Infof("Source %q turned %s from the web UI", s.Name(), map[bool]string{true: "on", false: "off"}[*req.Enabled])
+		return
 	}
 	writeJSON(w, http.StatusOK, infoOf(s))
 }
@@ -1125,13 +1081,11 @@ func (u *webUI) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if !u.current(w, s) {
-		return
-	}
-	err := u.na.setSchedule(u.dir, s, req.Windows)
-	if err != nil {
+	if err := u.na.setSchedule(u.dir, s, req.Windows); err != nil {
+		if errors.Is(err, errUnknownSource) {
+			writeError(w, http.StatusNotFound, "unknown source")
+			return
+		}
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
@@ -1164,12 +1118,11 @@ func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if !u.current(w, s) {
-		return
-	}
 	if err := u.na.setClients(u.dir, s, sc); err != nil {
+		if errors.Is(err, errUnknownSource) {
+			writeError(w, http.StatusNotFound, "unknown source")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1181,17 +1134,6 @@ func (u *webUI) handleClients(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, infoOf(s))
 }
 
-// current reports whether s, looked up before taking u.mu, is still the
-// source with its id. Another request may have deleted it, and a new list
-// may have taken its id. The caller holds u.mu.
-func (u *webUI) current(w http.ResponseWriter, s *source) bool {
-	if u.na.reg().get(s.id) != s {
-		writeError(w, http.StatusNotFound, "unknown source")
-		return false
-	}
-	return true
-}
-
 // handleDeleteSource deletes a named list and its file.
 func (u *webUI) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
 	s := u.na.reg().get(r.PathValue("source"))
@@ -1199,13 +1141,11 @@ func (u *webUI) handleDeleteSource(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown list")
 		return
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if !u.current(w, s) {
-		return
-	}
-	err := u.na.deleteList(u.dir, s)
-	if err != nil {
+	if err := u.na.deleteList(u.dir, s); err != nil {
+		if errors.Is(err, errUnknownSource) {
+			writeError(w, http.StatusNotFound, "unknown source")
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -1446,12 +1386,7 @@ func (u *webUI) handleQueryLogExclude(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	old := l.exclude.Load()
-	l.exclude.Store(sc)
-	if err := u.na.saveSettings(u.dir); err != nil {
-		l.exclude.Store(old)
+	if err := u.na.setQueryLogExclude(u.dir, sc); err != nil {
 		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
 		return
 	}
@@ -1484,12 +1419,7 @@ func (u *webUI) handleQueryLogAliases(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	old := u.na.reg().aliases.Load()
-	u.na.reg().aliases.Store(al)
-	if err := u.na.saveSettings(u.dir); err != nil {
-		u.na.reg().aliases.Store(old)
+	if err := u.na.setClientAliases(u.dir, al); err != nil {
 		writeError(w, http.StatusInternalServerError, "not saved: "+err.Error())
 		return
 	}
@@ -1528,10 +1458,7 @@ func (u *webUI) handleSafeSearch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.na.reg().safeSearch.Store(req.Enabled)
-	if err := u.na.saveSettings(u.dir); err != nil {
+	if err := u.na.setSafeSearch(u.dir, req.Enabled); err != nil {
 		log.Warningf("Could not save %s: %v", settingsFile, err)
 	}
 	log.Infof("SafeSearch set to %v from the web UI", req.Enabled)
@@ -1547,10 +1474,7 @@ func (u *webUI) handleRebind(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
 		return
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.na.reg().rebindProtect.Store(req.Enabled)
-	if err := u.na.saveSettings(u.dir); err != nil {
+	if err := u.na.setRebindProtect(u.dir, req.Enabled); err != nil {
 		log.Warningf("Could not save %s: %v", settingsFile, err)
 	}
 	log.Infof("DNS rebinding protection set to %v from the web UI", req.Enabled)
@@ -1574,10 +1498,7 @@ func (u *webUI) handleBlockMode(w http.ResponseWriter, r *http.Request) {
 	if mode == "default" {
 		mode = "zero"
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.na.reg().blockMode.Store(&mode)
-	if err := u.na.saveSettings(u.dir); err != nil {
+	if err := u.na.setBlockMode(u.dir, mode); err != nil {
 		log.Warningf("Could not save %s: %v", settingsFile, err)
 	}
 	log.Infof("Block mode set to %q from the web UI", mode)
@@ -1607,8 +1528,6 @@ func (u *webUI) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("minutes must be between 0 and %d, and not given with off", int(maxPause.Minutes())))
 		return
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
 	var until int64
 	switch {
 	case req.Off:
@@ -1619,10 +1538,7 @@ func (u *webUI) handleQueryLog(w http.ResponseWriter, r *http.Request) {
 	default:
 		log.Infof("Query log turned on from the web UI")
 	}
-	l.off.Store(req.Off)
-	l.pausedUntil.Store(until)
-	// Like a source pause, it applies even if saving fails.
-	if err := u.na.saveSettings(u.dir); err != nil {
+	if err := u.na.setQueryLogState(u.dir, req.Off, until); err != nil {
 		writeError(w, http.StatusInternalServerError, "applied, but not saved: "+err.Error())
 		return
 	}
@@ -1738,8 +1654,9 @@ func isSafeListID(id string) bool {
 }
 
 func (u *webUI) handleGetBackup(w http.ResponseWriter, r *http.Request) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	reg := u.na.reg()
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
 	b := backupData{
 		Version:   1,
 		Timestamp: time.Now().UTC(),
@@ -1829,59 +1746,59 @@ func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if b.Allow != "" {
-		if err := writeFileAtomic(filepath.Join(u.dir, allowFile), []byte(b.Allow)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+	err := u.na.restoreBackup(u.dir, func() error {
+		if b.Allow != "" {
+			if err := writeFileAtomic(filepath.Join(u.dir, allowFile), []byte(b.Allow)); err != nil {
+				return err
+			}
+		} else {
+			_ = os.Remove(filepath.Join(u.dir, allowFile))
 		}
-	} else {
-		_ = os.Remove(filepath.Join(u.dir, allowFile))
-	}
-	if b.Custom != "" {
-		if err := writeFileAtomic(filepath.Join(u.dir, customHostsFile), []byte(b.Custom)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+		if b.Custom != "" {
+			if err := writeFileAtomic(filepath.Join(u.dir, customHostsFile), []byte(b.Custom)); err != nil {
+				return err
+			}
+		} else {
+			_ = os.Remove(filepath.Join(u.dir, customHostsFile))
 		}
-	} else {
-		_ = os.Remove(filepath.Join(u.dir, customHostsFile))
-	}
-	if entries, err := os.ReadDir(filepath.Join(u.dir, listsDir)); err == nil {
-		for _, e := range entries {
-			if id, ok := strings.CutSuffix(e.Name(), ".domains"); ok && !e.IsDir() {
-				if _, keep := b.Lists[id]; !keep {
-					_ = os.Remove(filepath.Join(u.dir, listsDir, e.Name()))
+		if entries, err := os.ReadDir(filepath.Join(u.dir, listsDir)); err == nil {
+			for _, e := range entries {
+				if id, ok := strings.CutSuffix(e.Name(), ".domains"); ok && !e.IsDir() {
+					if _, keep := b.Lists[id]; !keep {
+						_ = os.Remove(filepath.Join(u.dir, listsDir, e.Name()))
+					}
 				}
 			}
 		}
-	}
-	if len(b.Lists) > 0 {
-		os.MkdirAll(filepath.Join(u.dir, listsDir), 0755)
-		for id, content := range b.Lists {
-			if err := writeFileAtomic(filepath.Join(u.dir, listsDir, id+".domains"), []byte(content)); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
+		if len(b.Lists) > 0 {
+			if err := os.MkdirAll(filepath.Join(u.dir, listsDir), 0755); err != nil {
+				return err
+			}
+			for id, content := range b.Lists {
+				if err := writeFileAtomic(filepath.Join(u.dir, listsDir, id+".domains"), []byte(content)); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	if len(b.Blocklists) > 0 {
-		if err := writeFileAtomic(filepath.Join(u.dir, blocklistsFile), b.Blocklists); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+		if len(b.Blocklists) > 0 {
+			if err := writeFileAtomic(filepath.Join(u.dir, blocklistsFile), b.Blocklists); err != nil {
+				return err
+			}
+		} else {
+			_ = os.Remove(filepath.Join(u.dir, blocklistsFile))
 		}
-	} else {
-		_ = os.Remove(filepath.Join(u.dir, blocklistsFile))
-	}
-	if len(b.Sources) > 0 {
-		if err := writeFileAtomic(filepath.Join(u.dir, settingsFile), b.Sources); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
+		if len(b.Sources) > 0 {
+			if err := writeFileAtomic(filepath.Join(u.dir, settingsFile), b.Sources); err != nil {
+				return err
+			}
+		} else {
+			_ = os.Remove(filepath.Join(u.dir, settingsFile))
 		}
-	} else {
-		_ = os.Remove(filepath.Join(u.dir, settingsFile))
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
-	u.na.loadSettings(u.dir)
-	u.na.loadUserLists(u.dir)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
