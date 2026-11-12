@@ -229,24 +229,23 @@ func (l *queryLog) add(e queryEntry) {
 
 // start starts the writer. A directory that cannot be created leaves the
 // log off (queries are then dropped and counted) rather than stop CoreDNS.
-func (l *queryLog) start() error {
+func (l *queryLog) start() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.quit != nil {
-		return nil
+		return
 	}
 	if err := os.MkdirAll(filepath.Join(l.dir, "sum"), 0o750); err != nil {
 		log.Errorf("Query log not started: %v", err)
-		return nil
+		return
 	}
 	l.quit, l.done = make(chan struct{}), make(chan struct{})
 	w := &logWriter{l: l}
 	go w.run(l.quit, l.done)
-	return nil
 }
 
 // stop writes out what is queued, closes the file and saves the summary.
-func (l *queryLog) stop() error {
+func (l *queryLog) stop() {
 	l.mu.Lock()
 	quit, done := l.quit, l.done
 	l.quit, l.done = nil, nil
@@ -255,7 +254,6 @@ func (l *queryLog) stop() error {
 		close(quit)
 		<-done
 	}
-	return nil
 }
 
 // logWriter is the state of the writer goroutine.

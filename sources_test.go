@@ -97,9 +97,7 @@ func TestUserListsReload(t *testing.T) {
 	if err := os.WriteFile(listPath(dir, na.reg().get(firstListID)), []byte("mine.example\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := na.ReloadIfChanged(dir); err != nil {
-		t.Fatal(err)
-	}
+	na.ReloadIfChanged(dir)
 	if !na.isBlocked("mine.example.") {
 		t.Error("an edited named list was not picked up by ReloadIfChanged")
 	}
@@ -315,9 +313,7 @@ func TestSourcesSharedAcrossInstances(t *testing.T) {
 	newInstance := func() *NoAds {
 		na := &NoAds{src: sharedSources(dir)}
 		na.loadSettings(dir)
-		if err := na.FromDir(dir); err != nil {
-			t.Fatal(err)
-		}
+		na.FromDir(dir)
 		return na
 	}
 	a := newInstance()
@@ -328,9 +324,7 @@ func TestSourcesSharedAcrossInstances(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	os.WriteFile(filepath.Join(dir, listsDir, "social.domains"), []byte("social.example\n"), 0644)
-	if err := a.ReloadIfChanged(dir); err != nil {
-		t.Fatal(err)
-	}
+	a.ReloadIfChanged(dir)
 	b := newInstance()
 	if !b.isBlocked("social.example.") {
 		t.Fatal("the second instance does not block the new list")
@@ -466,9 +460,7 @@ func TestSourcesConcurrentMutationsAndReloads(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for range iters {
-			if err := na.ReloadIfChanged(dir); err != nil {
-				t.Errorf("ReloadIfChanged: %v", err)
-			}
+			na.ReloadIfChanged(dir)
 		}
 	}()
 

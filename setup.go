@@ -46,7 +46,8 @@ func setup(c *caddy.Controller) error {
 		buildAcquired.Store(true)
 		reloading.add(stop)
 		na.loadSettings(dir)
-		return na.FromDir(dir)
+		na.FromDir(dir)
+		return nil
 	})
 	stops = append(stops, func() {
 		if buildAcquired.Load() {
@@ -89,9 +90,7 @@ func setup(c *caddy.Controller) error {
 					select {
 					case t := <-tick.C:
 						na.lastCheck.Store(t.UnixNano())
-						if err := na.ReloadIfChanged(dir); err != nil {
-							log.Warningf("Failed to reload blocklist: %v", err)
-						}
+						na.ReloadIfChanged(dir)
 					case <-quit:
 						return
 					}

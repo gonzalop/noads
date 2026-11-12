@@ -102,8 +102,7 @@ func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, cl
 		}
 		m := &dns.Msg{}
 		m.SetRcode(r, dns.RcodeNameError)
-		w.WriteMsg(m)
-		return dns.RcodeNameError, nil
+		return dns.RcodeNameError, w.WriteMsg(m)
 	}
 	if rrs, exists := na.lookupCustom(name, r.Question[0].Qtype); exists {
 		if qw != nil {
@@ -113,8 +112,7 @@ func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, cl
 		m.SetReply(r)
 		m.Authoritative = true
 		m.Answer = rrs
-		w.WriteMsg(m)
-		return dns.RcodeSuccess, nil
+		return dns.RcodeSuccess, w.WriteMsg(m)
 	}
 	if by := na.blockedBy(name, client); by != nil {
 		return na.block(w, r, by, "")
@@ -134,8 +132,7 @@ func (na *NoAds) serve(ctx context.Context, w dns.ResponseWriter, r *dns.Msg, cl
 			m.SetReply(r)
 			m.Authoritative = true
 			m.Answer = rrs
-			w.WriteMsg(m)
-			return dns.RcodeSuccess, nil
+			return dns.RcodeSuccess, w.WriteMsg(m)
 		}
 	}
 	return plugin.NextOrFailure(na.Name(), na.next, ctx, &cnameWriter{ResponseWriter: w, na: na, req: r, client: client}, r)
@@ -203,8 +200,7 @@ func (na *NoAds) block(w dns.ResponseWriter, r *dns.Msg, by *source, via string)
 			refusedRequests.WithLabelValues(dns.ClassToString[qc], dns.TypeToString[qt]).Inc()
 		}
 	}
-	w.WriteMsg(m)
-	return m.Rcode, nil
+	return m.Rcode, w.WriteMsg(m)
 }
 
 // cnameWriter blocks an answer whose CNAME chain leads to a blocked name,
@@ -226,8 +222,8 @@ func (cw *cnameWriter) WriteMsg(res *dns.Msg) error {
 			continue
 		}
 		if by := cw.na.blockedBy(c.Target, cw.client); by != nil {
-			cw.na.block(cw.ResponseWriter, cw.req, by, c.Target)
-			return nil
+			_, err := cw.na.block(cw.ResponseWriter, cw.req, by, c.Target)
+			return err
 		}
 	}
 	if cw.na.reg().rebindProtect.Load() && !res.Authoritative {
@@ -279,14 +275,14 @@ func (na *NoAds) AddPlugin(next plugin.Handler) plugin.Handler {
 // file, allow.domains or a named list was added, removed or modified since
 // the last load. Instances sharing the sources share the stamp, so a
 // change is loaded once.
-func (na *NoAds) ReloadIfChanged(dir string) error {
+func (na *NoAds) ReloadIfChanged(dir string) {
 	r := na.reg()
 	r.loadMu.Lock()
 	defer r.loadMu.Unlock()
 	if dirStamp(dir) == r.stamp {
-		return nil
+		return
 	}
-	return na.fromDir(dir)
+	na.fromDir(dir)
 }
 
 // dirStamp summarizes the name, size and mtime of the files FromDir reads.
@@ -316,15 +312,15 @@ func dirStamp(dir string) string {
 }
 
 // FromDir loads the downloaded lists and the user's lists from dir.
-func (na *NoAds) FromDir(dir string) error {
+func (na *NoAds) FromDir(dir string) {
 	r := na.reg()
 	r.loadMu.Lock()
 	defer r.loadMu.Unlock()
-	return na.fromDir(dir)
+	na.fromDir(dir)
 }
 
 // fromDir is FromDir with the sources' loadMu held.
-func (na *NoAds) fromDir(dir string) error {
+func (na *NoAds) fromDir(dir string) {
 	r := na.reg()
 	// Take the stamp before reading, so a change made while loading is
 	// picked up on the next reload.
@@ -342,7 +338,6 @@ func (na *NoAds) fromDir(dir string) error {
 	if ok {
 		reloadTimestamp.Set(float64(t.Unix()))
 	}
-	return nil
 }
 
 // loadDownloaded loads baddomains.bin, or the .txt files if it is missing.
