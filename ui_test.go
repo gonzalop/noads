@@ -1263,3 +1263,26 @@ func TestReservedListIDsAndLongCustomHostsLine(t *testing.T) {
 		t.Fatalf("PUT /api/lists/custom with >64KB line: got %d, want 422", w.Code)
 	}
 }
+
+func TestWriteJSONMarshalError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeJSON(rec, http.StatusOK, make(chan int))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("Content-Type = %q, want non-JSON error before headers", ct)
+	}
+
+	u, h := newTestUI(t)
+	if err := os.WriteFile(filepath.Join(u.dir, settingsFile), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, http.MethodGet, "/api/backup", "")
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("GET /api/backup with corrupt sources.json: status = %d, want 500", w.Code)
+	}
+	if cd := w.Header().Get("Content-Disposition"); cd != "" {
+		t.Fatalf("Content-Disposition = %q on 500 response, want empty", cd)
+	}
+}

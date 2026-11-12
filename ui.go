@@ -1621,9 +1621,15 @@ func (u *webUI) handleQueries(w http.ResponseWriter, r *http.Request) {
 // --- helpers ---
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		log.Errorf("Encoding JSON response: %v", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.MarshalWrite(w, v)
+	_, _ = w.Write(data)
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {
@@ -1683,9 +1689,15 @@ func (u *webUI) handleGetBackup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	data, err := json.Marshal(b)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"noads-backup-%s.json\"", time.Now().Format("2006-01-02-150405")))
-	json.MarshalWrite(w, b)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 func (u *webUI) handlePostBackup(w http.ResponseWriter, r *http.Request) {
