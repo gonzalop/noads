@@ -709,7 +709,7 @@ type lineError struct {
 
 func (u *webUI) readList(file string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(u.dir, file))
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
 	return string(data), err

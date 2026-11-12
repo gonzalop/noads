@@ -43,7 +43,7 @@ const (
 )
 
 // Load reads and validates a blocklists.json file. A missing file returns
-// an error for which errors.Is(err, os.ErrNotExist) is true.
+// an error for which errors.Is(err, fs.ErrNotExist) is true.
 func Load(path string) ([]List, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
