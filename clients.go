@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -176,6 +177,119 @@ func (na *NoAds) clientNotes() map[string]string {
 	return notes
 }
 
+const (
+	maxPTRCache    = 1024
+	maxPTRLookups  = 4
+	ptrCacheTTL    = time.Hour
+	ptrNegativeTTL = time.Minute
+)
+
+var lookupPTR = func(ctx context.Context, ip string) ([]string, error) {
+	return net.DefaultResolver.LookupAddr(ctx, ip)
+}
+
+type ptrEntry struct {
+	name    string
+	expires time.Time
+	pending bool
+}
+
+type ptrCache struct {
+	once    sync.Once
+	sem     chan struct{}
+	mu      sync.Mutex
+	entries map[string]ptrEntry
+}
+
+func (c *ptrCache) init() {
+	c.once.Do(func() {
+		c.sem = make(chan struct{}, maxPTRLookups)
+		c.entries = make(map[string]ptrEntry)
+	})
+}
+
+func (c *ptrCache) evictLocked(now time.Time) {
+	var oldestKey string
+	var oldestExp time.Time
+	evicted := false
+	for k, e := range c.entries {
+		if e.pending {
+			continue
+		}
+		if !now.Before(e.expires) {
+			delete(c.entries, k)
+			evicted = true
+			continue
+		}
+		if oldestKey == "" || e.expires.Before(oldestExp) {
+			oldestKey, oldestExp = k, e.expires
+		}
+	}
+	if !evicted && oldestKey != "" {
+		delete(c.entries, oldestKey)
+	}
+}
+
+func (c *ptrCache) set(ip, name string, expires time.Time) {
+	c.init()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.entries[ip]; !ok && len(c.entries) >= maxPTRCache {
+		c.evictLocked(time.Now())
+	}
+	c.entries[ip] = ptrEntry{name: name, expires: expires}
+}
+
+func (c *ptrCache) getOrLookup(ip string, now time.Time) string {
+	c.init()
+	c.mu.Lock()
+	e, ok := c.entries[ip]
+	if ok && (e.pending || now.Before(e.expires)) {
+		c.mu.Unlock()
+		return e.name
+	}
+	select {
+	case c.sem <- struct{}{}:
+	default:
+		c.mu.Unlock()
+		return e.name
+	}
+	if !ok && len(c.entries) >= maxPTRCache {
+		c.evictLocked(now)
+	}
+	c.entries[ip] = ptrEntry{name: e.name, expires: e.expires, pending: true}
+	c.mu.Unlock()
+
+	fn := lookupPTR
+	go func() {
+		defer func() { <-c.sem }()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		names, err := fn(ctx, ip)
+		var name string
+		ttl := ptrNegativeTTL
+		if err == nil && len(names) > 0 {
+			name = strings.TrimSuffix(names[0], ".")
+			ttl = ptrCacheTTL
+		}
+		c.set(ip, name, time.Now().Add(ttl))
+	}()
+	return e.name
+}
+
+func (c *ptrCache) snapshot(now time.Time) map[string]string {
+	c.init()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make(map[string]string)
+	for k, e := range c.entries {
+		if e.name != "" && now.Before(e.expires) {
+			out[k] = e.name
+		}
+	}
+	return out
+}
+
 // resolveClientName returns the friendly name for an IP address, checking
 // manual aliases, custom hosts, and PTR reverse DNS. If unresolvable yet,
 // it triggers an asynchronous PTR lookup.
@@ -195,20 +309,7 @@ func (na *NoAds) resolveClientName(ipStr string) string {
 			}
 		}
 	}
-	if v, loaded := na.reg().ptrCache.LoadOrStore(ipStr, ""); loaded {
-		name, _ := v.(string)
-		return name
-	}
-	go func(ip string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		names, err := net.DefaultResolver.LookupAddr(ctx, ip)
-		if err == nil && len(names) > 0 {
-			name := strings.TrimSuffix(names[0], ".")
-			na.reg().ptrCache.Store(ip, name)
-		}
-	}(ipStr)
-	return ""
+	return na.reg().ptrCache.getOrLookup(ipStr, time.Now())
 }
 
 // clientAliases returns the map of client IP to alias name, or nil if none.
@@ -219,14 +320,9 @@ func (na *NoAds) clientAliases() map[string]string {
 			res[ip.String()] = host
 		}
 	}
-	na.reg().ptrCache.Range(func(key, val any) bool {
-		if k, ok := key.(string); ok {
-			if v, ok := val.(string); ok && v != "" {
-				res[k] = v
-			}
-		}
-		return true
-	})
+	for k, v := range na.reg().ptrCache.snapshot(time.Now()) {
+		res[k] = v
+	}
 	if al := na.reg().aliases.Load(); al != nil {
 		for k, v := range al.names {
 			res[k] = v
