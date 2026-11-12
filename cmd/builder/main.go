@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/netip"
 	"os"
@@ -116,7 +117,7 @@ func resolveLists(listsPath string, urls []string) ([]blocklists.List, string, e
 			}
 			return enabled, "file", nil
 		}
-		if !errors.Is(err, os.ErrNotExist) {
+		if !errors.Is(err, fs.ErrNotExist) {
 			return nil, "file", err
 		}
 	}
@@ -141,7 +142,7 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, list
 	}
 	switch {
 	case allowPath == "":
-	case os.IsNotExist(err):
+	case errors.Is(err, fs.ErrNotExist):
 		fmt.Printf("No allowed domains file, skipping\n")
 	case err != nil:
 		return fmt.Errorf("loading allowed domains: %w", err)
@@ -155,7 +156,7 @@ func build(st *buildStatus, outFile, extraPath, allowPath, cacheDir string, list
 	}
 	switch {
 	case extraPath == "":
-	case os.IsNotExist(err):
+	case errors.Is(err, fs.ErrNotExist):
 		fmt.Printf("No extra domains file, skipping\n")
 	case err != nil:
 		return fmt.Errorf("loading extra domains: %w", err)

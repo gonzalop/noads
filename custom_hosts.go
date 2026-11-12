@@ -2,7 +2,9 @@ package noads
 
 import (
 	"bufio"
+	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -72,7 +74,7 @@ func parseCustomHosts(r io.Reader) (*customHosts, error) {
 func (na *NoAds) loadCustomHosts(dir string) error {
 	f, err := os.Open(filepath.Join(dir, customHostsFile))
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			na.reg().custom.Store(&customHosts{
 				v4:    make(map[string][]netip.Addr),
 				v6:    make(map[string][]netip.Addr),

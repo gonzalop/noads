@@ -4,7 +4,9 @@ package noads
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -359,7 +361,7 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 		}
 		log.Warningf("Failed to read trie from %s, falling back to text files", binPath)
 		ok = false
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		log.Warningf("Failed to open %s, falling back to text files: %v", binPath, err)
 		ok = false
 	}

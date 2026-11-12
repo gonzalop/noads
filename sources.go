@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -276,7 +277,7 @@ func (na *NoAds) loadUserLists(dir string) bool {
 // blocking and allowing alike.
 func loadListFile(path string) (*trie.Trie, error) {
 	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return trie.NewBuilder().Build(), nil
 	}
 	if err != nil {
@@ -355,7 +356,7 @@ func (na *NoAds) loadSettingsLocked(dir string) {
 	if err == nil {
 		err = json.Unmarshal(data, &s)
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		log.Warningf("Ignoring %s: %v", settingsFile, err)
 		s = settings{}
 	}
@@ -497,7 +498,7 @@ func migrateExtra(dir string) error {
 		return err
 	}
 	data, err := os.ReadFile(filepath.Join(dir, extraFile))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := writeFileAtomic(dst, data); err != nil {
