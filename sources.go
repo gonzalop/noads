@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/gonzalop/noads/internal/trie"
 )
@@ -93,14 +94,17 @@ func (s *source) active() bool {
 	return p == 0 || time.Now().UnixNano() >= p
 }
 
-// pauseEnd returns when the pause of s ends, or the zero time.
-func (s *source) pauseEnd() time.Time {
+// pauseEndAt returns when the pause of s ends relative to now, or the zero time.
+func (s *source) pauseEndAt(now time.Time) time.Time {
 	p := s.pausedUntil.Load()
-	if p == 0 || time.Now().UnixNano() >= p {
+	if p == 0 || now.UnixNano() >= p {
 		return time.Time{}
 	}
 	return time.Unix(0, p)
 }
+
+// pauseEnd returns when the pause of s ends, or the zero time.
+func (s *source) pauseEnd() time.Time { return s.pauseEndAt(time.Now()) }
 
 // sources holds the registry of sources. The slice is replaced, never
 // changed, so lookups read it without locks.
@@ -339,6 +343,35 @@ const (
 	firstListName = "Blocked domains"
 )
 
+// applyOptions initializes SafeSearch, rebind protection, and block mode from
+// s (when non-nil) falling back to Corefile defaults and built-in defaults.
+func (na *NoAds) applyOptions(r *sources, s *settings) {
+	ss := na.defSafeSearch
+	if s != nil && s.SafeSearch != nil {
+		ss = *s.SafeSearch
+	}
+	r.safeSearch.Store(ss)
+
+	rp := true
+	if na.defRebindProtect != nil {
+		rp = *na.defRebindProtect
+	}
+	if s != nil && s.RebindProtect != nil {
+		rp = *s.RebindProtect
+	}
+	r.rebindProtect.Store(rp)
+
+	bm := na.defBlockMode
+	if s != nil && s.BlockMode != "" {
+		bm = s.BlockMode
+	}
+	if bm != "" {
+		r.blockMode.Store(&bm)
+	} else {
+		r.blockMode.Store(nil)
+	}
+}
+
 // loadSettings reads sources.json: the named lists, and which sources are
 // off or paused. On first use it creates the first named list.
 func (na *NoAds) loadSettings(dir string) {
@@ -443,27 +476,7 @@ func (na *NoAds) loadSettingsLocked(dir string) {
 		}
 	}
 	na.reg().aliases.Store(al)
-	if s.SafeSearch != nil {
-		na.reg().safeSearch.Store(*s.SafeSearch)
-	} else {
-		na.reg().safeSearch.Store(na.defSafeSearch)
-	}
-	if s.RebindProtect != nil {
-		na.reg().rebindProtect.Store(*s.RebindProtect)
-	} else if na.defRebindProtect != nil {
-		na.reg().rebindProtect.Store(*na.defRebindProtect)
-	} else {
-		na.reg().rebindProtect.Store(true)
-	}
-	if s.BlockMode != "" {
-		bm := s.BlockMode
-		na.reg().blockMode.Store(&bm)
-	} else if na.defBlockMode != "" {
-		bm := na.defBlockMode
-		na.reg().blockMode.Store(&bm)
-	} else {
-		na.reg().blockMode.Store(nil)
-	}
+	na.applyOptions(na.reg(), &s)
 	if err := na.loadCustomHosts(dir); err != nil {
 		log.Warningf("Ignoring %s: %v", customHostsFile, err)
 	}
@@ -671,7 +684,7 @@ func (na *NoAds) checkListName(name, except string) (string, error) {
 	if name == "" {
 		return "", errors.New("the name is empty")
 	}
-	if len([]rune(name)) > maxListName {
+	if utf8.RuneCountInString(name) > maxListName {
 		return "", fmt.Errorf("the name is longer than %d characters", maxListName)
 	}
 	if strings.IndexFunc(name, unicode.IsControl) >= 0 {
@@ -729,7 +742,7 @@ func (na *NoAds) createList(dir, name string) (*source, error) {
 	defer r.mu.Unlock()
 	name, err := na.checkListName(name, "")
 	if err != nil {
-		return nil, err
+		return nil, listNameError{err}
 	}
 	s := newSource(na.newListID(name), name, kindList)
 	if err := os.MkdirAll(filepath.Join(dir, listsDir), 0755); err != nil {
@@ -839,19 +852,31 @@ func (na *NoAds) pauseSources(dir, sourceID string, d time.Duration) error {
 		until = time.Now().Add(d).UnixNano()
 	}
 	resumeAll := d == 0 && sourceID == ""
-	for _, s := range targets {
-		s.pausedUntil.Store(until)
+	prevPaused := make([]int64, len(targets))
+	prevDisabled := make([]bool, len(targets))
+	for i, s := range targets {
+		prevPaused[i] = s.pausedUntil.Swap(until)
 		if resumeAll {
-			s.disabled.Store(false)
+			prevDisabled[i] = s.disabled.Swap(false)
 		}
+	}
+	if err := na.saveSettingsLocked(dir); err != nil {
+		for i, s := range targets {
+			s.pausedUntil.Store(prevPaused[i])
+			if resumeAll {
+				s.disabled.Store(prevDisabled[i])
+			}
+		}
+		return err
+	}
+	for _, s := range targets {
 		if d > 0 {
 			log.Infof("Source %q paused from the web UI for %v", s.Name(), d)
 		} else {
 			log.Infof("Source %q resumed from the web UI", s.Name())
 		}
 	}
-	// The pause applies even if saving fails; it is then lost on restart.
-	return na.saveSettingsLocked(dir)
+	return nil
 }
 
 func (na *NoAds) setQueryLogExclude(dir string, sc *clientScope) error {
@@ -884,34 +909,50 @@ func (na *NoAds) setSafeSearch(dir string, enabled bool) error {
 	r := na.reg()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.safeSearch.Store(enabled)
-	return na.saveSettingsLocked(dir)
+	old := r.safeSearch.Swap(enabled)
+	if err := na.saveSettingsLocked(dir); err != nil {
+		r.safeSearch.Store(old)
+		return err
+	}
+	return nil
 }
 
 func (na *NoAds) setRebindProtect(dir string, enabled bool) error {
 	r := na.reg()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rebindProtect.Store(enabled)
-	return na.saveSettingsLocked(dir)
+	old := r.rebindProtect.Swap(enabled)
+	if err := na.saveSettingsLocked(dir); err != nil {
+		r.rebindProtect.Store(old)
+		return err
+	}
+	return nil
 }
 
 func (na *NoAds) setBlockMode(dir, mode string) error {
 	r := na.reg()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.blockMode.Store(&mode)
-	return na.saveSettingsLocked(dir)
+	old := r.blockMode.Swap(&mode)
+	if err := na.saveSettingsLocked(dir); err != nil {
+		r.blockMode.Store(old)
+		return err
+	}
+	return nil
 }
 
 func (na *NoAds) setQueryLogState(dir string, off bool, until int64) error {
 	r := na.reg()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	na.qlog.off.Store(off)
-	na.qlog.pausedUntil.Store(until)
-	// Like a source pause, it applies even if saving fails.
-	return na.saveSettingsLocked(dir)
+	oldOff := na.qlog.off.Swap(off)
+	oldUntil := na.qlog.pausedUntil.Swap(until)
+	if err := na.saveSettingsLocked(dir); err != nil {
+		na.qlog.off.Store(oldOff)
+		na.qlog.pausedUntil.Store(oldUntil)
+		return err
+	}
+	return nil
 }
 
 // restoreBackup runs writeFiles and reloads settings and user lists while
@@ -934,7 +975,9 @@ func (na *NoAds) restoreBackup(dir string, writeFiles func() error) error {
 
 func (s *source) isNamedList() bool { return s.kind == kindList }
 
-func (s *source) info() sourceInfo {
+func (s *source) info() sourceInfo { return s.infoAt(time.Now()) }
+
+func (s *source) infoAt(now time.Time) sourceInfo {
 	info := sourceInfo{
 		ID:           s.id,
 		Name:         s.Name(),
@@ -946,14 +989,13 @@ func (s *source) info() sourceInfo {
 		ScheduledOff: s.schedOff.Load(),
 		Clients:      s.scope.Load(),
 	}
-	if t := s.pauseEnd(); !t.IsZero() {
+	if t := s.pauseEndAt(now); !t.IsZero() {
 		t = t.UTC()
 		info.PausedUntil = &t
 	}
 	if info.Schedule == nil {
 		info.Schedule = []window{}
 	}
-	now := time.Now()
 	if t := nextChange(info.Schedule, now); !t.IsZero() {
 		info.NextChangeClock = t.Format("15:04")
 		if t.YearDay() != now.YearDay() || t.Year() != now.Year() {
@@ -987,7 +1029,7 @@ func (na *NoAds) editableListFile(id string) (string, bool) {
 
 func (na *NoAds) totalBlocked() int64 { return na.reg().totalBlocked.Load() }
 
-func (na *NoAds) fillStatus(resp *statusResponse) {
+func (na *NoAds) fillStatus(resp *statusResponse, now time.Time) {
 	r := na.reg()
 	mode := "zero"
 	if bm := r.blockMode.Load(); bm != nil && *bm != "" {
@@ -999,14 +1041,13 @@ func (na *NoAds) fillStatus(resp *statusResponse) {
 	resp.BlockMode = mode
 	resp.QueryLog = na.qlog != nil && na.qlog.logging()
 	for _, s := range r.all() {
-		resp.Sources = append(resp.Sources, s.info())
+		resp.Sources = append(resp.Sources, s.infoAt(now))
 	}
 	if ts := r.loadedAt.Load(); ts != 0 {
 		t := time.Unix(ts, 0).UTC()
 		resp.Blocklist.LoadedAt = &t
 	}
 	if m := r.tempAllow.Load(); m != nil && len(*m) > 0 {
-		now := time.Now()
 		resp.TempAllow = make(map[string]time.Time)
 		for k, v := range *m {
 			if v.After(now) {
@@ -1025,7 +1066,7 @@ func (na *NoAds) fillStatus(resp *statusResponse) {
 	}
 	if every := na.reloadEvery; every > 0 {
 		next := time.Unix(0, na.lastCheck.Load()).Add(every)
-		if now := time.Now(); next.Before(now) {
+		if next.Before(now) {
 			next = now // a check is due now
 		}
 		resp.Reload = &reloadInfo{EverySeconds: every.Seconds(), NextCheck: next.UTC()}

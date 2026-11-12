@@ -47,7 +47,7 @@ func TestLookupCustom(t *testing.T) {
 	}
 
 	// Existing A record
-	rrs, exists := na.lookupCustom("router.lan.", dns.TypeA)
+	rrs, exists := na.lookupCustom("router.lan.", dns.TypeA, dns.ClassINET)
 	if !exists || len(rrs) != 1 {
 		t.Fatalf("expected 1 A record, got exists=%v, rrs=%v", exists, rrs)
 	}
@@ -56,15 +56,28 @@ func TestLookupCustom(t *testing.T) {
 	}
 
 	// Name exists, but no AAAA record (NODATA)
-	rrs, exists = na.lookupCustom("router.lan.", dns.TypeAAAA)
+	rrs, exists = na.lookupCustom("router.lan.", dns.TypeAAAA, dns.ClassINET)
 	if !exists || len(rrs) != 0 {
 		t.Fatalf("expected exists=true with 0 answers (NODATA), got exists=%v, rrs=%v", exists, rrs)
 	}
 
 	// Unknown name
-	rrs, exists = na.lookupCustom("unknown.lan.", dns.TypeA)
+	rrs, exists = na.lookupCustom("unknown.lan.", dns.TypeA, dns.ClassINET)
 	if exists || len(rrs) != 0 {
 		t.Fatalf("expected exists=false, got exists=%v, rrs=%v", exists, rrs)
+	}
+
+	// Non-IN query class is ignored even for known names
+	rrs, exists = na.lookupCustom("router.lan.", dns.TypeA, dns.ClassCHAOS)
+	if exists || len(rrs) != 0 {
+		t.Fatalf("expected exists=false for ClassCHAOS, got exists=%v, rrs=%v", exists, rrs)
+	}
+
+	// Explicit ttl 0 is honored
+	na.ttl = 0
+	rrs, exists = na.lookupCustom("router.lan.", dns.TypeA, dns.ClassINET)
+	if !exists || len(rrs) != 1 || rrs[0].Header().Ttl != 0 {
+		t.Fatalf("expected TTL 0, got exists=%v rrs=%v", exists, rrs)
 	}
 }
 
@@ -72,7 +85,7 @@ func TestServeDNSCustomHosts(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, customHostsFile), []byte("10.0.0.1 gateway.local\n"), 0o644)
 	na := newTestNoAds(t, dir)
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	if err := na.loadCustomHosts(dir); err != nil {
 		t.Fatal(err)
 	}

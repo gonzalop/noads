@@ -13,7 +13,10 @@ import (
 )
 
 func TestValidate(t *testing.T) {
-	ok := []List{{URL: "https://example.com/a.txt", Name: "A"}, {URL: "http://example.com/b"}}
+	ok := []List{
+		{URL: "https://example.com/a.txt", Name: "A"},
+		{URL: "http://example.com/b", Name: strings.Repeat("é", 100)},
+	}
 	if err := Validate(ok); err != nil {
 		t.Errorf("valid lists: %v", err)
 	}
@@ -25,7 +28,7 @@ func TestValidate(t *testing.T) {
 		"relative":  {{URL: "/a.txt"}},
 		"no host":   {{URL: "https:///a.txt"}},
 		"duplicate": {{URL: "https://example.com/a"}, {URL: "https://example.com/a"}},
-		"long name": {{URL: "https://example.com/a", Name: strings.Repeat("x", 101)}},
+		"long name": {{URL: "https://example.com/a", Name: strings.Repeat("é", 101)}},
 	}
 	for name, lists := range bad {
 		if err := Validate(lists); err == nil {

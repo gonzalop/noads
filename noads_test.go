@@ -24,7 +24,7 @@ func TestServeDNS(t *testing.T) {
 
 	na := &NoAds{verbose: true, ttl: defaultTTL}
 	setDownloaded(na, tr)
-	na.AddPlugin(test.NextHandler(0, nil))
+	na.addPlugin(test.NextHandler(0, nil))
 
 	tests := []struct {
 		name     string
@@ -153,7 +153,7 @@ func TestLoadDir(t *testing.T) {
 
 func TestServeDNSEmptyQuestion(t *testing.T) {
 	na := &NoAds{}
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 
 	for _, req := range []*dns.Msg{
 		nil,
@@ -333,7 +333,7 @@ func TestServeDNSCNAME(t *testing.T) {
 		{name: "img.shop.example.", target: "fine.tracker.example.", qtype: dns.TypeA}, // target allowed
 	}
 	for _, tc := range tests {
-		na.AddPlugin(cnameUpstream(tc.target))
+		na.addPlugin(cnameUpstream(tc.target))
 		req := &dns.Msg{}
 		req.SetQuestion(tc.name, tc.qtype)
 		rec := dnstest.NewRecorder(&test.ResponseWriter{})
@@ -371,7 +371,7 @@ func TestServeDNSSignalNames(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("mask.icloud.com\n"), 0644)
 	os.WriteFile(filepath.Join(dir, allowFile), []byte("mask-h2.icloud.com\n"), 0644)
 	na := newTestNoAds(t, dir)
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 
 	tests := []struct {
 		name string
@@ -407,7 +407,7 @@ func TestServeDNSSignalNames(t *testing.T) {
 func TestServeDNSSafeSearch(t *testing.T) {
 	dir := t.TempDir()
 	na := newTestNoAds(t, dir)
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	na.reg().safeSearch.Store(true)
 
 	// Test flattened A record for apex
@@ -456,7 +456,7 @@ func TestServeDNSSafeSearch(t *testing.T) {
 func TestServeDNSRebindProtection(t *testing.T) {
 	dir := t.TempDir()
 	na := newTestNoAds(t, dir)
-	na.AddPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+	na.addPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
 		m := &dns.Msg{}
 		m.SetReply(r)
 		m.Answer = []dns.RR{
@@ -493,7 +493,7 @@ func TestServeDNSRebindProtection(t *testing.T) {
 	na.reg().rebindProtect.Store(true)
 
 	// Authoritative responses (e.g. from CoreDNS hosts plugin) are exempt
-	na.AddPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+	na.addPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
 		m := &dns.Msg{}
 		m.SetReply(r)
 		m.Authoritative = true
@@ -513,7 +513,7 @@ func TestServeDNSRebindProtection(t *testing.T) {
 	}
 
 	// Local domain (e.g. .lan) is exempt even if not authoritative
-	na.AddPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+	na.addPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
 		m := &dns.Msg{}
 		m.SetReply(r)
 		m.Authoritative = false
@@ -539,7 +539,7 @@ func TestServeDNSBlockModes(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "lists.txt"), []byte("ads.example.com\n"), 0o644)
 	na := newTestNoAds(t, dir)
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 
 	req := &dns.Msg{}
 	req.SetQuestion("ads.example.com.", dns.TypeA)
@@ -618,11 +618,32 @@ func TestServeDNSWriteMsgError(t *testing.T) {
 		{"shop.example.", cnameUpstream("x.tracker.example.")},
 		{"clean.example.", cnameUpstream("cdn.example.")},
 	} {
-		na.AddPlugin(tc.next)
+		na.addPlugin(tc.next)
 		req := new(dns.Msg).SetQuestion(tc.name, dns.TypeA)
 		_, err := na.ServeDNS(context.Background(), &errWriteWriter{ResponseWriter: &test.ResponseWriter{}, err: wantErr}, req)
 		if !errors.Is(err, wantErr) {
 			t.Errorf("ServeDNS(%q) err = %v, want %v", tc.name, err, wantErr)
 		}
+	}
+}
+
+func TestNoAdsDefaultsUnified(t *testing.T) {
+	off := false
+	na := &NoAds{
+		defSafeSearch:    true,
+		defRebindProtect: &off,
+		defBlockMode:     "nxdomain",
+	}
+	r := na.reg()
+	// Calling all() triggers init(); it must not reset defRebindProtect.
+	_ = r.all()
+	if !r.safeSearch.Load() {
+		t.Error("safeSearch = false, want true")
+	}
+	if r.rebindProtect.Load() {
+		t.Error("rebindProtect = true, want false")
+	}
+	if bm := r.blockMode.Load(); bm == nil || *bm != "nxdomain" {
+		t.Errorf("blockMode = %v, want nxdomain", bm)
 	}
 }

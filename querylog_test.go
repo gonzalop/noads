@@ -43,7 +43,7 @@ func TestServeDNSQueryLog(t *testing.T) {
 		{name: "use-application-dns.net.", qtype: dns.TypeA, result: resSignal, rcode: dns.RcodeNameError},
 	}
 	for _, tc := range tests {
-		na.AddPlugin(cnameUpstream(tc.upstream))
+		na.addPlugin(cnameUpstream(tc.upstream))
 		req := &dns.Msg{}
 		req.SetQuestion(tc.name, tc.qtype)
 		na.ServeDNS(context.Background(), dnstest.NewRecorder(&test.ResponseWriter{}), req)
@@ -425,7 +425,7 @@ func benchServeDNS(b *testing.B, withLog bool) {
 	na := &NoAds{}
 	na.loadSettings(dir)
 	na.FromDir(dir)
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	if withLog {
 		na.qlog = newQueryLog(time.Hour)
 		na.qlog.dir = filepath.Join(dir, "querylog")
@@ -625,7 +625,7 @@ func TestQueryLogSwitch(t *testing.T) {
 	dir := t.TempDir()
 	na := newTestNoAds(t, dir)
 	na.qlog = newQueryLog(time.Hour)
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	query := func() int {
 		req := new(dns.Msg).SetQuestion("www.example.", dns.TypeA)
 		na.ServeDNS(context.Background(), dnstest.NewRecorder(&test.ResponseWriter{}), req)
@@ -741,7 +741,7 @@ func TestQueryLogExclude(t *testing.T) {
 	dir := t.TempDir()
 	na := newTestNoAds(t, dir)
 	na.qlog = newQueryLog(time.Hour)
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	logged := func() bool {
 		req := new(dns.Msg).SetQuestion("www.example.", dns.TypeA)
 		na.ServeDNS(context.Background(), dnstest.NewRecorder(&test.ResponseWriter{}), req) // from 10.240.0.1

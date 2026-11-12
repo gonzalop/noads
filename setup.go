@@ -128,7 +128,7 @@ func setup(c *caddy.Controller) error {
 		c.OnRestartFailed(u.start)
 	}
 
-	dnsserver.GetConfig(c).AddPlugin(na.AddPlugin)
+	dnsserver.GetConfig(c).AddPlugin(na.addPlugin)
 	return nil
 }
 

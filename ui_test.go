@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +31,7 @@ func newTestUI(t *testing.T) (*webUI, http.Handler) {
 	na := &NoAds{recent: newRecentLog(3)}
 	na.loadSettings(dir) // creates the "blocked" list
 	setDownloaded(na, b.Build())
-	na.AddPlugin(test.NextHandler(dns.RcodeSuccess, nil))
+	na.addPlugin(test.NextHandler(dns.RcodeSuccess, nil))
 	u := newWebUI(na, dir)
 	return u, u.handler()
 }
@@ -1155,7 +1156,7 @@ func TestCustomHostsAPI(t *testing.T) {
 		t.Fatalf("PUT /api/lists/custom: %d %s", w.Code, w.Body)
 	}
 
-	rrs, exists := u.na.lookupCustom("router.lan.", dns.TypeA)
+	rrs, exists := u.na.lookupCustom("router.lan.", dns.TypeA, dns.ClassINET)
 	if !exists || len(rrs) != 1 {
 		t.Fatalf("expected custom record loaded, got exists=%v, len=%d", exists, len(rrs))
 	}
@@ -1284,5 +1285,140 @@ func TestWriteJSONMarshalError(t *testing.T) {
 	}
 	if cd := w.Header().Get("Content-Disposition"); cd != "" {
 		t.Fatalf("Content-Disposition = %q on 500 response, want empty", cd)
+	}
+}
+
+func TestUIWriteSaveFailureRollsBackAndReturns500(t *testing.T) {
+	u, h := newTestUI(t)
+	u.na.qlog = newQueryLog(time.Hour)
+	u.na.qlog.dir = t.TempDir()
+	// Use a regular file as dir so settings saves and list directory creation fail with ENOTDIR.
+	notDir := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(notDir, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u.dir = notDir
+
+	if w := do(h, http.MethodPost, "/api/pause", `{"minutes":5}`); w.Code != http.StatusInternalServerError {
+		t.Fatalf("POST /api/pause status = %d, want 500: %s", w.Code, w.Body)
+	}
+	if !u.na.reg().downloaded.pauseEnd().IsZero() {
+		t.Error("pause stayed active after save failure")
+	}
+
+	if w := do(h, http.MethodPost, "/api/querylog", `{"off":true,"minutes":0}`); w.Code != http.StatusInternalServerError {
+		t.Fatalf("POST /api/querylog status = %d, want 500: %s", w.Code, w.Body)
+	}
+	if u.na.qlog.off.Load() {
+		t.Error("querylog off stayed set after save failure")
+	}
+
+	if w := do(h, http.MethodPost, "/api/safesearch", `{"enabled":true}`); w.Code != http.StatusInternalServerError {
+		t.Fatalf("POST /api/safesearch status = %d, want 500: %s", w.Code, w.Body)
+	}
+	if u.na.reg().safeSearch.Load() {
+		t.Error("safeSearch stayed enabled after save failure")
+	}
+
+	if w := do(h, http.MethodPost, "/api/rebind", `{"enabled":false}`); w.Code != http.StatusInternalServerError {
+		t.Fatalf("POST /api/rebind status = %d, want 500: %s", w.Code, w.Body)
+	}
+	if !u.na.reg().rebindProtect.Load() {
+		t.Error("rebindProtect stayed disabled after save failure")
+	}
+
+	if w := do(h, http.MethodPost, "/api/blockmode", `{"mode":"nxdomain"}`); w.Code != http.StatusInternalServerError {
+		t.Fatalf("POST /api/blockmode status = %d, want 500: %s", w.Code, w.Body)
+	}
+	if bm := u.na.reg().blockMode.Load(); bm != nil {
+		t.Errorf("blockMode = %q after save failure, want nil", *bm)
+	}
+
+	if w := do(h, http.MethodPut, "/api/sources/lists/schedule", `{"windows":[{"days":[1],"from":"09:00","to":"17:00"}]}`); w.Code != http.StatusInternalServerError {
+		t.Fatalf("PUT schedule save failure status = %d, want 500: %s", w.Code, w.Body)
+	}
+	if w := do(h, http.MethodPost, "/api/sources", `{"name":"Gaming"}`); w.Code != http.StatusInternalServerError {
+		t.Fatalf("POST /api/sources mkdir failure status = %d, want 500: %s", w.Code, w.Body)
+	}
+}
+
+func TestUIValidationAndMaxBytes(t *testing.T) {
+	_, h := newTestUI(t)
+
+	oversizedList := fmt.Sprintf(`{"content":%q,"version":"v"}`, strings.Repeat("a", maxListSize+8192))
+	if w := do(h, http.MethodPut, "/api/lists/blocked", oversizedList); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("PUT oversized list status = %d, want 413", w.Code)
+	}
+	if w := do(h, http.MethodPost, "/api/sources", `{"name":"`+strings.Repeat("x", 2048)+`"}`); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("POST oversized source status = %d, want 413", w.Code)
+	}
+	if w := do(h, http.MethodPost, "/api/lists/blocked/append", `{"domain":""}`); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("POST append empty domain status = %d, want 422", w.Code)
+	}
+	if w := do(h, http.MethodPost, "/api/tempallow", `{"domain":""}`); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("POST tempallow empty domain status = %d, want 422", w.Code)
+	}
+	if w := do(h, http.MethodPost, "/api/tempallow", `{"domain":"."}`); w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("POST tempallow dot domain status = %d, want 422", w.Code)
+	}
+	if w := do(h, http.MethodPost, "/api/tempallow", `{"domain":"ads.example.com","minutes":-1}`); w.Code != http.StatusBadRequest {
+		t.Errorf("POST tempallow negative minutes status = %d, want 400", w.Code)
+	}
+}
+
+func TestStatusConsistentNow(t *testing.T) {
+	dir := t.TempDir()
+	na := newTestNoAds(t, dir)
+	na.reloadEvery = time.Minute
+	now := time.Date(2026, 11, 12, 12, 0, 0, 0, time.UTC)
+	na.lastCheck.Store(now.Add(-2 * time.Minute).UnixNano())
+	na.reg().downloaded.pausedUntil.Store(now.Add(time.Nanosecond).UnixNano())
+	m := map[string]time.Time{"temp.example": now.Add(time.Nanosecond)}
+	na.reg().tempAllow.Store(&m)
+
+	var resp statusResponse
+	na.fillStatus(&resp, now)
+
+	if _, ok := resp.TempAllow["temp.example"]; !ok {
+		t.Error("temp.example missing when expiring after fixed now")
+	}
+	if src := srcInfo(resp, idDownloaded); src.PausedUntil == nil {
+		t.Error("downloaded pause missing relative to fixed now")
+	}
+	if resp.Reload == nil || !resp.Reload.NextCheck.Equal(now) {
+		t.Errorf("Reload.NextCheck = %v, want %v", resp.Reload, now)
+	}
+}
+
+func TestUIBackupRestoreOutlivesTimeouts(t *testing.T) {
+	_, h := newTestUI(t)
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ReadTimeout = 100 * time.Millisecond
+	srv.Config.WriteTimeout = 100 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(pw, `{"allow":"`)
+		time.Sleep(250 * time.Millisecond)
+		_, _ = io.WriteString(pw, `ok.example\n"}`)
+		pw.Close()
+	}()
+
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/backup", pr)
+	req.Host = "127.0.0.1:8053"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/backup: %v", err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &body); err != nil || resp.StatusCode != http.StatusOK || !body.OK {
+		t.Errorf("POST /api/backup: status=%d ok=%v err=%v", resp.StatusCode, body.OK, err)
 	}
 }

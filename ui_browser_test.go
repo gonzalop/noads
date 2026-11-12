@@ -1127,7 +1127,7 @@ func TestBrowserQueryLogSwitch(t *testing.T) {
 	}
 }
 
-// A pause that applied but was not saved keeps its warning on screen.
+// A pause that cannot be saved rolls back and keeps its error on screen.
 func TestBrowserQueryLogSwitchNotSaved(t *testing.T) {
 	e := newBrowserEnv(t, nil)
 	e.na.qlog = newQueryLog(time.Hour)
@@ -1141,11 +1141,14 @@ func TestBrowserQueryLogSwitchNotSaved(t *testing.T) {
     click("#log-pause-menu .menu-btn");
     click('#log-pause-menu [data-min="30"]');
     await sleep(600);
-    out.state = text("#log-state");
+    out.state = visible("#log-state");
     out.msg = text("#log-switch-msg");
 `, "#queries", 3*time.Second)
-	want(t, out, "state", "Logging is paused until")
-	want(t, out, "msg", "Failed: applied, but not saved")
+	want(t, out, "state", "false")
+	want(t, out, "msg", "Failed: not saved:")
+	if e.na.qlog.pausedUntil.Load() != 0 {
+		t.Error("querylog pause stayed set after save failure")
+	}
 }
 
 func TestBrowserQueryLogSettings(t *testing.T) {

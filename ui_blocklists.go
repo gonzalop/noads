@@ -96,9 +96,7 @@ func (u *webUI) handlePutBlocklists(w http.ResponseWriter, r *http.Request) {
 		Version string            `json:"version"`
 		Rebuild bool              `json:"rebuild"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 256<<10, &req) {
 		return
 	}
 	for i := range req.Lists {
@@ -159,9 +157,7 @@ func (u *webUI) handleCheckBlocklist(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		URL string `json:"url"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request: "+err.Error())
+	if !decodeJSON(w, r, 8<<10, &req) {
 		return
 	}
 	req.URL = strings.TrimSpace(req.URL)

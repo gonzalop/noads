@@ -16,6 +16,12 @@ func TestSafeSearchTarget(t *testing.T) {
 		{"www.google.com.", dns.TypeAAAA, "forcesafesearch.google.com."},
 		{"google.co.uk.", dns.TypeA, "forcesafesearch.google.com."},
 		{"www.google.co.uk.", dns.TypeA, "forcesafesearch.google.com."},
+		{"google.de.", dns.TypeA, "forcesafesearch.google.com."},
+		{"www.google.co.jp.", dns.TypeA, "forcesafesearch.google.com."},
+		{"google.cat.", dns.TypeA, "forcesafesearch.google.com."},
+		{"google.evil.com.", dns.TypeA, ""},
+		{"www.google.evil.com.", dns.TypeA, ""},
+		{"google.local.", dns.TypeA, ""},
 		{"forcesafesearch.google.com.", dns.TypeA, ""},
 		{"mail.google.com.", dns.TypeA, ""},
 		{"docs.google.com.", dns.TypeA, ""},
@@ -55,7 +61,7 @@ func TestSafeSearchTarget(t *testing.T) {
 
 func TestSafeSearchRecords(t *testing.T) {
 	// A record flattening on apex
-	rrs, ok := safeSearchRecords("youtube.com.", dns.TypeA, 10)
+	rrs, ok := safeSearchRecords("youtube.com.", dns.TypeA, dns.ClassINET, 10)
 	if !ok || len(rrs) != 1 {
 		t.Fatalf("youtube.com A: ok %v, len %d", ok, len(rrs))
 	}
@@ -65,7 +71,7 @@ func TestSafeSearchRecords(t *testing.T) {
 	}
 
 	// AAAA record flattening on apex
-	rrs, ok = safeSearchRecords("youtube.com.", dns.TypeAAAA, 10)
+	rrs, ok = safeSearchRecords("youtube.com.", dns.TypeAAAA, dns.ClassINET, 10)
 	if !ok || len(rrs) != 1 {
 		t.Fatalf("youtube.com AAAA: ok %v, len %d", ok, len(rrs))
 	}
@@ -75,7 +81,7 @@ func TestSafeSearchRecords(t *testing.T) {
 	}
 
 	// Subdomain A record flattening
-	rrs, ok = safeSearchRecords("www.google.com.", dns.TypeA, 10)
+	rrs, ok = safeSearchRecords("www.google.com.", dns.TypeA, dns.ClassINET, 10)
 	if !ok || len(rrs) != 1 {
 		t.Fatalf("www.google.com A: ok %v, len %d", ok, len(rrs))
 	}
@@ -84,7 +90,7 @@ func TestSafeSearchRecords(t *testing.T) {
 	}
 
 	// CNAME query returns CNAME
-	rrs, ok = safeSearchRecords("www.google.com.", dns.TypeCNAME, 10)
+	rrs, ok = safeSearchRecords("www.google.com.", dns.TypeCNAME, dns.ClassINET, 10)
 	if !ok || len(rrs) != 1 {
 		t.Fatalf("www.google.com CNAME: ok %v, len %d", ok, len(rrs))
 	}
@@ -94,19 +100,24 @@ func TestSafeSearchRecords(t *testing.T) {
 	}
 
 	// DuckDuckGo AAAA (no IPv6) returns NODATA
-	rrs, ok = safeSearchRecords("duckduckgo.com.", dns.TypeAAAA, 10)
+	rrs, ok = safeSearchRecords("duckduckgo.com.", dns.TypeAAAA, dns.ClassINET, 10)
 	if !ok || len(rrs) != 0 {
 		t.Errorf("duckduckgo.com AAAA: ok %v, len %d (want 0)", ok, len(rrs))
 	}
 
 	// HTTPS returns NODATA
-	rrs, ok = safeSearchRecords("google.com.", dns.TypeHTTPS, 10)
+	rrs, ok = safeSearchRecords("google.com.", dns.TypeHTTPS, dns.ClassINET, 10)
 	if !ok || len(rrs) != 0 {
 		t.Errorf("google.com HTTPS: ok %v, len %d (want 0)", ok, len(rrs))
 	}
 
+	// Non-IN query class does not match
+	if _, ok = safeSearchRecords("google.com.", dns.TypeA, dns.ClassCHAOS, 10); ok {
+		t.Error("ClassCHAOS should not match SafeSearch")
+	}
+
 	// Unrelated domain
-	_, ok = safeSearchRecords("example.com.", dns.TypeA, 10)
+	_, ok = safeSearchRecords("example.com.", dns.TypeA, dns.ClassINET, 10)
 	if ok {
 		t.Error("example.com should not match SafeSearch")
 	}
