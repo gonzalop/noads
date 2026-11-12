@@ -39,12 +39,19 @@ func setup(c *caddy.Controller) error {
 		}
 	})
 
+	var buildAcquired atomic.Bool
 	c.OnStartup(func() error {
 		registerMetrics()
-		buildDir.Store(&dir)
+		acquireBuildDir(dir)
+		buildAcquired.Store(true)
 		reloading.add(stop)
 		na.loadSettings(dir)
 		return na.FromDir(dir)
+	})
+	stops = append(stops, func() {
+		if buildAcquired.Load() {
+			releaseBuildDir(dir)
+		}
 	})
 	c.OnRestart(func() error {
 		reloading.reset()

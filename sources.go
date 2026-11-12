@@ -135,6 +135,7 @@ var registries = struct {
 // blocks with the same directory share them, so what the web UI changes
 // applies to all of them, and a Corefile reload keeps them.
 func sharedSources(dir string) *sources {
+	dir = filepath.Clean(dir)
 	registries.Lock()
 	defer registries.Unlock()
 	r := registries.m[dir]

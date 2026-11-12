@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/coredns/coredns/plugin"
@@ -44,10 +43,51 @@ var (
 		Help:      "Unix time of the last successful data load.",
 	})
 
-	// buildDir is the data directory whose last-build.json buildCollector
-	// reports on.
-	buildDir atomic.Pointer[string]
+	// buildDirs tracks active data directories whose last-build.json
+	// buildCollector reports on (refcounted across reloads and blocks).
+	buildDirs = struct {
+		sync.Mutex
+		m map[string]int
+	}{m: map[string]int{}}
 )
+
+func acquireBuildDir(dir string) {
+	dir = filepath.Clean(dir)
+	buildDirs.Lock()
+	defer buildDirs.Unlock()
+	wasZero := buildDirs.m[dir] == 0
+	buildDirs.m[dir]++
+	if wasZero && len(buildDirs.m) > 1 {
+		log.Warningf("Multiple blocklist directories configured; build metrics report %s", firstBuildDirLocked())
+	}
+}
+
+func releaseBuildDir(dir string) {
+	dir = filepath.Clean(dir)
+	buildDirs.Lock()
+	defer buildDirs.Unlock()
+	if buildDirs.m[dir] <= 1 {
+		delete(buildDirs.m, dir)
+		return
+	}
+	buildDirs.m[dir]--
+}
+
+func firstBuildDirLocked() string {
+	var first string
+	for d := range buildDirs.m {
+		if first == "" || d < first {
+			first = d
+		}
+	}
+	return first
+}
+
+func currentBuildDir() string {
+	buildDirs.Lock()
+	defer buildDirs.Unlock()
+	return firstBuildDirLocked()
+}
 
 func registerMetrics() error {
 	metricsOnce.Do(func() {
@@ -85,8 +125,8 @@ func (buildCollector) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func (buildCollector) Collect(ch chan<- prometheus.Metric) {
-	dir := buildDir.Load()
-	if dir == nil {
+	dir := currentBuildDir()
+	if dir == "" {
 		return
 	}
 	var st struct {
@@ -100,7 +140,7 @@ func (buildCollector) Collect(ch chan<- prometheus.Metric) {
 			Changed time.Time `json:"changed"`
 		} `json:"lists"`
 	}
-	data, err := os.ReadFile(filepath.Join(*dir, statusFile))
+	data, err := os.ReadFile(filepath.Join(dir, statusFile))
 	if err != nil || json.Unmarshal(data, &st) != nil {
 		return
 	}
