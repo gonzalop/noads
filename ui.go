@@ -1336,13 +1336,10 @@ func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	notes := u.na.clientNotes()
-	clients := make([]countEntry, len(st.TopClients)) // st is shared with the cache
-	for i, c := range st.TopClients {
-		c.Note = notes[c.Name]
-		c.Alias = u.na.resolveClientName(c.Name)
-		clients[i] = c
+	for i := range st.TopClients {
+		st.TopClients[i].Note = notes[st.TopClients[i].Name]
+		st.TopClients[i].Alias = u.na.resolveClientName(st.TopClients[i].Name)
 	}
-	st.TopClients = clients
 	st.Refresh = make(map[string]int64, len(statsRanges))
 	for name, r := range statsRanges {
 		st.Refresh[name] = int64(r.ttl / time.Second)

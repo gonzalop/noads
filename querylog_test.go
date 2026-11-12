@@ -346,12 +346,25 @@ func TestQueryLogStats(t *testing.T) {
 		t.Errorf("sources %v", st.Sources)
 	}
 
+	// Mutating a returned statsResponse must not alter the cache.
+	st.Queries[92] = 999
+	st.TopClients[0].Note = "dirty"
+	st.TopDomains[0].Name = "dirty"
+
 	// Cached: a new query shows up only after the range's ttl.
 	l.mu.Lock()
 	l.cur.count(now, "a.example", "", false, "", 0, 0)
 	l.mu.Unlock()
-	if st, _ := l.stats("24h", now.Add(time.Second)); st.Total != 12 {
-		t.Errorf("total %d, want the cached 12", st.Total)
+	cached, _ := l.stats("24h", now.Add(time.Second))
+	if cached.Total != 12 {
+		t.Errorf("total %d, want the cached 12", cached.Total)
+	}
+	if cached.Queries[92] != 10 || cached.TopClients[0].Note != "" || cached.TopDomains[0].Name != "a.example" {
+		t.Errorf("cached stats polluted by caller mutation: q=%d note=%q domain=%q", cached.Queries[92], cached.TopClients[0].Note, cached.TopDomains[0].Name)
+	}
+	cached.TopClients[0].Note = "dirty2"
+	if again, _ := l.stats("24h", now.Add(2*time.Second)); again.TopClients[0].Note != "" {
+		t.Errorf("cached hit polluted by caller mutation: note=%q", again.TopClients[0].Note)
 	}
 	if st, _ := l.stats("24h", now.Add(time.Minute)); st.Total != 13 {
 		t.Errorf("total %d, want 13 after the cache expired", st.Total)
