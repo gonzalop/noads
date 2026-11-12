@@ -1239,3 +1239,22 @@ func TestBrowserBackupRestoreRefreshesEditors(t *testing.T) {
 	want(t, out, "afterRestore", "restored.example.com")
 	want(t, out, "saveMsg", "Saved.")
 }
+
+func TestBrowserQueryLogDisconnected(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 4)
+	out := e.run(`
+    out.initial = visible("#log-disconnected") + "|" + document.getElementById("log-section").classList.contains("disconnected");
+    const origFetch = window.fetch;
+    let fail = true;
+    window.fetch = (url, opts) => fail ? Promise.reject(new TypeError("offline")) : origFetch(url, opts);
+    await sleep(5500);
+    out.offline = text("#state") + "|" + visible("#log-disconnected") + "|" + text("#log-disconnected") + "|" + document.getElementById("log-section").classList.contains("disconnected");
+    fail = false;
+    await sleep(5500);
+    out.online = text("#state") + "|" + visible("#log-disconnected") + "|" + document.getElementById("log-section").classList.contains("disconnected");
+`, "#queries", 15*time.Second)
+	want(t, out, "initial", "false|false")
+	want(t, out, "offline", "Cannot reach CoreDNS|true|Cannot reach CoreDNS|true")
+	want(t, out, "online", "Blocking|false|false")
+}
