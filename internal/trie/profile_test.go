@@ -91,7 +91,7 @@ func loadRealTrie(b *testing.B) *Trie {
 	if _, err := tr.ReadFrom(f); err != nil {
 		b.Fatalf("loading %s: %v", path, err)
 	}
-	b.Logf("Loaded %s: %d nodes, %d entries", path, len(tr.Nodes), tr.Entries())
+	b.Logf("Loaded %s: %d nodes, %d entries", path, tr.NodeCount(), tr.Entries())
 	return tr
 }
 
@@ -108,22 +108,22 @@ func sampleBlocked(tr *Trie, n int) []string {
 	for len(queue) > 0 && len(out) < n {
 		it := queue[0]
 		queue = queue[1:]
-		node := &tr.Nodes[it.idx]
+		nd := &tr.nodes[it.idx]
 		if it.idx != 0 {
-			switch f := node.Flags(); {
+			switch f := nd.flags(); {
 			case f&FlagBlocked != 0:
 				out = append(out, it.name)
 			case f&FlagBlockSubdomains != 0:
 				out = append(out, "x."+it.name) // only subdomains are blocked
 			}
-			if node.Flags()&FlagBlockSubdomains != 0 {
+			if nd.flags()&FlagBlockSubdomains != 0 {
 				continue // below are allowlist exceptions, not entries
 			}
 		}
-		first, end := tr.Children(it.idx)
+		first, end := tr.children(it.idx)
 		for c := first; c < end; c++ {
-			child := &tr.Nodes[c]
-			label := string(tr.Labels[child.LabelOffset() : child.LabelOffset()+uint32(child.LabelLen())])
+			child := &tr.nodes[c]
+			label := string(tr.labels[child.labelOffset() : child.labelOffset()+uint32(child.labelLen())])
 			queue = append(queue, item{c, label + "." + it.name})
 		}
 	}

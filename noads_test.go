@@ -124,7 +124,7 @@ func TestLoadDir(t *testing.T) {
 	na := &NoAds{}
 	na.FromDir("dir/does/not/exist")
 	tr := downloaded(na)
-	if tr == nil || len(tr.Nodes) > 1 { // 1 node is dummy root
+	if tr == nil || tr.NodeCount() > 1 { // 1 node is dummy root
 		t.Error("unexpected elements loaded")
 	}
 	// New dir
@@ -139,15 +139,15 @@ func TestLoadDir(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "unreadable-ignored.txt"), []byte("cinco.com.\nseis.com."), 0)
 	na.FromDir(dir)
 	tr = downloaded(na)
-	if len(tr.Nodes) != 4 { // dummy root + com + one + dos
-		t.Errorf("unexpected number of elements loaded: %v", len(tr.Nodes))
+	if tr.NodeCount() != 4 { // dummy root + com + one + dos
+		t.Errorf("unexpected number of elements loaded: %v", tr.NodeCount())
 	}
 	os.WriteFile(filepath.Join(dir, "names2.txt"), []byte("tres.com.\ndos.com."), 0600)
 	na.FromDir(dir)
 	tr = downloaded(na)
 	// dummy root + com + one + dos + tres = 5 nodes
-	if len(tr.Nodes) != 5 {
-		t.Errorf("unexpected number of elements loaded: %v", len(tr.Nodes))
+	if tr.NodeCount() != 5 {
+		t.Errorf("unexpected number of elements loaded: %v", tr.NodeCount())
 	}
 }
 

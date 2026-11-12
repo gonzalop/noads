@@ -1016,7 +1016,7 @@ func (na *NoAds) fillStatus(resp *statusResponse) {
 	}
 	if r.downloaded != nil {
 		if tr := r.downloaded.tr.Load(); tr != nil {
-			resp.Blocklist.Nodes = len(tr.Nodes)
+			resp.Blocklist.Nodes = tr.NodeCount()
 			if tr.BuildTime != 0 {
 				t := time.Unix(tr.BuildTime, 0).UTC()
 				resp.Blocklist.BuiltAt = &t

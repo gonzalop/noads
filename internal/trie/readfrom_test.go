@@ -24,10 +24,10 @@ func serialized(t *testing.T) (data []byte, nodes, labels int) {
 	if _, err := tr.WriteTo(&buf); err != nil {
 		t.Fatal(err)
 	}
-	if first, end := tr.Children(0); end-first < 2 {
+	if first, end := tr.children(0); end-first < 2 {
 		t.Fatalf("root has %d children, want at least 2", end-first)
 	}
-	return buf.Bytes(), len(tr.Nodes), len(tr.Labels)
+	return buf.Bytes(), tr.NodeCount(), len(tr.labels)
 }
 
 func TestReadFromCorrupt(t *testing.T) {
@@ -51,6 +51,7 @@ func TestReadFromCorrupt(t *testing.T) {
 	}{
 		{"version", func(b []byte) []byte { u32(b, 0, 99); return b }},
 		{"node count over cap", func(b []byte) []byte { u32(b, 4, 100_000_001); return b }},
+		{"truncated huge node count", func(b []byte) []byte { u32(b, 4, 99_000_000); return b[:nodesStart] }},
 		{"label bytes over cap", func(b []byte) []byte { u32(b, 8, 1<<26+1); return b }},
 		{"empty", func(b []byte) []byte { return nil }},
 		{"truncated header", func(b []byte) []byte { return b[:10] }},
@@ -67,9 +68,15 @@ func TestReadFromCorrupt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data, _, _ := serialized(t)
-			var tr Trie
+			b := NewBuilder()
+			b.Add("keep.example")
+			tr := b.Build()
+			wantNodes := tr.NodeCount()
 			if _, err := tr.ReadFrom(bytes.NewReader(tc.corrupt(data))); err == nil {
 				t.Error("ReadFrom accepted a corrupt trie")
+			}
+			if !tr.Search("keep.example.") || tr.NodeCount() != wantNodes {
+				t.Errorf("ReadFrom mutated existing trie on error")
 			}
 		})
 	}

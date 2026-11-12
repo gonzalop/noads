@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -14,7 +15,9 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/gonzalop/noads/internal/atomicfile"
@@ -26,32 +29,54 @@ import (
 var version = "dev"
 
 func main() {
-	showVersion := flag.Bool("version", false, "print version and exit")
-	outFile := flag.String("o", "baddomains.bin", "output file")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(2)
+		}
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	fset := flag.NewFlagSet("noads-builder", flag.ContinueOnError)
+	fset.SetOutput(stderr)
+	showVersion := fset.Bool("version", false, "print version and exit")
+	outFile := fset.String("o", "baddomains.bin", "output file")
 	// The noads plugin reads custom block lists and allow.domains itself, so it
 	// can turn them on and off. These flags bake them into the output
 	// instead, for other uses of the file.
-	extraPath := flag.String("extra", "", "file with extra domains to block (default: none)")
-	allowPath := flag.String("allow", "", "file with domains never to block (default: none)")
-	cacheDir := flag.String("cache", "tmp/cache", "download cache directory")
-	statusPath := flag.String("status", "", "write a JSON summary of this run to this file")
-	listsPath := flag.String("lists", "", "blocklists.json with the lists to download; if it exists it replaces -url and the defaults")
+	extraPath := fset.String("extra", "", "file with extra domains to block (default: none)")
+	allowPath := fset.String("allow", "", "file with domains never to block (default: none)")
+	cacheDir := fset.String("cache", "tmp/cache", "download cache directory")
+	statusPath := fset.String("status", "", "write a JSON summary of this run to this file")
+	listsPath := fset.String("lists", "", "blocklists.json with the lists to download; if it exists it replaces -url and the defaults")
 	var urls []string
-	flag.Func("url", "blocklist URL to download (repeatable; replaces the default lists)", func(s string) error {
+	fset.Func("url", "blocklist URL to download (repeatable; replaces the default lists)", func(s string) error {
 		urls = append(urls, s)
 		return nil
 	})
-	flag.Parse()
+	if err := fset.Parse(args); err != nil {
+		return err
+	}
 	if *showVersion {
-		fmt.Println(version)
-		return
+		fmt.Fprintln(stdout, version)
+		return nil
 	}
 
 	st := blocklists.BuildStatus{Version: version, Started: time.Now().UTC()}
-	lists, config, err := resolveLists(*listsPath, urls)
+	lists, config, err := resolveLists(stderr, *listsPath, urls)
 	st.Config = config
 	if err == nil {
-		err = build(&st, *outFile, *extraPath, *allowPath, *cacheDir, lists)
+		err = build(ctx, stdout, &st, *outFile, *extraPath, *allowPath, *cacheDir, lists)
 	}
 	st.Finished = time.Now().UTC()
 	st.OK = err == nil
@@ -60,26 +85,24 @@ func main() {
 	}
 	if *statusPath != "" {
 		if serr := writeStatus(*statusPath, &st); serr != nil {
-			fmt.Fprintf(os.Stderr, "Error writing status %s: %v\n", *statusPath, serr)
+			fmt.Fprintf(stderr, "Error writing status %s: %v\n", *statusPath, serr)
 		}
 	}
-	if err != nil {
-		fatalf("%v", err)
-	}
+	return err
 }
 
 // resolveLists picks the lists to download: blocklists.json if it exists,
 // else the -url flags, else the defaults.
-func resolveLists(listsPath string, urls []string) ([]blocklists.List, string, error) {
+func resolveLists(stderr io.Writer, listsPath string, urls []string) ([]blocklists.List, string, error) {
 	if listsPath != "" {
 		lists, err := blocklists.Load(listsPath)
 		if err == nil {
 			if len(urls) > 0 {
-				fmt.Printf("Warning: %s exists, ignoring -url flags\n", listsPath)
+				fmt.Fprintf(stderr, "Warning: %s exists, ignoring -url flags\n", listsPath)
 			}
 			enabled := blocklists.Enabled(lists)
 			if len(enabled) == 0 {
-				fmt.Printf("Warning: no enabled lists in %s\n", listsPath)
+				fmt.Fprintf(stderr, "Warning: no enabled lists in %s\n", listsPath)
 			}
 			return enabled, "file", nil
 		}
@@ -97,19 +120,19 @@ func resolveLists(listsPath string, urls []string) ([]blocklists.List, string, e
 	return blocklists.Default, "defaults", nil
 }
 
-func build(st *blocklists.BuildStatus, outFile, extraPath, allowPath, cacheDir string, lists []blocklists.List) error {
+func build(ctx context.Context, stdout io.Writer, st *blocklists.BuildStatus, outFile, extraPath, allowPath, cacheDir string, lists []blocklists.List) error {
 	builder := trie.NewBuilder()
 
 	var n int
 	var err error
 	if allowPath != "" {
-		fmt.Printf("Loading allowed domains from: %s\n", allowPath)
-		n, err = loadAllowDomains(builder, allowPath)
+		fmt.Fprintf(stdout, "Loading allowed domains from: %s\n", allowPath)
+		n, err = loadAllowDomains(stdout, builder, allowPath)
 	}
 	switch {
 	case allowPath == "":
 	case errors.Is(err, fs.ErrNotExist):
-		fmt.Printf("No allowed domains file, skipping\n")
+		fmt.Fprintf(stdout, "No allowed domains file, skipping\n")
 	case err != nil:
 		return fmt.Errorf("loading allowed domains: %w", err)
 	default:
@@ -117,13 +140,13 @@ func build(st *blocklists.BuildStatus, outFile, extraPath, allowPath, cacheDir s
 	}
 
 	if extraPath != "" {
-		fmt.Printf("Loading extra domains from: %s\n", extraPath)
-		n, err = loadExtraDomains(builder, extraPath)
+		fmt.Fprintf(stdout, "Loading extra domains from: %s\n", extraPath)
+		n, err = loadExtraDomains(stdout, builder, extraPath)
 	}
 	switch {
 	case extraPath == "":
 	case errors.Is(err, fs.ErrNotExist):
-		fmt.Printf("No extra domains file, skipping\n")
+		fmt.Fprintf(stdout, "No extra domains file, skipping\n")
 	case err != nil:
 		return fmt.Errorf("loading extra domains: %w", err)
 	default:
@@ -138,26 +161,31 @@ func build(st *blocklists.BuildStatus, outFile, extraPath, allowPath, cacheDir s
 	}
 	for _, l := range lists {
 		res := blocklists.ListResult{URL: l.URL, Name: l.Name, Status: "ok"}
-		fmt.Printf("Fetching %s...\n", l.URL)
-		data, notModified, err := fetchWithCache(l.URL, cacheDir)
+		fmt.Fprintf(stdout, "Fetching %s...\n", l.URL)
+		data, notModified, err := fetchWithCache(ctx, stdout, l.URL, cacheDir)
 		if notModified {
 			res.Status = "not_modified"
 		}
 		if err != nil {
+			if ctx.Err() != nil {
+				res.Status, res.Error = "error", err.Error()
+				st.Lists = append(st.Lists, res)
+				return err
+			}
 			cached, cerr := os.Open(cachePath(l.URL, cacheDir))
 			if cerr != nil {
 				res.Status, res.Error = "error", err.Error()
 				st.Lists = append(st.Lists, res)
 				return fmt.Errorf("fetching %s: %w (and no cached copy)", l.URL, err)
 			}
-			fmt.Printf("  Download failed (%v), using the cached copy\n", err)
+			fmt.Fprintf(stdout, "  Download failed (%v), using the cached copy\n", err)
 			res.Status, res.Error = "stale", err.Error()
 			data = cached
 		}
 		if fi, err := os.Stat(cachePath(l.URL, cacheDir)); err == nil {
 			res.Changed = fi.ModTime().UTC()
 		}
-		n, err := parseHosts(builder, data)
+		n, err := parseHosts(stdout, builder, data)
 		data.Close()
 		if err != nil {
 			// Drop the copy that does not parse, or its ETag would get a
@@ -172,15 +200,15 @@ func build(st *blocklists.BuildStatus, outFile, extraPath, allowPath, cacheDir s
 		st.Entries += n
 	}
 
-	fmt.Println("Building trie...")
+	fmt.Fprintln(stdout, "Building trie...")
 	tr := builder.Build()
-	st.Nodes = len(tr.Nodes)
+	st.Nodes = tr.NodeCount()
 
 	// World-readable, so CoreDNS can load it whatever user runs the builder.
 	if err := atomicfile.Write(outFile, tr, 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", outFile, err)
 	}
-	fmt.Printf("Successfully created %s with %d nodes\n", outFile, len(tr.Nodes))
+	fmt.Fprintf(stdout, "Successfully created %s with %d nodes\n", outFile, tr.NodeCount())
 	return nil
 }
 
@@ -190,11 +218,6 @@ func writeStatus(path string, st *blocklists.BuildStatus) error {
 		return err
 	}
 	return atomicfile.Write(path, bytes.NewBuffer(append(data, '\n')), 0o644)
-}
-
-func fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, format+"\n", args...)
-	os.Exit(1)
 }
 
 var maxListBytes = blocklists.MaxListBytes
@@ -236,12 +259,12 @@ func dropCache(url, cacheDir string) {
 
 // fetchWithCache downloads url into the cache and opens it. notModified is
 // true when the server said the cached copy is current.
-func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, err error) {
+func fetchWithCache(ctx context.Context, stdout io.Writer, url, cacheDir string) (rc io.ReadCloser, notModified bool, err error) {
 	cachePath := cachePath(url, cacheDir)
 	etagPath := cachePath + ".etag"
 	lastModPath := cachePath + ".lastmod"
 
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -267,7 +290,7 @@ func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, e
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotModified {
-		fmt.Println("  (not modified, using cache)")
+		fmt.Fprintln(stdout, "  (not modified, using cache)")
 		f, err := os.Open(cachePath)
 		return f, err == nil, err
 	}
@@ -306,6 +329,7 @@ func fetchWithCache(url, cacheDir string) (rc io.ReadCloser, notModified bool, e
 // rejects prints the first few rejected domains of a list, then how many
 // more there were, so a list full of bad lines doesn't flood the output.
 type rejects struct {
+	w    io.Writer
 	what string // "domain" or "allowed domain"
 	n    int
 }
@@ -315,13 +339,13 @@ const maxShownRejects = 10
 func (r *rejects) add(domain string, err error) {
 	r.n++
 	if r.n <= maxShownRejects {
-		fmt.Printf("  Rejected %s %q: %v\n", r.what, domain, err)
+		fmt.Fprintf(r.w, "  Rejected %s %q: %v\n", r.what, domain, err)
 	}
 }
 
 func (r *rejects) done() {
 	if r.n > maxShownRejects {
-		fmt.Printf("  ... and %d more rejected\n", r.n-maxShownRejects)
+		fmt.Fprintf(r.w, "  ... and %d more rejected\n", r.n-maxShownRejects)
 	}
 }
 
@@ -345,14 +369,14 @@ func fileSum(path string) (sum [sha256.Size]byte, mod time.Time, ok bool) {
 	return sum, fi.ModTime(), true
 }
 
-func parseHosts(b *trie.Builder, r io.Reader) (int, error) {
-	return addLines(r, b.Add, "domain", "Added")
+func parseHosts(stdout io.Writer, b *trie.Builder, r io.Reader) (int, error) {
+	return addLines(stdout, r, b.Add, "domain", "Added")
 }
 
 // addLines adds the domains of r with add, printing the first few it
 // rejects. A list whose every domain is rejected is an error.
-func addLines(r io.Reader, add func(string) error, what, verb string) (int, error) {
-	rej := rejects{what: what}
+func addLines(stdout io.Writer, r io.Reader, add func(string) error, what, verb string) (int, error) {
+	rej := rejects{w: stdout, what: what}
 	count, err := trie.AddLines(r, add, rej.add)
 	if err != nil {
 		return count, fmt.Errorf("scanner error: %w", err)
@@ -363,27 +387,27 @@ func addLines(r io.Reader, add func(string) error, what, verb string) (int, erro
 	if count == 0 && rej.n > 0 {
 		return 0, fmt.Errorf("no valid domains (%d rejected); not a blocklist?", rej.n)
 	}
-	fmt.Printf("  %s %d domains\n", verb, count)
+	fmt.Fprintf(stdout, "  %s %d domains\n", verb, count)
 	return count, nil
 }
 
-func loadExtraDomains(b *trie.Builder, path string) (int, error) {
+func loadExtraDomains(stdout io.Writer, b *trie.Builder, path string) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, err
 	}
 	defer f.Close()
 
-	return parseHosts(b, f)
+	return parseHosts(stdout, b, f)
 }
 
 // loadAllowDomains reads the allowlist, which uses the same line format as
 // blocklists. Allowed domains win over any block, whatever the order.
-func loadAllowDomains(b *trie.Builder, path string) (int, error) {
+func loadAllowDomains(stdout io.Writer, b *trie.Builder, path string) (int, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, err
 	}
 	defer f.Close()
-	return addLines(f, b.Allow, "allowed domain", "Allowed")
+	return addLines(stdout, f, b.Allow, "allowed domain", "Allowed")
 }

@@ -356,7 +356,7 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 			na.reg().init()
 			na.reg().downloaded.tr.Store(tr)
 			na.reg().downloaded.entries.Store(int64(tr.Entries()))
-			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
+			log.Infof("Loaded trie from %s (built: %v, entries: %d)", binPath, time.Unix(tr.BuildTime, 0).Format(time.RFC3339), tr.NodeCount()-1)
 			return true
 		}
 		log.Warningf("Failed to read trie from %s, falling back to text files", binPath)
@@ -378,7 +378,7 @@ func (na *NoAds) loadDownloaded(dir string) bool {
 	na.reg().init()
 	na.reg().downloaded.tr.Store(tr)
 	na.reg().downloaded.entries.Store(int64(tr.Entries()))
-	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), len(tr.Nodes)-1)
+	log.Infof("Loaded trie from text files (built: %v, entries: %d)", time.Unix(tr.BuildTime, 0).Format(time.RFC3339), tr.NodeCount()-1)
 	return ok
 }
 
