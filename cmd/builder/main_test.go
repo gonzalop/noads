@@ -98,7 +98,7 @@ func TestFetchWithCache(t *testing.T) {
 }
 
 func TestFetchWithCacheErrorStatus(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "nope", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
@@ -143,7 +143,7 @@ func TestWriteAtomic(t *testing.T) {
 
 func TestFetchWithCacheTimeout(t *testing.T) {
 	stop := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("partial"))
 		w.(http.Flusher).Flush()
 		<-stop // stall mid-body
@@ -165,7 +165,7 @@ func TestFetchWithCacheSizeLimit(t *testing.T) {
 	maxListBytes = 16
 	defer func() { maxListBytes = old }()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("0123456789abcdefX")) // 17 bytes > maxListBytes
 	}))
 	defer srv.Close()
@@ -176,7 +176,7 @@ func TestFetchWithCacheSizeLimit(t *testing.T) {
 }
 
 func TestBuildWritesStatus(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "0.0.0.0 ads.example.com\n0.0.0.0 tracker.example.com\n")
 	}))
 	defer srv.Close()
@@ -228,7 +228,7 @@ func TestBuildWritesStatus(t *testing.T) {
 }
 
 func TestBuildMissingExtraIsOK(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "ads.example.com\n")
 	}))
 	defer srv.Close()
@@ -261,7 +261,7 @@ func TestBuildFailsOnUnreadableAllow(t *testing.T) {
 }
 
 func TestBuildWithoutUserLists(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "ads.example.com\n")
 	}))
 	defer srv.Close()
@@ -286,7 +286,7 @@ func urlLists(urls ...string) []blocklists.List {
 
 func TestBuildFallsBackToCache(t *testing.T) {
 	fail := false
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if fail {
 			http.Error(w, "down", http.StatusBadGateway)
 			return
@@ -457,7 +457,7 @@ func TestBuildDropsCacheThatDoesNotParse(t *testing.T) {
 // keeps its domains, instead of building it with none from that list.
 func TestBuildFailsOnListWithNoDomains(t *testing.T) {
 	body := "ads.example.com\n"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, body)
 	}))
 	defer srv.Close()
@@ -555,7 +555,7 @@ func TestCachePathDistinct(t *testing.T) {
 }
 
 func TestBuildDropsUnparseableStaleCache(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "down", http.StatusBadGateway)
 	}))
 	defer srv.Close()
@@ -646,7 +646,7 @@ func TestFetchWithCacheBlocksPrivateAndRedirectSSRF(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "ads.example.com\n")
 	}))
 	defer srv.Close()
@@ -701,7 +701,7 @@ func TestRun(t *testing.T) {
 
 func TestFetchWithCacheContextCancel(t *testing.T) {
 	started := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(started)
 		<-r.Context().Done()
 	}))
@@ -730,7 +730,7 @@ func TestFetchWithCacheContextCancel(t *testing.T) {
 	statusPath := filepath.Join(dir, "last-build.json")
 
 	started2 := make(chan struct{})
-	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv2 := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		close(started2)
 		<-r.Context().Done()
 	}))

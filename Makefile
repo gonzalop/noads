@@ -1,86 +1,171 @@
-VERSION ?= $(shell git describe --tags --always --dirty --match=v* 2>/dev/null || cat .version 2>/dev/null || echo dev)
-LDFLAGS := -X main.version=$(VERSION)
+.PHONY: all full help fmt fix lint vuln build builder test test-js test-browser \
+	coverage coverage-html benchmark bench coredns container dist \
+	install-tools version clean
 
-DIST := dist
+GO       ?= go
+BINARY   := cmd/builder/builder
+CMD      := ./cmd/builder
+PKGS     := ./...
+COVERPKG := ./...
+FMT_DIRS := .
+DATE     ?= $(shell date +%FT%T%z)
+VERSION  ?= $(shell git describe --tags --always --dirty --match=v* 2>/dev/null || cat .version 2>/dev/null || echo dev)
+LDFLAGS  := -X main.version=$(VERSION)
+
+DIST     := dist
 DIST_PKG := $(DIST)/noads-builder-$(VERSION)
+BENCH    ?= .
 
-COVEROUT = cover.out
-GOFMTCHECK = test -z `gofmt -l -s -w . | tee /dev/stderr`
-GOTEST = go test -v
-COVER = $(GOTEST) -coverprofile=$(COVEROUT) -covermode=atomic -race ./...
+COREDNS_VERSION    ?= $(shell $(GO) list -m -f '{{.Version}}' github.com/coredns/coredns 2>/dev/null || awk '/github.com\/coredns\/coredns/ {print $$2; exit}' go.mod)
+COREDNS_PLUGIN_CFG ?= contrib/docker/plugin.cfg
 
-all: fmt builder test
+CONTAINER_CMD   ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null || echo podman)
+CONTAINER_IMAGE ?= noads
+CONTAINER_TAG   ?= $(CONTAINER_IMAGE):$(VERSION)
+CONTAINER_OPTS  ?=
 
-.PHONY: fmt
-fmt:
-	@echo "Checking format..."
-	@$(GOFMTCHECK)
+# Verbosity:
+#   V=0 (default): one status line per operation; command output shown only on error.
+#   V=1:           status lines + standard tool output (e.g. package test summaries).
+#   V=2:           echoed commands + verbose flags (-v).
+VERBOSE  ?= 0
+V        ?= $(VERBOSE)
+ifeq ($(V),0)
+Q        := @
+RUN      := @quiet() { out=$$("$$@" 2>&1) || { printf '%s\n' "$$out" >&2; exit 1; }; }; quiet
+TEST_V   :=
+VULN_V   :=
+else ifeq ($(V),1)
+Q        := @
+RUN      := @
+TEST_V   :=
+VULN_V   :=
+else
+Q        :=
+RUN      :=
+TEST_V   := -v
+VULN_V   := -show verbose
+endif
 
-.PHONY: test
-test:
+# Tool discovery (PATH -> GOPATH/bin -> ~/go/bin)
+GOBIN       := $(shell $(GO) env GOPATH)/bin
+find_tool    = $(or $(shell command -v $(1) 2>/dev/null),$(wildcard $(GOBIN)/$(1)),$(wildcard $(HOME)/go/bin/$(1)))
+REVIVE      := $(call find_tool,revive)
+STATICCHECK := $(call find_tool,staticcheck)
+GOVULNCHECK := $(call find_tool,govulncheck)
+
+define require_tool
+	@if [ -z "$(1)" ] || [ ! -x "$(1)" ]; then \
+		echo "Error: $(2) not found (run 'make install-tools')" >&2; \
+		exit 1; \
+	fi
+endef
+
+all: fix fmt lint build test ## Run fix, fmt, lint, build, and test
+
+full: clean fix fmt lint vuln build test test-js coverage benchmark ## Clean and run all checks including vuln, JS tests, coverage, and benchmarks
+
+help: ## Show available targets
+	@echo "Usage: make [target] [V=0|1|2]"
+	@grep -hE '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
+
+fmt: ## Format source files with gofmt
+	@echo "Formatting..."
+	$(RUN) gofmt -w $(FMT_DIRS)
+
+fix: ## Modernize Go code with go fix
+	@echo "Fixing..."
+	$(RUN) $(GO) fix $(PKGS)
+
+lint: ## Run go vet, revive, and staticcheck
+	$(call require_tool,$(REVIVE),revive)
+	$(call require_tool,$(STATICCHECK),staticcheck)
+	@echo "Linting..."
+	$(RUN) $(GO) vet $(PKGS)
+	$(RUN) "$(REVIVE)" -set_exit_status $(PKGS)
+	$(RUN) "$(STATICCHECK)" $(PKGS)
+
+vuln: ## Check for vulnerabilities with govulncheck
+	$(call require_tool,$(GOVULNCHECK),govulncheck)
+	@echo "Checking vulnerabilities..."
+	$(RUN) "$(GOVULNCHECK)" $(VULN_V) $(PKGS)
+
+build: builder ## Build the project
+
+builder: ## Build the blocklist builder (cmd/builder/builder)
+	@echo "Building..."
+	$(RUN) $(GO) build -ldflags "$(LDFLAGS)" -o $(BINARY) $(CMD)
+
+test: ## Run unit tests with race detector
 	@echo "Running tests..."
-	@$(COVER)
+	$(RUN) $(GO) test -race $(TEST_V) $(PKGS)
 
 # Web UI tests in headless Chrome or Chromium (NOADS_CHROME=/path if it is
 # not on PATH; skipped without one).
-.PHONY: test-browser
-test-browser:
-	@echo "Running browser tests..."
-	@go test -tags browser -run Browser -count=1 -v .
+test-js: ## Run web UI tests in headless Chrome/Chromium
+	@echo "Running JS tests..."
+	$(RUN) $(GO) test -tags browser -run Browser -count=1 $(TEST_V) .
 
-builder:
-	@(cd cmd/builder && go build -ldflags "$(LDFLAGS)")
+test-browser: test-js
 
-COREDNS_VERSION ?= $(shell go list -m -f '{{.Version}}' github.com/coredns/coredns 2>/dev/null || awk '/github.com\/coredns\/coredns/ {print $$2; exit}' go.mod)
-COREDNS_PLUGIN_CFG ?= contrib/docker/plugin.cfg
+coverage: ## Run tests with coverage summary (coverage.out)
+	@echo "Generating coverage..."
+	$(RUN) $(GO) test -coverprofile=coverage.out -covermode=atomic -coverpkg=$(COVERPKG) $(PKGS)
+	@$(GO) tool cover -func=coverage.out | $(if $(filter 0,$(V)),tail -n 1,cat)
 
-.PHONY: coredns
-coredns:
+coverage-html: coverage ## Generate HTML coverage report (coverage.html)
+	@echo "Generating coverage HTML..."
+	@$(GO) tool cover -html=coverage.out -o coverage.html
+
+benchmark: ## Run benchmarks
+	@echo "Running benchmarks..."
+	$(Q) $(GO) test -bench=$(BENCH) -benchmem -run='^$$' $(TEST_V) $(PKGS)
+
+bench: benchmark
+
+coredns: ## Build CoreDNS with noads
 	@echo "Building CoreDNS $(COREDNS_VERSION) with noads..."
 	@TMPDIR=$$(mktemp -d) && \
 	trap 'rm -rf "$$TMPDIR"' EXIT && \
 	git clone --depth 1 --branch $(COREDNS_VERSION) https://github.com/coredns/coredns.git "$$TMPDIR/coredns" && \
 	cd "$$TMPDIR/coredns" && \
-	go mod edit -replace github.com/gonzalop/noads="$(CURDIR)" && \
+	$(GO) mod edit -replace github.com/gonzalop/noads="$(CURDIR)" && \
 	cp "$(CURDIR)/$(COREDNS_PLUGIN_CFG)" plugin.cfg && \
-	go generate coredns.go && \
-	go get github.com/gonzalop/noads && \
-	CGO_ENABLED=0 go build -ldflags="-s -w -X github.com/gonzalop/noads.Version=$(VERSION)" -o "$(CURDIR)/coredns" && \
+	$(GO) generate coredns.go && \
+	$(GO) get github.com/gonzalop/noads && \
+	CGO_ENABLED=0 $(GO) build -ldflags="-s -w -X github.com/gonzalop/noads.Version=$(VERSION)" -o "$(CURDIR)/coredns" && \
 	echo "CoreDNS built at $(CURDIR)/coredns"
 
-CONTAINER_CMD ?= $(shell command -v podman 2>/dev/null || command -v docker 2>/dev/null || echo podman)
-CONTAINER_IMAGE ?= noads
-CONTAINER_TAG ?= $(CONTAINER_IMAGE):$(VERSION)
-CONTAINER_OPTS ?=
-
-.PHONY: container
-container:
+container: ## Build container image
 	@echo "Building container $(CONTAINER_TAG) using $(CONTAINER_CMD)..."
-	$(CONTAINER_CMD) build $(CONTAINER_OPTS) --build-arg VERSION=$(VERSION) -t $(CONTAINER_TAG) -t $(CONTAINER_IMAGE):latest .
+	$Q $(CONTAINER_CMD) build $(CONTAINER_OPTS) --build-arg VERSION=$(VERSION) -t $(CONTAINER_TAG) -t $(CONTAINER_IMAGE):latest .
 
 # Tarball with CoreDNS, builder binary, systemd units and install.sh.
-.PHONY: dist
-dist: coredns
+dist: coredns ## Package release tarball into dist/
 	@echo "Packaging $(DIST)/noads-builder-$(VERSION).tar.gz..."
-	@rm -rf $(DIST)
-	@mkdir -p $(DIST_PKG)/bin $(DIST_PKG)/systemd
-	@go build -ldflags "$(LDFLAGS)" -o $(DIST_PKG)/bin/noads-builder ./cmd/builder
-	@cp ./coredns $(DIST_PKG)/bin/coredns
-	@cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer contrib/systemd/noads-builder.path contrib/systemd/noads-container.service contrib/systemd/coredns.service $(DIST_PKG)/systemd/
-	@cp contrib/Corefile.example $(DIST_PKG)/
-	@cp contrib/docker/hosts $(DIST_PKG)/hosts.example
-	@cp contrib/noads.env.example $(DIST_PKG)/
-	@install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
-	@tar -C $(DIST) -czf $(DIST)/noads-builder-$(VERSION).tar.gz noads-builder-$(VERSION)
-	@rm -rf $(DIST_PKG)
+	$Q rm -rf $(DIST)
+	$Q mkdir -p $(DIST_PKG)/bin $(DIST_PKG)/systemd
+	$(RUN) $(GO) build -ldflags "$(LDFLAGS)" -o $(DIST_PKG)/bin/noads-builder ./cmd/builder
+	$Q cp ./coredns $(DIST_PKG)/bin/coredns
+	$Q cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer contrib/systemd/noads-builder.path contrib/systemd/noads-container.service contrib/systemd/coredns.service $(DIST_PKG)/systemd/
+	$Q cp contrib/Corefile.example $(DIST_PKG)/
+	$Q cp contrib/docker/hosts $(DIST_PKG)/hosts.example
+	$Q cp contrib/noads.env.example $(DIST_PKG)/
+	$Q install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
+	$Q tar -C $(DIST) -czf $(DIST)/noads-builder-$(VERSION).tar.gz noads-builder-$(VERSION)
+	$Q rm -rf $(DIST_PKG)
 	@echo "Created $(DIST)/noads-builder-$(VERSION).tar.gz"
 
-.PHONY: clean
-clean:
-	@rm -vf cmd/builder/builder cover.out coredns
-	@rm -rf $(DIST)
+install-tools: ## Install revive, staticcheck, and govulncheck
+	@echo "Installing tools..."
+	$(RUN) $(GO) install github.com/mgechev/revive@latest
+	$(RUN) $(GO) install honnef.co/go/tools/cmd/staticcheck@latest
+	$(RUN) $(GO) install golang.org/x/vuln/cmd/govulncheck@latest
 
-.PHONY: benchmark
-benchmark:
-	@echo go test -bench=. -benchmem -run=^$ -v ./...
-	@go test -bench=. -benchmem -run=^$ -v ./...
+version: ## Show current version
+	@echo "$(VERSION)"
+
+clean: ## Remove build and test artifacts
+	@echo "Cleaning..."
+	$Q rm -rf $(BINARY) cover.out coverage.out coverage.html coverage.txt coredns $(DIST) *.test

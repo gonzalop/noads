@@ -25,7 +25,7 @@ type backupData struct {
 	Lists      map[string]string `json:"lists,omitempty"`
 }
 
-func (u *webUI) handleGetBackup(w http.ResponseWriter, r *http.Request) {
+func (u *webUI) handleGetBackup(w http.ResponseWriter, _ *http.Request) {
 	b := u.na.collectBackup(u.dir)
 	data, err := json.Marshal(b)
 	if err != nil {

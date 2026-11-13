@@ -1,3 +1,4 @@
+// builder downloads blocklists and compiles them into a serialized packed trie.
 package main
 
 import (

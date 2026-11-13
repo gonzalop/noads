@@ -176,7 +176,7 @@ func NewClient(timeout time.Duration, allow func(netip.Addr) bool) *http.Client 
 				Timeout: 10 * time.Second,
 				// Runs on the resolved address of every connection, so it
 				// also covers redirects and names that resolve to these.
-				Control: func(network, address string, _ syscall.RawConn) error {
+				Control: func(_, address string, _ syscall.RawConn) error {
 					ap, err := netip.ParseAddrPort(address)
 					if err != nil {
 						return err

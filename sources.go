@@ -225,8 +225,8 @@ func (na *NoAds) allowed(name string, client netip.Addr) bool {
 	return tr != nil && a.active() && a.appliesTo(client) && tr.Search(name)
 }
 
-func (s *sources) isTempAllowed(name string) bool {
-	m := s.tempAllow.Load()
+func (r *sources) isTempAllowed(name string) bool {
+	m := r.tempAllow.Load()
 	if m == nil || len(*m) == 0 {
 		return false
 	}

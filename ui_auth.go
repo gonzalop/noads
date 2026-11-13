@@ -351,7 +351,7 @@ func clientAddr(r *http.Request) string {
 	return host
 }
 
-func (u *webUI) handleLogout(w http.ResponseWriter, r *http.Request) {
+func (u *webUI) handleLogout(w http.ResponseWriter, _ *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",

@@ -53,7 +53,7 @@ func TestReadFromCorrupt(t *testing.T) {
 		{"node count over cap", func(b []byte) []byte { u32(b, 4, 100_000_001); return b }},
 		{"truncated huge node count", func(b []byte) []byte { u32(b, 4, 99_000_000); return b[:nodesStart] }},
 		{"label bytes over cap", func(b []byte) []byte { u32(b, 8, 1<<26+1); return b }},
-		{"empty", func(b []byte) []byte { return nil }},
+		{"empty", func(_ []byte) []byte { return nil }},
 		{"truncated header", func(b []byte) []byte { return b[:10] }},
 		{"truncated nodes", func(b []byte) []byte { return b[:nodesStart+nodeSize+3] }},
 		{"truncated labels", func(b []byte) []byte { return b[:len(b)-1] }},
@@ -92,7 +92,7 @@ func FuzzReadFrom(f *testing.F) {
 	var buf bytes.Buffer
 	b.Build().WriteTo(&buf)
 	f.Add(buf.Bytes())
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		var tr Trie
 		if _, err := tr.ReadFrom(bytes.NewReader(data)); err != nil {
 			return

@@ -122,7 +122,7 @@ func TestUICheckBlocklist(t *testing.T) {
 
 // A check slower than the server's WriteTimeout still gets its answer.
 func TestUICheckBlocklistOutlivesWriteTimeout(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(300 * time.Millisecond)
 		io.WriteString(w, "a.example\n")
 	}))
@@ -164,7 +164,7 @@ func TestUICheckBlocklistRefusesLocalAddresses(t *testing.T) {
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		t.Setenv(k, "")
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "secret line\n")
 	}))
 	defer srv.Close()
