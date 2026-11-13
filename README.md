@@ -162,7 +162,7 @@ REBUILD_INTERVAL=604800    # seconds between periodic rebuilds (default: 7 days;
 The container's default Corefile configures:
 - Encrypted upstream resolution via DNS-over-TLS (DoT) with sequential failover.
 - Resilient stale-cache serving (`cache 3600 { serve_stale }`).
-- Optional custom records via `/etc/coredns/hosts`.
+- Optional custom records via `/etc/coredns/hosts`, with local `NXDOMAIN` answers for unmatched private/link-local reverse DNS (RFC 6303) when forwarding to public resolvers.
 - Prometheus metrics on `:9153`. `noads-container.service` publishes them on `127.0.0.1` only, since they have no authentication.
 - A [query log](#query-log) kept for 14 days (`querylog 14d`), which the web interface can pause or turn off.
 
@@ -178,7 +178,7 @@ This automatically fetches the CoreDNS version declared in `go.mod`, applies the
 
 Alternatively, to add `noads` to an existing CoreDNS source checkout:
 
-1.  Add `noads:github.com/gonzalop/noads` to `plugin.cfg`, just before `cache:cache` (plugins run in the order of that file). After `cache`, blocked answers stay cached, so pauses and unblocks take a while to apply; after `forward`, `noads` never runs.
+1.  Add `noads:github.com/gonzalop/noads` to `plugin.cfg`, just before `cache:cache` (plugins run in the order of that file). After `cache`, blocked answers stay cached, so pauses and unblocks take a while to apply; after `forward`, `noads` never runs. If you use the example `Corefile`'s reverse-DNS `template`, also move `template:template` below `hosts:hosts` so static `hosts` entries still win.
 2.  Run `go generate` to regenerate the plugin list.
 3.  Run `make` to build the `coredns` binary.
 

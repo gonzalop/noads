@@ -175,6 +175,55 @@ interleave_targets() {
     done
 }
 
+# Reports whether a forward target points to a private, loopback, link-local,
+# or local-domain resolver that may answer RFC 6303 reverse zones itself.
+is_local_target() {
+    t="$1"
+    case "$t" in
+        *://*) t="${t#*://}" ;;
+    esac
+    case "$t" in
+        \[*)
+            addr="${t#\[}"
+            addr="${addr%%]*}"
+            addr="${addr%%%*}"
+            ;;
+        *:*:*)
+            addr="${t%%%*}"
+            ;;
+        *)
+            addr="${t%%%*}"
+            addr="${addr%%:*}"
+            ;;
+    esac
+    case "$addr" in
+        ::[fF][fF][fF][fF]:*) addr="${addr#::[fF][fF][fF][fF]:}" ;;
+    esac
+    addr="${addr%.}"
+    case "$addr" in
+        *:*)
+            case "$addr" in
+                ::1|[fF][cCdD]*|[fF][eE][89aAbB]*) return 0 ;;
+                *) return 1 ;;
+            esac
+            ;;
+        10.*|127.*|169.254.*|192.168.*) return 0 ;;
+        172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) return 0 ;;
+        localhost|*.lan|*.local|*.home.arpa|*.internal) return 0 ;;
+        *.*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+has_local_upstream() {
+    for t in $1; do
+        if is_local_target "$t"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Configure secure upstream DNS
 configure_upstreams() {
     config_dir="$(dirname "$NOADS_CONFIG")"
@@ -209,7 +258,17 @@ configure_upstreams() {
     if [ -z "$INTERLEAVED" ]; then
         echo "# Upstreams disabled" > "$NOADS_RUN/upstream.conf"
     else
-        cat << EOF > "$NOADS_RUN/upstream.conf"
+        : > "$NOADS_RUN/upstream.conf"
+        if ! has_local_upstream "$INTERLEAVED"; then
+            cat << 'EOF' >> "$NOADS_RUN/upstream.conf"
+template IN ANY 10.in-addr.arpa 16.172.in-addr.arpa 17.172.in-addr.arpa 18.172.in-addr.arpa 19.172.in-addr.arpa 20.172.in-addr.arpa 21.172.in-addr.arpa 22.172.in-addr.arpa 23.172.in-addr.arpa 24.172.in-addr.arpa 25.172.in-addr.arpa 26.172.in-addr.arpa 27.172.in-addr.arpa 28.172.in-addr.arpa 29.172.in-addr.arpa 30.172.in-addr.arpa 31.172.in-addr.arpa 168.192.in-addr.arpa 254.169.in-addr.arpa c.f.ip6.arpa d.f.ip6.arpa 8.e.f.ip6.arpa 9.e.f.ip6.arpa a.e.f.ip6.arpa b.e.f.ip6.arpa {
+    rcode NXDOMAIN
+    authority "{{ .Zone }} 3600 IN SOA localhost. nobody.invalid. (1 3600 1200 604800 3600)"
+}
+
+EOF
+        fi
+        cat << EOF >> "$NOADS_RUN/upstream.conf"
 forward . $INTERLEAVED {
     policy sequential
     max_fails 3
