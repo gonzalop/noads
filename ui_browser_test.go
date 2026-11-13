@@ -77,12 +77,12 @@ func newBrowserEnv(t *testing.T, setup func(e *browserEnv)) *browserEnv {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", u.handler())
-	mux.HandleFunc("/test.html", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/test.html", func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(strings.Replace(string(page), `<script src="app.js"></script>`, harness(e.script), 1)))
 	})
 	// Test hooks the scripts call: reload the lists, add a blocked query.
-	mux.HandleFunc("/test/reload", func(w http.ResponseWriter, r *http.Request) { e.na.FromDir(e.dir) })
-	mux.HandleFunc("/test/block", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/test/reload", func(_ http.ResponseWriter, _ *http.Request) { e.na.FromDir(e.dir) })
+	mux.HandleFunc("/test/block", func(_ http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if s := e.na.reg().get(q.Get("source")); s != nil {
 			s.blocked.Add(1)
@@ -95,7 +95,7 @@ func newBrowserEnv(t *testing.T, setup func(e *browserEnv)) *browserEnv {
 		e.na.recent.add(dns.Fqdn(q.Get("name")), via, dns.TypeA, &net.UDPAddr{IP: net.ParseIP("192.0.2.7")}, q.Get("source"))
 	})
 	// Logs n blocked queries for name, a millisecond apart, ending now.
-	mux.HandleFunc("/test/log", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/test/log", func(_ http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		n, _ := strconv.Atoi(q.Get("n"))
 		now := time.Now()
@@ -107,10 +107,10 @@ func newBrowserEnv(t *testing.T, setup func(e *browserEnv)) *browserEnv {
 		}
 		e.logw.flush()
 	})
-	mux.HandleFunc("/fixture/list.txt", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/fixture/list.txt", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "# a list\n0.0.0.0 a.example b.example\n||c.example^\njunk line\n")
 	})
-	mux.HandleFunc("/fixture/page", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/fixture/page", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, "<html><body>not a list</body></html>")
 	})
@@ -770,7 +770,7 @@ func TestBrowserSuggestedBlocklists(t *testing.T) {
 }
 
 func TestBrowserAuth(t *testing.T) {
-	e := newBrowserEnv(t, func(e *browserEnv) {
+	e := newBrowserEnv(t, func(_ *browserEnv) {
 		t.Setenv("NOADS_PASSWORD", "testpass")
 	})
 	out := e.run(`
@@ -813,7 +813,7 @@ func TestBrowserAuth(t *testing.T) {
 }
 
 func TestBrowserHelpDialog(t *testing.T) {
-	e := newBrowserEnv(t, func(e *browserEnv) {
+	e := newBrowserEnv(t, func(_ *browserEnv) {
 		t.Setenv("NOADS_PASSWORD", "testpass")
 	})
 	out := e.run(`
@@ -934,7 +934,7 @@ func TestBrowserQueries(t *testing.T) {
 `, "", 3*time.Second)
 	want(t, out, "off", "false|true")
 
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 6) // q0-q5 from 192.168.1.1 and .2
 		// Only the counts below: writing may have saved the previous hour's.
 		os.RemoveAll(filepath.Join(e.na.qlog.dir, "sum"))

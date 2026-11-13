@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/coredns/caddy"
+	// Sets caddy.AppVersion before our init appends the noads suffix.
 	_ "github.com/coredns/coredns/coremain"
 )
 

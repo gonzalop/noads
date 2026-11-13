@@ -114,7 +114,7 @@ func startLog(t *testing.T) *queryLog {
 }
 
 func TestQueryLogWrite(t *testing.T) {
-	for attempt := 0; attempt < 3; attempt++ {
+	for range 3 {
 		l := newQueryLog(24 * time.Hour)
 		l.dir = filepath.Join(t.TempDir(), "querylog")
 		l.start()

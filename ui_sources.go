@@ -184,8 +184,8 @@ func (u *webUI) handleAppendList(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		lines := strings.Split(current, "\n")
-		for _, l := range lines {
+		lines := strings.SplitSeq(current, "\n")
+		for l := range lines {
 			for _, d := range trie.HostsLineDomains(l) {
 				if strings.EqualFold(d, domain) {
 					writeJSON(w, http.StatusOK, map[string]any{"ok": true, "already_present": true})
@@ -315,8 +315,7 @@ func (u *webUI) handleCreateSource(w http.ResponseWriter, r *http.Request) {
 	}
 	s, err := u.na.createList(u.dir, req.Name)
 	if err != nil {
-		var nameErr listNameError
-		if errors.As(err, &nameErr) {
+		if _, ok := errors.AsType[listNameError](err); ok {
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
@@ -583,7 +582,7 @@ func (u *webUI) handleRecent(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleClearRecent empties the recently blocked list for every viewer.
-func (u *webUI) handleClearRecent(w http.ResponseWriter, r *http.Request) {
+func (u *webUI) handleClearRecent(w http.ResponseWriter, _ *http.Request) {
 	u.na.clearRecent()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

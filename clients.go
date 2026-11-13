@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"strings"
@@ -321,13 +322,9 @@ func (na *NoAds) clientAliases() map[string]string {
 			res[ip.String()] = host
 		}
 	}
-	for k, v := range na.reg().ptrCache.snapshot(time.Now()) {
-		res[k] = v
-	}
+	maps.Copy(res, na.reg().ptrCache.snapshot(time.Now()))
 	if al := na.reg().aliases.Load(); al != nil {
-		for k, v := range al.names {
-			res[k] = v
-		}
+		maps.Copy(res, al.names)
 	}
 	if len(res) == 0 {
 		return nil

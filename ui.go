@@ -253,7 +253,7 @@ type statusResponse struct {
 	QueryLog bool `json:"query_log"`
 }
 
-func (u *webUI) handleStatus(w http.ResponseWriter, r *http.Request) {
+func (u *webUI) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	now := time.Now()
 	zone, _ := now.Zone()
 	resp := statusResponse{Now: now.UTC(), Clock: now.Format("Mon 15:04"), Zone: zone, Hostname: u.hostname}
@@ -282,7 +282,7 @@ func (u *webUI) requestRebuild() error {
 	return os.WriteFile(filepath.Join(u.dir, rebuildFile), []byte(stamp), 0644)
 }
 
-func (u *webUI) handleRebuild(w http.ResponseWriter, r *http.Request) {
+func (u *webUI) handleRebuild(w http.ResponseWriter, _ *http.Request) {
 	if err := u.requestRebuild(); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -295,8 +295,7 @@ func (u *webUI) handleRebuild(w http.ResponseWriter, r *http.Request) {
 func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	if err := json.UnmarshalRead(r.Body, dst); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 			return false
 		}
