@@ -21,6 +21,7 @@ type Builder struct {
 	labelBytes int
 }
 
+// NewBuilder returns an empty trie Builder.
 func NewBuilder() *Builder {
 	return &Builder{
 		root: &builderNode{
@@ -145,8 +146,8 @@ func (b *Builder) node(domain string) (*builderNode, bool, error) {
 
 	curr := b.root
 	// Reverse labels
-	for i := len(labels) - 1; i >= 0; i-- {
-		label := labels[i]
+	for _, label := range slices.Backward(labels) {
+
 		next, ok := curr.children[label]
 		if !ok {
 			if b.labelBytes+len(label) > maxLabelBytes {
@@ -183,10 +184,7 @@ func (b *Builder) Build() *Trie {
 		}
 	}
 
-	labelCap := b.labelBytes
-	if labelCap > maxLabelBytes {
-		labelCap = maxLabelBytes
-	}
+	labelCap := min(b.labelBytes, maxLabelBytes)
 	t := &Trie{
 		nodes:     make([]node, 1, totalNodes),
 		labels:    make([]byte, 0, labelCap),

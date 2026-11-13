@@ -24,6 +24,7 @@ import (
 
 var log = clog.NewWithPlugin("noads")
 
+// NoAds is a CoreDNS plugin that blocks ad and malware domains.
 type NoAds struct {
 	next    plugin.Handler
 	ttl     uint32 // TTL of blocked A/AAAA answers, in seconds

@@ -46,7 +46,7 @@ type blocklistsResponse struct {
 	Version string `json:"version"`
 }
 
-func (u *webUI) handleGetBlocklists(w http.ResponseWriter, r *http.Request) {
+func (u *webUI) handleGetBlocklists(w http.ResponseWriter, _ *http.Request) {
 	content, err := u.readList(blocklistsFile)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -86,7 +86,7 @@ func (u *webUI) lastBuildLists() ([]blocklists.List, string) {
 	return blocklists.Default, "defaults"
 }
 
-func (u *webUI) handleSuggestedBlocklists(w http.ResponseWriter, r *http.Request) {
+func (u *webUI) handleSuggestedBlocklists(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, blocklists.SuggestedLists)
 }
 

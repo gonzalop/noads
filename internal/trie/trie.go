@@ -1,3 +1,4 @@
+// Package trie implements a compact serialized suffix trie for domain matching.
 package trie
 
 import (
@@ -7,6 +8,7 @@ import (
 	"math"
 )
 
+// Packed trie node flags and binary format version.
 const (
 	FlagBlocked         uint8  = 1 << 0
 	FlagBlockSubdomains uint8  = 1 << 1
@@ -126,7 +128,7 @@ func (t *Trie) Search(domain string) bool {
 				childOff := child.labelOffset()
 				childLabel := labels[childOff : childOff+uint32(childLabelLen)]
 				match := true
-				for i := uint8(0); i < labelLen; i++ {
+				for i := range labelLen {
 					ca := label[i]
 					if ca >= 'A' && ca <= 'Z' {
 						ca |= 0x20
@@ -187,10 +189,7 @@ func (t *Trie) Search(domain string) bool {
 
 			// First character matches: compare full labels
 			childLabelLen := child.labelLen()
-			minLen := childLabelLen
-			if labelLen < minLen {
-				minLen = labelLen
-			}
+			minLen := min(labelLen, childLabelLen)
 
 			cmp := 0
 			childLabel := labels[childOff : childOff+uint32(childLabelLen)]

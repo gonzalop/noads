@@ -300,7 +300,7 @@ func downloaded(na *NoAds) *trie.Trie {
 // cnameUpstream answers every query with a CNAME chain to target and an
 // address record for it.
 func cnameUpstream(target string) plugin.Handler {
-	return plugin.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+	return plugin.HandlerFunc(func(_ context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
 		q := r.Question[0]
 		m := &dns.Msg{}
 		m.SetReply(r)
@@ -456,7 +456,7 @@ func TestServeDNSSafeSearch(t *testing.T) {
 func TestServeDNSRebindProtection(t *testing.T) {
 	dir := t.TempDir()
 	na := newTestNoAds(t, dir)
-	na.addPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+	na.addPlugin(test.HandlerFunc(func(_ context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
 		m := &dns.Msg{}
 		m.SetReply(r)
 		m.Answer = []dns.RR{
@@ -493,7 +493,7 @@ func TestServeDNSRebindProtection(t *testing.T) {
 	na.reg().rebindProtect.Store(true)
 
 	// Authoritative responses (e.g. from CoreDNS hosts plugin) are exempt
-	na.addPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+	na.addPlugin(test.HandlerFunc(func(_ context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
 		m := &dns.Msg{}
 		m.SetReply(r)
 		m.Authoritative = true
@@ -513,7 +513,7 @@ func TestServeDNSRebindProtection(t *testing.T) {
 	}
 
 	// Local domain (e.g. .lan) is exempt even if not authoritative
-	na.addPlugin(test.HandlerFunc(func(ctx context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
+	na.addPlugin(test.HandlerFunc(func(_ context.Context, w dns.ResponseWriter, r *dns.Msg) (int, error) {
 		m := &dns.Msg{}
 		m.SetReply(r)
 		m.Authoritative = false

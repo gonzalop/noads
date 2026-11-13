@@ -97,7 +97,7 @@ func (u *webUI) handleQueryLogAliases(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleQueryLogDelete deletes the query history. Logging goes on.
-func (u *webUI) handleQueryLogDelete(w http.ResponseWriter, r *http.Request) {
+func (u *webUI) handleQueryLogDelete(w http.ResponseWriter, _ *http.Request) {
 	if !u.na.hasQueryLog() {
 		writeError(w, http.StatusConflict, "the Corefile has no querylog")
 		return
