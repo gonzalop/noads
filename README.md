@@ -72,7 +72,7 @@ Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` 
 
 -   `baddomains.bin`: the compiled downloaded lists.
 -   `lists/<id>.domains`, `allow.domains`: your own lists, read by CoreDNS (see [Your own lists](#your-own-lists)).
--   `sources.json`: the named lists, which sources are disabled or paused (and until when), their schedules and the clients they apply to.
+-   `sources.json`: the named lists, which sources are disabled or paused (and until when), their schedules and the clients they apply to. If it cannot be read or parsed, it is moved to `sources.json.bad` and never written over: fix it and rename it back, then reload.
 -   `blocklists.json`: the lists to download, edited from the web UI (see `-lists`).
 -   `last-build.json`: the result of the last build (see `-status`).
 -   `rebuild.request`: touching this file starts a rebuild through `noads-builder.path`, so anything running as `coredns` can request one without root (`touch /var/lib/coredns/noads/rebuild.request`). A request made while a build is running does not start another one.

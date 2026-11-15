@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -473,4 +474,54 @@ func TestSourcesConcurrentMutationsAndReloads(t *testing.T) {
 	}()
 
 	wg.Wait()
+}
+
+// A sources.json that cannot be parsed is moved aside, never written over:
+// at startup the defaults are used, and on a reload the loaded lists stay.
+func TestLoadSettingsBrokenFile(t *testing.T) {
+	const broken = `{"lists":[{"id":"blocked","name":"Blocked"},{"id":"social","name":"Social"}],`
+	for _, tc := range []struct {
+		name      string
+		loaded    bool // lists were loaded before the file broke
+		wantLists []string
+	}{
+		{"startup", false, []string{firstListID}},
+		{"reload", true, []string{firstListID, "social"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			p := filepath.Join(dir, settingsFile)
+			na := &NoAds{}
+			if tc.loaded {
+				na.loadSettings(dir)
+				u := newWebUI(na, dir)
+				if w := do(u.handler(), http.MethodPost, "/api/sources", `{"name":"Social"}`); w.Code != http.StatusOK {
+					t.Fatalf("create: %d %s", w.Code, w.Body)
+				}
+			}
+			if err := os.WriteFile(p, []byte(broken), 0644); err != nil {
+				t.Fatal(err)
+			}
+			na.loadSettings(dir)
+
+			if got, _ := os.ReadFile(p + ".bad"); string(got) != broken {
+				t.Errorf("%s.bad = %q, want the broken file", settingsFile, got)
+			}
+			ids := func(na *NoAds) (out []string) {
+				for _, s := range na.reg().named() {
+					out = append(out, s.id)
+				}
+				return out
+			}
+			if got := ids(na); !slices.Equal(got, tc.wantLists) {
+				t.Errorf("lists = %v, want %v", got, tc.wantLists)
+			}
+			// What was written back loads the same lists.
+			fresh := &NoAds{}
+			fresh.loadSettings(dir)
+			if got := ids(fresh); !slices.Equal(got, tc.wantLists) {
+				t.Errorf("lists after a fresh load = %v, want %v", got, tc.wantLists)
+			}
+		})
+	}
 }
