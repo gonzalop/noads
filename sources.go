@@ -390,7 +390,21 @@ func (na *NoAds) loadSettingsLocked(dir string) {
 		err = json.Unmarshal(data, &s)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		log.Warningf("Ignoring %s: %v", settingsFile, err)
+		// Never write over a file we could not read: move it aside first.
+		p := filepath.Join(dir, settingsFile)
+		if rerr := os.Rename(p, p+".bad"); rerr != nil {
+			log.Errorf("Ignoring %s: %v; could not move it aside: %v", settingsFile, err, rerr)
+			return
+		}
+		log.Warningf("Ignoring %s: %v; moved it to %s.bad", settingsFile, err, settingsFile)
+		if len(na.reg().named()) > 0 {
+			// Already loaded (a reload): keep the current settings and
+			// write them back, so the next load does not start over.
+			if err := na.saveSettingsLocked(dir); err != nil {
+				log.Warningf("Could not save %s: %v", settingsFile, err)
+			}
+			return
+		}
 		s = settings{}
 	}
 
