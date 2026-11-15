@@ -202,7 +202,7 @@ func (u *webUI) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client := clientAddr(r)
-	ok, retry := u.logins.try(time.Now(), client, func() bool {
+	ok, retry := u.logins.try(u.now(), client, func() bool {
 		return subtle.ConstantTimeCompare([]byte(req.Password), []byte(u.password)) == 1
 	})
 	if retry > 0 {

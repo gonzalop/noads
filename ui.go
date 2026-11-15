@@ -48,6 +48,7 @@ type webUI struct {
 	passwordErr error
 	authKey     []byte // secret key for signing session tokens
 	logins      loginLimiter
+	now         func() time.Time // the clock logins are limited by; fixed in tests
 
 	checking chan struct{} // holds a token while a blocklist is checked
 	srv      *http.Server
@@ -61,6 +62,7 @@ func newWebUI(na *NoAds, dir string) *webUI {
 		hosts:     map[string]bool{"localhost": true},
 		checking:  make(chan struct{}, 1),
 		authKey:   getProcessAuthKey(),
+		now:       time.Now,
 	}
 	u.password, u.passwordErr = loadPassword(dir)
 	if hn, err := os.Hostname(); err == nil {

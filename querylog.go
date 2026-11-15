@@ -127,8 +127,10 @@ type queryLog struct {
 	life sync.Mutex // serializes acquire and release
 	refs int        // instances using the log, guarded by life
 
-	statsMu sync.Mutex // one stats computation at a time, and cache
-	cache   map[string]cachedStats
+	buildMu  sync.Mutex // one stats computation at a time
+	statsMu  sync.Mutex // guards cache and statsGen; never held while computing
+	cache    map[string]cachedStats
+	statsGen int // bumped when the history is deleted, so older results are not cached
 }
 
 // queryLogs holds one query log per directory. Instances share it, so a
@@ -399,6 +401,7 @@ func (l *queryLog) deleteHistory() error {
 	}
 	l.statsMu.Lock()
 	clear(l.cache)
+	l.statsGen++
 	l.statsMu.Unlock()
 	return err
 }
@@ -917,11 +920,24 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 	if !ok {
 		return statsResponse{}, false
 	}
-	l.statsMu.Lock()
-	defer l.statsMu.Unlock()
-	if c, ok := l.cache[rng]; ok && now.Sub(c.at) < r.ttl && !now.Before(c.at) {
-		out := c.resp.clone()
-		out.Dropped = l.dropped.Load()
+	cached := func() (statsResponse, int, bool) {
+		l.statsMu.Lock()
+		defer l.statsMu.Unlock()
+		if c, ok := l.cache[rng]; ok && now.Sub(c.at) < r.ttl && !now.Before(c.at) {
+			out := c.resp.clone()
+			out.Dropped = l.dropped.Load()
+			return out, l.statsGen, true
+		}
+		return statsResponse{}, l.statsGen, false
+	}
+	// A fresh range is served while another one is being computed.
+	if out, _, ok := cached(); ok {
+		return out, true
+	}
+	l.buildMu.Lock()
+	defer l.buildMu.Unlock()
+	out, gen, ok := cached() // computed while we waited?
+	if ok {
 		return out, true
 	}
 
@@ -995,7 +1011,11 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 		resp.MedianMs = totalDurMs / float64(totalDurCount)
 	}
 	resp.Dropped = l.dropped.Load()
-	l.cache[rng] = cachedStats{at: now, resp: resp}
+	l.statsMu.Lock()
+	if l.statsGen == gen {
+		l.cache[rng] = cachedStats{at: now, resp: resp}
+	}
+	l.statsMu.Unlock()
 	return resp.clone(), true
 }
 
