@@ -291,6 +291,20 @@ func TestLoginLimiterTableFull(t *testing.T) {
 	if len(l.clients) > maxLoginClients {
 		t.Errorf("%d clients remembered, want at most %d", len(l.clients), maxLoginClients)
 	}
+
+	// Every remembered client is locked out: they are all forgotten, and
+	// the global count still counts the new client's guess.
+	l = loginLimiter{clients: map[string]*failCount{}}
+	for i := range maxLoginClients {
+		l.clients[strconv.Itoa(i)] = &failCount{until: now.Add(maxLoginLockout)}
+	}
+	l.try(now, "new", func() bool { return false })
+	if len(l.clients) != 1 || l.clients["new"] == nil {
+		t.Errorf("%d clients remembered, want only the new one", len(l.clients))
+	}
+	if l.global.failures != 1 {
+		t.Errorf("global count = %d, want 1", l.global.failures)
+	}
 }
 
 func TestClientAddr(t *testing.T) {
@@ -321,6 +335,8 @@ func TestClientAddr(t *testing.T) {
 func TestLoginTooManyFailures(t *testing.T) {
 	u, h := newTestUI(t)
 	u.password = "my-secret"
+	now := time.Now()
+	u.now = func() time.Time { return now } // a slow run must not outlast the lockout
 	for range loginFreeFailures {
 		do(h, http.MethodPost, "/api/login", `{"password":"wrong"}`)
 	}

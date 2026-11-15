@@ -2402,7 +2402,8 @@ $("login-form").addEventListener("submit", async (e) => {
 $("logout-btn").addEventListener("click", async () => {
   await api("POST", "/api/logout");
   $("log-rows")?.replaceChildren();
-  $("recent-rows")?.replaceChildren();
+  $("recent").replaceChildren();
+  recentLast = -1;
   logState.loaded = false;
   showLogin();
 });
