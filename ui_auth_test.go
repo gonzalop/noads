@@ -358,3 +358,48 @@ func TestLoginBodyLimit(t *testing.T) {
 		})
 	}
 }
+
+// Logging out revokes that session's token on the server, so a copy of the
+// cookie stops working; other sessions stay logged in.
+func TestLogoutRevokesSession(t *testing.T) {
+	u, h := newTestUI(t)
+	u.password = "my-secret"
+	w := do(h, http.MethodPost, "/api/login", `{"password":"my-secret"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("login: %d", w.Code)
+	}
+	var token string
+	for _, c := range w.Result().Cookies() {
+		if c.Name == sessionCookieName {
+			token = c.Value
+		}
+	}
+	otherExp := time.Now().Add(time.Hour).Unix()
+	other := fmt.Sprintf("%d.%s", otherExp, u.signSession(otherExp))
+
+	withCookie := func(method, path, value string) int {
+		req := httptest.NewRequest(method, "http://127.0.0.1:8053"+path, nil)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: value})
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := withCookie(http.MethodGet, "/api/status", token); code != http.StatusOK {
+		t.Fatalf("before logout: got %d, want 200", code)
+	}
+	if code := withCookie(http.MethodPost, "/api/logout", token); code != http.StatusOK {
+		t.Fatalf("logout: got %d, want 200", code)
+	}
+	for _, tc := range []struct {
+		name, token string
+		want        int
+	}{
+		{"replayed cookie", token, http.StatusUnauthorized},
+		{"other session", other, http.StatusOK},
+	} {
+		if code := withCookie(http.MethodGet, "/api/status", tc.token); code != tc.want {
+			t.Errorf("%s after logout: got %d, want %d", tc.name, code, tc.want)
+		}
+	}
+}

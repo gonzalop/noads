@@ -100,23 +100,55 @@ func (u *webUI) signSession(expiry int64) string {
 	return hex.EncodeToString(u.sessionMAC(expiry))
 }
 
-func (u *webUI) verifySession(token string) bool {
+// revokedSessions holds the tokens logged out before they expired. Tokens
+// are signed with the process key, so this lives exactly as long as they do.
+var revokedSessions = struct {
+	sync.Mutex
+	m map[string]int64 // token -> expiry
+}{m: map[string]int64{}}
+
+func revokeSession(token string, exp int64) {
+	now := time.Now().Unix()
+	revokedSessions.Lock()
+	defer revokedSessions.Unlock()
+	for t, e := range revokedSessions.m {
+		if e < now {
+			delete(revokedSessions.m, t)
+		}
+	}
+	revokedSessions.m[token] = exp
+}
+
+func sessionRevoked(token string) bool {
+	revokedSessions.Lock()
+	defer revokedSessions.Unlock()
+	_, ok := revokedSessions.m[token]
+	return ok
+}
+
+// sessionExpiry returns the expiry of a correctly signed, unexpired token.
+func (u *webUI) sessionExpiry(token string) (int64, bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 2 {
-		return false
+		return 0, false
 	}
 	exp, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	if time.Now().Unix() > exp {
-		return false
+		return 0, false
 	}
 	sig, err := hex.DecodeString(parts[1])
 	if err != nil {
-		return false
+		return 0, false
 	}
-	return hmac.Equal(sig, u.sessionMAC(exp))
+	return exp, hmac.Equal(sig, u.sessionMAC(exp))
+}
+
+func (u *webUI) verifySession(token string) bool {
+	_, ok := u.sessionExpiry(token)
+	return ok && !sessionRevoked(token)
 }
 
 func (u *webUI) isAuthenticated(r *http.Request) bool {
@@ -351,7 +383,13 @@ func clientAddr(r *http.Request) string {
 	return host
 }
 
-func (u *webUI) handleLogout(w http.ResponseWriter, _ *http.Request) {
+func (u *webUI) handleLogout(w http.ResponseWriter, r *http.Request) {
+	// Only signed tokens are remembered, so this cannot be used to fill memory.
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		if exp, ok := u.sessionExpiry(c.Value); ok {
+			revokeSession(c.Value, exp)
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
