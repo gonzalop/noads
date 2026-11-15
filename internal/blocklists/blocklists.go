@@ -155,6 +155,34 @@ func AllowAddr(a netip.Addr) bool {
 	return !a.IsLoopback() && !a.IsLinkLocalUnicast() && !a.IsUnspecified() && !a.IsMulticast()
 }
 
+// guardProxy wraps proxy so that requests it sends to a proxy are checked
+// with allow first: the dialer only sees the proxy's address, so without
+// this a proxy would fetch loopback or cloud metadata URLs for us. Names are
+// resolved here to check them; the proxy resolves them again. A name that
+// does not resolve here is left to the proxy, so networks where only the
+// proxy can resolve names keep working.
+func guardProxy(proxy func(*http.Request) (*url.URL, error), allow func(netip.Addr) bool) func(*http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		p, err := proxy(req)
+		if p == nil || err != nil {
+			return p, err
+		}
+		host := req.URL.Hostname()
+		var addrs []netip.Addr
+		if a, err := netip.ParseAddr(host); err == nil {
+			addrs = []netip.Addr{a}
+		} else if addrs, err = net.DefaultResolver.LookupNetIP(req.Context(), "ip", host); err != nil {
+			return p, nil
+		}
+		for _, a := range addrs {
+			if !allow(a.Unmap()) {
+				return nil, fmt.Errorf("address %s is not allowed", a)
+			}
+		}
+		return p, nil
+	}
+}
+
 // NewClient returns an HTTP client that bounds each download to timeout,
 // keeps redirects on http(s), and only connects to addresses accepted by
 // allow (a nil allow refuses all addresses).
@@ -171,7 +199,7 @@ func NewClient(timeout time.Duration, allow func(netip.Addr) bool) *http.Client 
 			return ValidateURL(req.URL.String())
 		},
 		Transport: &http.Transport{
-			Proxy: http.ProxyFromEnvironment,
+			Proxy: guardProxy(http.ProxyFromEnvironment, allow),
 			DialContext: (&net.Dialer{
 				Timeout: 10 * time.Second,
 				// Runs on the resolved address of every connection, so it

@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,5 +79,34 @@ func TestNewClientNilAllowFailsClosed(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "is not allowed") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+// With a proxy, the dialer only sees the proxy's address, so the target is
+// checked before the request is handed to the proxy.
+func TestGuardProxy(t *testing.T) {
+	proxyURL, _ := url.Parse("http://192.168.1.2:3128")
+	proxy := guardProxy(func(*http.Request) (*url.URL, error) { return proxyURL, nil }, AllowAddr)
+	for target, wantOK := range map[string]bool{
+		"http://169.254.169.254/latest/meta-data/": false,
+		"http://127.0.0.1:8080/":                   false,
+		"http://[::1]/":                            false,
+		"http://localhost/":                        false,
+		"http://93.184.216.34/list.txt":            true,
+		"http://192.168.1.10/list.txt":             true,
+		// Does not resolve here: left to the proxy.
+		"http://lists.invalid/list.txt": true,
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		p, err := proxy(req)
+		if gotOK := err == nil && p == proxyURL; gotOK != wantOK {
+			t.Errorf("%s: proxy=%v err=%v, want allowed=%v", target, p, err, wantOK)
+		}
+	}
+
+	// No proxy for this request: nothing to check, the dialer does it.
+	direct := guardProxy(func(*http.Request) (*url.URL, error) { return nil, nil }, func(netip.Addr) bool { return false })
+	if p, err := direct(httptest.NewRequest(http.MethodGet, "http://127.0.0.1/", nil)); p != nil || err != nil {
+		t.Errorf("direct: proxy=%v err=%v, want nil, nil", p, err)
 	}
 }

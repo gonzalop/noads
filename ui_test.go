@@ -21,6 +21,12 @@ import (
 
 func newTestUI(t *testing.T) (*webUI, http.Handler) {
 	t.Helper()
+	// Revocations are process-wide and tokens only differ by the second
+	// they expire, so a token revoked by an earlier test (or run, under
+	// -count or -shuffle) could match one this test logs in with.
+	revokedSessions.Lock()
+	clear(revokedSessions.m)
+	revokedSessions.Unlock()
 	b := trie.NewBuilder()
 	b.Add("ads.example.com")
 	dir := t.TempDir()
