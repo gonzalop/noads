@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -417,5 +419,78 @@ func TestLogoutRevokesSession(t *testing.T) {
 		if code := withCookie(http.MethodGet, "/api/status", tc.token); code != tc.want {
 			t.Errorf("%s after logout: got %d, want %d", tc.name, code, tc.want)
 		}
+	}
+}
+
+// Revocation is keyed by the token text, so other encodings of the same
+// expiry and signature must be refused rather than slip past it.
+func TestRevokedSessionNonCanonicalEncodings(t *testing.T) {
+	u, _ := newTestUI(t)
+	u.password = "pw"
+	exp := time.Now().Add(time.Hour).Unix()
+	sig := u.signSession(exp)
+	tok := strconv.FormatInt(exp, 10) + "." + sig
+	if !u.verifySession(tok) {
+		t.Fatal("fresh token refused")
+	}
+	revokeSession(tok, exp)
+	for name, v := range map[string]string{
+		"canonical":    tok,
+		"plus sign":    "+" + tok,
+		"leading zero": "0" + tok,
+		"upper hex":    strconv.FormatInt(exp, 10) + "." + strings.ToUpper(sig),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if u.verifySession(v) {
+				t.Fatalf("revoked session accepted as %q", v)
+			}
+		})
+	}
+}
+
+// When the known-client table is full of recent logins, a new client is not
+// remembered (so it gets no exemption from the global lockout), but expired
+// entries are forgotten to make room.
+func TestLoginLimiterKnownTableFull(t *testing.T) {
+	now := time.Unix(1000, 0)
+	good := func() bool { return true }
+	fill := func(at time.Time) *loginLimiter {
+		l := &loginLimiter{known: map[string]time.Time{}}
+		for i := range maxKnownClients {
+			l.known[strconv.Itoa(i)] = at
+		}
+		return l
+	}
+
+	l := fill(now)
+	if ok, _ := l.try(now, "new", good); !ok {
+		t.Fatal("login refused")
+	}
+	if l.isKnown(now, "new") || len(l.known) != maxKnownClients {
+		t.Errorf("new client remembered in a full table (%d entries)", len(l.known))
+	}
+
+	l = fill(now.Add(-knownClientMemory - time.Second))
+	l.try(now, "new", good)
+	if !l.isKnown(now, "new") || len(l.known) != 1 {
+		t.Errorf("expired entries not pruned: %d entries, new known=%v", len(l.known), l.isKnown(now, "new"))
+	}
+}
+
+// Parallel wrong guesses from one client cannot all reach the password
+// check before the lockout starts.
+func TestLoginLimiterConcurrent(t *testing.T) {
+	var l loginLimiter
+	now := time.Unix(1000, 0)
+	var checked atomic.Int32
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			l.try(now, "a", func() bool { checked.Add(1); return false })
+		})
+	}
+	wg.Wait()
+	if n := checked.Load(); n != loginFreeFailures {
+		t.Errorf("%d guesses checked, want %d", n, loginFreeFailures)
 	}
 }

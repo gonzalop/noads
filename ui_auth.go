@@ -139,11 +139,11 @@ func (u *webUI) sessionExpiry(token string) (int64, bool) {
 	if time.Now().Unix() > exp {
 		return 0, false
 	}
-	sig, err := hex.DecodeString(parts[1])
-	if err != nil {
-		return 0, false
-	}
-	return exp, hmac.Equal(sig, u.sessionMAC(exp))
+	// Revocation is keyed by the token text, so the whole token must be
+	// exactly what signSession produces: "+1", "01" or uppercase hex would
+	// otherwise get a logged-out token past sessionRevoked.
+	want := strconv.FormatInt(exp, 10) + "." + u.signSession(exp)
+	return exp, hmac.Equal([]byte(token), []byte(want))
 }
 
 func (u *webUI) verifySession(token string) bool {
