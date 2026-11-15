@@ -507,17 +507,16 @@ func TestQueryLogSharedAcrossReload(t *testing.T) {
 // A file that cannot be written must not log an error per query: the
 // writer waits a minute before trying again, and keeps counting.
 func TestQueryLogWriteErrorWaits(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root writes to read-only directories")
-	}
 	l := newQueryLog(time.Hour)
 	l.dir = t.TempDir()
 	os.Mkdir(filepath.Join(l.dir, "sum"), 0o750)
 	w := &logWriter{l: l}
 	now := time.Now()
 	w.startHour(now.Truncate(time.Hour))
-	os.Chmod(l.dir, 0o500)
-	t.Cleanup(func() { os.Chmod(l.dir, 0o750) })
+	// Files cannot be created under a regular file, not even by root.
+	good := l.dir
+	l.dir = filepath.Join(good, "not-a-dir")
+	os.WriteFile(l.dir, nil, 0o640)
 
 	w.record(queryEntry{at: now.UnixNano(), name: "a."})
 	retry := w.retryAt
@@ -532,7 +531,7 @@ func TestQueryLogWriteErrorWaits(t *testing.T) {
 		t.Errorf("counted %d queries, want 2 though none was written", got)
 	}
 
-	os.Chmod(l.dir, 0o750)
+	l.dir = good
 	w.record(queryEntry{at: retry.Add(time.Second).UnixNano(), name: "c."})
 	if w.gz == nil {
 		t.Error("no file opened after the wait")
@@ -963,4 +962,27 @@ func TestQueryLogStatsOldHours(t *testing.T) {
 	if st.MedianMs != 3 || st.P95Ms != 0 {
 		t.Errorf("median %v, p95 %v, want the average 3 and no p95", st.MedianMs, st.P95Ms)
 	}
+}
+
+// A range already cached is served while another range is computed.
+func TestQueryLogStatsCacheWhileBuilding(t *testing.T) {
+	l := newQueryLog(30 * 24 * time.Hour)
+	l.dir = t.TempDir()
+	now := time.Now()
+	if _, ok := l.stats("1h", now); !ok {
+		t.Fatal("1h: not a range")
+	}
+
+	l.buildMu.Lock() // a long computation is running
+	done := make(chan struct{})
+	go func() {
+		l.stats("1h", now)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a cached range waited for another computation")
+	}
+	l.buildMu.Unlock()
 }

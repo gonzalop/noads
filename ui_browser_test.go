@@ -785,17 +785,20 @@ func TestBrowserAuth(t *testing.T) {
     out.badMsg = text("#login-msg");
     out.stillOpen = document.getElementById("login-dialog").open.toString();
 
-    // Correct password logs in
+    // Correct password logs in, and loads the recently blocked rows
+    await fetch("/test/block?name=ads.example.com&source=lists");
     document.getElementById("login-password").value = "testpass";
     document.getElementById("login-form").dispatchEvent(new Event("submit", { cancelable: true }));
     await sleep(400);
     out.loggedInOpen = document.getElementById("login-dialog").open.toString();
     out.logoutVisible = (!document.getElementById("logout-btn").hidden).toString();
     out.statePill = text("#state");
+    out.recentBefore = $$("#recent tr").length.toString();
 
-    // Click logout
+    // Click logout: the blocked rows leave the page with it
     click("#logout-btn");
     await sleep(300);
+    out.recentAfter = $$("#recent tr").length.toString();
     out.afterLogoutOpen = document.getElementById("login-dialog").open.toString();
     out.afterLogoutHidden = document.getElementById("logout-btn").hidden.toString();
     out.afterLogoutAppViewHidden = document.getElementById("app-view").hidden.toString();
@@ -810,6 +813,8 @@ func TestBrowserAuth(t *testing.T) {
 	want(t, out, "afterLogoutOpen", "true")
 	want(t, out, "afterLogoutHidden", "true")
 	want(t, out, "afterLogoutAppViewHidden", "true")
+	want(t, out, "recentBefore", "1")
+	want(t, out, "recentAfter", "0")
 }
 
 func TestBrowserHelpDialog(t *testing.T) {
