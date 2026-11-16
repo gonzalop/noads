@@ -312,17 +312,55 @@ func (t *Trie) WriteTo(w io.Writer) (int64, error) {
 
 const readChunkBytes = 256 * 1024 // cap per-chunk allocation before the stream delivers data
 
-func readChunked[T any](r io.Reader, total, chunk int) ([]T, error) {
-	out := make([]T, 0, min(total, chunk))
-	buf := make([]T, min(total, chunk))
-	for len(out) < total {
-		n := min(total-len(out), len(buf))
-		if err := binary.Read(r, binary.LittleEndian, buf[:n]); err != nil {
+// grow returns s with room for more of the total items to read. It
+// doubles s, so a corrupt header cannot make a reader allocate much more
+// than the stream holds, and loading costs about twice the final size
+// rather than the five times append's slower growth would.
+func grow[T any](s []T, total, chunk int) []T {
+	if len(s) < cap(s) {
+		return s
+	}
+	g := make([]T, len(s), min(total, max(2*cap(s), chunk)))
+	copy(g, s)
+	return g
+}
+
+// readNodes reads total nodes. It decodes them by hand: binary.Read goes
+// through reflection for a slice of structs, which is most of the load time.
+func readNodes(r io.Reader, total int) ([]node, error) {
+	const chunk = readChunkBytes / 8
+	var nodes []node
+	buf := make([]byte, min(total, chunk)*8)
+	for len(nodes) < total {
+		nodes = grow(nodes, total, chunk)
+		n := min(total, cap(nodes)) - len(nodes)
+		n = min(n, len(buf)/8)
+		b := buf[:n*8]
+		if _, err := io.ReadFull(r, b); err != nil {
 			return nil, err
 		}
-		out = append(out, buf[:n]...)
+		for ; len(b) >= 8; b = b[8:] {
+			nodes = append(nodes, node{
+				ChildInfo: binary.LittleEndian.Uint32(b),
+				LabelInfo: binary.LittleEndian.Uint32(b[4:]),
+			})
+		}
 	}
-	return out, nil
+	return nodes, nil
+}
+
+// readLabels reads total bytes of label data.
+func readLabels(r io.Reader, total int) ([]byte, error) {
+	var labels []byte
+	for len(labels) < total {
+		labels = grow(labels, total, readChunkBytes)
+		n := min(total, cap(labels))
+		if _, err := io.ReadFull(r, labels[len(labels):n]); err != nil {
+			return nil, err
+		}
+		labels = labels[:n]
+	}
+	return labels, nil
 }
 
 // ReadFrom deserializes the trie from an io.Reader. On error, t is left
@@ -352,12 +390,12 @@ func (t *Trie) ReadFrom(r io.Reader) (int64, error) {
 		return cr.n, fmt.Errorf("trie label size %d exceeds maximum sanity limit", header[2])
 	}
 
-	nodes, err := readChunked[node](cr, int(header[1]), readChunkBytes/8)
+	nodes, err := readNodes(cr, int(header[1]))
 	if err != nil {
 		return cr.n, err
 	}
 
-	labels, err := readChunked[byte](cr, int(header[2]), readChunkBytes)
+	labels, err := readLabels(cr, int(header[2]))
 	if err != nil {
 		return cr.n, err
 	}
