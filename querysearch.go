@@ -149,9 +149,10 @@ func (l *queryLog) search(q searchQuery, deadline time.Time) (searchResult, erro
 		}
 	}
 	m := newMatcher(q)
+	var sr segmentReader
 	for i, s := range segs {
 		need := searchPage - len(res.Entries)
-		lines, more, err := l.searchFile(s.name, limit, m, need)
+		lines, more, err := l.searchFile(&sr, s.name, limit, m, need)
 		if err != nil {
 			log.Warningf("Query log: %v", err)
 		}
@@ -173,14 +174,14 @@ func (l *queryLog) search(q searchQuery, deadline time.Time) (searchResult, erro
 // searchFile returns the last need matching lines among the first limit
 // lines of file (all of them for -1), newest first. more is the number of
 // lines before the oldest one returned if earlier lines match too, else -1.
-func (l *queryLog) searchFile(file string, limit int, m *matcher, need int) (out []logLine, more int, err error) {
+func (l *queryLog) searchFile(sr *segmentReader, file string, limit int, m *matcher, need int) (out []logLine, more int, err error) {
 	more = -1
 	f, err := os.Open(filepath.Join(l.dir, file))
 	if err != nil {
 		return nil, more, err
 	}
 	defer f.Close()
-	zr, err := gzip.NewReader(bufio.NewReaderSize(f, 64<<10))
+	zr, err := sr.reset(f)
 	if err != nil {
 		return nil, more, err
 	}
@@ -192,6 +193,7 @@ func (l *queryLog) searchFile(file string, limit int, m *matcher, need int) (out
 	ring := make([]hit, need)
 	found := 0
 	sc := bufio.NewScanner(zr)
+	sc.Buffer(sr.scanBuf[:], bufio.MaxScanTokenSize)
 	for n := 0; (limit < 0 || n < limit) && sc.Scan(); n++ {
 		line := sc.Bytes()
 		if !m.match(line) {
@@ -218,6 +220,33 @@ func (l *queryLog) searchFile(file string, limit int, m *matcher, need int) (out
 		more = ring[found%need].n // the oldest kept
 	}
 	return out, more, nil
+}
+
+// segmentReader decompresses log files one after another. A search can
+// read hundreds of them, so it reuses its buffers and decompressor rather
+// than allocate about 100 KB per file.
+type segmentReader struct {
+	br      *bufio.Reader
+	zr      *gzip.Reader
+	scanBuf [4096]byte // the scanner's starting buffer; lines are shorter
+}
+
+// reset starts reading f.
+func (sr *segmentReader) reset(f io.Reader) (io.Reader, error) {
+	if sr.br == nil {
+		sr.br = bufio.NewReaderSize(f, 64<<10)
+	} else {
+		sr.br.Reset(f)
+	}
+	if sr.zr == nil {
+		zr, err := gzip.NewReader(sr.br)
+		if err != nil {
+			return nil, err
+		}
+		sr.zr = zr
+		return zr, nil
+	}
+	return sr.zr, sr.zr.Reset(sr.br)
 }
 
 // matcher checks lines without decoding them; only returned lines are.
