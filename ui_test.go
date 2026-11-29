@@ -177,6 +177,14 @@ func TestUIStartStopUnix(t *testing.T) {
 	}
 	defer u.stop()
 
+	fi, err := os.Lstat(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0660 {
+		t.Fatalf("socket mode = %04o, want 0660", perm)
+	}
+
 	client := &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
