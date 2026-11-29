@@ -218,10 +218,12 @@ func (u *webUI) handler() http.Handler {
 
 // guard rejects requests for unexpected host names, which stops DNS
 // rebinding: a hostile page whose name resolves to this machine would
-// otherwise count as same-origin.
+// otherwise count as same-origin. Unix domain sockets ("@") are exempt:
+// browsers cannot connect to them directly, and a local reverse proxy either
+// routes by its own virtual host or sends a custom Host header.
 func (u *webUI) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !u.allowedHost(r.Host) {
+		if r.RemoteAddr != "@" && !u.allowedHost(r.Host) {
 			http.Error(w, "unexpected Host header", http.StatusForbidden)
 			return
 		}
