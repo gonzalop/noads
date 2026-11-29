@@ -322,6 +322,9 @@ func TestClientAddr(t *testing.T) {
 		{"[::1]:5000", []string{"10.0.0.1, 198.51.100.9"}, "198.51.100.9"}, // last entry wins
 		{"127.0.0.1:5000", []string{"10.0.0.1", "198.51.100.9"}, "198.51.100.9"},
 		{"127.0.0.1:5000", []string{"junk"}, "127.0.0.1"},
+		{"@", nil, "@"},
+		{"@", []string{"198.51.100.9"}, "198.51.100.9"},
+		{"@", []string{"10.0.0.1, 198.51.100.9"}, "198.51.100.9"},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/api/login", nil)
 		r.RemoteAddr = tc.remote

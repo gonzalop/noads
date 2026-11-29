@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/coredns/coredns/plugin/pkg/reuseport"
@@ -74,12 +75,58 @@ func newWebUI(na *NoAds, dir string) *webUI {
 	return u
 }
 
+func parseUIAddr(addr string) (network, target string, err error) {
+	if path, ok := strings.CutPrefix(addr, "unix:"); ok {
+		path = strings.TrimPrefix(path, "//")
+		if path == "" {
+			return "", "", errors.New("empty unix socket path")
+		}
+		return "unix", path, nil
+	}
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return "", "", err
+	}
+	return "tcp", addr, nil
+}
+
+func listenUnix(path string) (net.Listener, error) {
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode().Type() != fs.ModeSocket {
+			return nil, fmt.Errorf("%s exists and is not a socket", path)
+		}
+		conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			return nil, fmt.Errorf("%s is already in use", path)
+		}
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return net.Listen("unix", path)
+}
+
 func (u *webUI) start() error {
 	if u.passwordErr != nil {
 		log.Errorf("Web UI not started: cannot load its password: %v", u.passwordErr)
 		return nil
 	}
-	ln, err := reuseport.Listen("tcp", u.na.uiAddr)
+	network, target, err := parseUIAddr(u.na.uiAddr)
+	if err != nil {
+		return fmt.Errorf("noads ui: %w", err)
+	}
+	var ln net.Listener
+	if network == "unix" {
+		ln, err = listenUnix(target)
+	} else {
+		ln, err = reuseport.Listen("tcp", target)
+	}
 	if err != nil {
 		return fmt.Errorf("noads ui: %w", err)
 	}
@@ -96,9 +143,13 @@ func (u *webUI) start() error {
 			log.Errorf("Web UI server stopped: %v", err)
 		}
 	}()
-	log.Infof("Web UI listening on http://%s/", ln.Addr())
-	if host, _, _ := net.SplitHostPort(u.na.uiAddr); !isLoopback(host) && u.password == "" {
-		log.Warningf("Web UI on %s is reachable from other machines and has no authentication", u.na.uiAddr)
+	if network == "unix" {
+		log.Infof("Web UI listening on unix:%s", ln.Addr())
+	} else {
+		log.Infof("Web UI listening on http://%s/", ln.Addr())
+		if host, _, _ := net.SplitHostPort(target); !isLoopback(host) && u.password == "" {
+			log.Warningf("Web UI on %s is reachable from other machines and has no authentication", target)
+		}
 	}
 	return nil
 }

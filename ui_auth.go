@@ -358,15 +358,15 @@ func (l *loginLimiter) newClient(now time.Time, client string) *failCount {
 }
 
 // clientAddr is the address a login is counted against. X-Forwarded-For is
-// trusted only from loopback, where a reverse proxy on this machine connects
-// from; anyone else could fake it. Its last entry is the one that proxy
-// added, as earlier ones come from the client.
+// trusted only from loopback or a local unix socket ("@"), where a reverse
+// proxy on this machine connects from; anyone else could fake it. Its last
+// entry is the one that proxy added, as earlier ones come from the client.
 func clientAddr(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if !isLoopback(host) {
+	if !isLoopback(host) && host != "@" {
 		return host
 	}
 	xff := r.Header.Values("X-Forwarded-For")

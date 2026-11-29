@@ -202,7 +202,7 @@ In your `Corefile`, configure the plugin as follows:
 -   `</path/to/blocklists>` is the directory containing your blocklist files. If not provided, it defaults to `/var/lib/coredns/noads`. If specified, it must be an absolute path.
 -   `log` is an optional parameter that enables verbose logging for blocked domains.
 -   `reload <duration>` is an optional parameter that specifies how often to check the blocklist files for changes. The duration should be a valid Go duration string (e.g., "30s", "5m", "1h"). The files are reloaded only if `baddomains.bin`, a named list (`lists/*.domains`), `allow.domains`, `custom.hosts` or a `.txt` file was added, removed or modified (by size and modification time), so short intervals are cheap. Defaults to `1m`; `reload 0` turns it off, so the files are only loaded at startup.
--   `ui [address]` starts a web interface, by default on `127.0.0.1:8053`. See below.
+-   `ui [address]` starts a web interface, by default on `127.0.0.1:8053`. Accepts a TCP `host:port` address or a Unix domain socket (`unix:/path/to/noads.sock`). See below.
 -   `ttl <duration|seconds>` is an optional parameter that specifies the TTL of blocked A and AAAA answers (e.g., `10`, `30s`, `1m`). Defaults to `10s`.
 -   `querylog [keep]` logs every query to `<dir>/querylog` and keeps it for `keep`: a duration such as `36h`, or days such as `30d`, at least `1h` (default `14d`). Logging starts on; the web interface can pause it or turn it off. See [Query log](#query-log).
 -   `safesearch` enables strict SafeSearch and YouTube Restricted Mode enforcement for major search engines and YouTube (default: off). Can also be toggled in the Web UI.
@@ -262,7 +262,7 @@ The UI reads and writes files in the blocklist directory, so it must be the one 
 
 Password authentication is optional. If configured, visiting the web UI presents a login prompt and protects all API endpoints using an `HttpOnly`, `SameSite=Lax` session cookie.
 
-Failed logins are logged with the client address. After 5 failures in a row from one client, that client's logins are refused for 1 second, doubling with each further failure up to 1 minute; a correct password resets the count. After 50 failures from all clients together, logins from addresses that have not logged in successfully in the last 30 days wait the same way, which stops guesses spread over many addresses without letting them lock you out. Failures are forgotten after 15 minutes without one. The client address is the connection's, or the last `X-Forwarded-For` entry when the connection comes from loopback (a reverse proxy on the same machine).
+Failed logins are logged with the client address. After 5 failures in a row from one client, that client's logins are refused for 1 second, doubling with each further failure up to 1 minute; a correct password resets the count. After 50 failures from all clients together, logins from addresses that have not logged in successfully in the last 30 days wait the same way, which stops guesses spread over many addresses without letting them lock you out. Failures are forgotten after 15 minutes without one. The client address is the connection's, or the last `X-Forwarded-For` entry when the connection comes from loopback or a local Unix socket (a reverse proxy on the same machine).
 
 The password is read at startup from the first source that is present:
 1. **Systemd credential**: `$CREDENTIALS_DIRECTORY/noads_password` (set via `LoadCredential=noads_password:/path/to/secret` or `SetCredential=noads_password:...` in your systemd service override).
