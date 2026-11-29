@@ -3,6 +3,8 @@ package noads
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -165,6 +167,102 @@ func TestUIStartStop(t *testing.T) {
 	}
 }
 
+func TestUIStartStopUnix(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "ui.sock")
+	na := &NoAds{uiAddr: "unix:" + sock, recent: newRecentLog(1)}
+	u := newWebUI(na, dir)
+	if err := u.start(); err != nil {
+		t.Fatal(err)
+	}
+	defer u.stop()
+
+	client := &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", sock)
+			},
+		},
+	}
+	resp, err := client.Get("http://localhost/api/status")
+	if err != nil {
+		t.Fatalf("GET over unix socket: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+
+	// A second UI on the same active socket must fail without removing it.
+	u2 := newWebUI(na, dir)
+	if err := u2.start(); err == nil {
+		u2.stop()
+		t.Fatal("expected error starting second UI on active unix socket")
+	}
+	if _, err := os.Lstat(sock); err != nil {
+		t.Fatalf("active socket removed on conflict: %v", err)
+	}
+
+	if err := u.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(sock); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("socket still exists after stop: err=%v", err)
+	}
+
+	// A stale socket left behind after a crash is replaced on start.
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.Close()
+
+	u3 := newWebUI(na, dir)
+	if err := u3.start(); err != nil {
+		t.Fatalf("start over stale socket: %v", err)
+	}
+	if err := u3.stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A regular file at the socket path must not be removed.
+	reg := filepath.Join(dir, "regular")
+	if err := os.WriteFile(reg, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	u4 := newWebUI(&NoAds{uiAddr: "unix:" + reg, recent: newRecentLog(1)}, dir)
+	if err := u4.start(); err == nil {
+		u4.stop()
+		t.Fatal("expected error when socket path is a regular file")
+	}
+	if data, err := os.ReadFile(reg); err != nil || string(data) != "keep" {
+		t.Fatalf("regular file modified or removed: %q, err=%v", data, err)
+	}
+
+	// A socket that cannot be dialed due to permissions must not be removed.
+	if os.Geteuid() != 0 {
+		noPerm := filepath.Join(dir, "noperm.sock")
+		ln2, err := net.Listen("unix", noPerm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln2.Close()
+		if err := os.Chmod(noPerm, 0); err != nil {
+			t.Fatal(err)
+		}
+		u5 := newWebUI(&NoAds{uiAddr: "unix:" + noPerm, recent: newRecentLog(1)}, dir)
+		if err := u5.start(); err == nil {
+			u5.stop()
+			t.Fatal("expected error when dialing socket returns permission denied")
+		}
+		if _, err := os.Lstat(noPerm); err != nil {
+			t.Fatalf("unconnectable socket was removed: %v", err)
+		}
+	}
+}
+
 func TestSetupUI(t *testing.T) {
 	tests := []struct {
 		input     string
@@ -173,6 +271,10 @@ func TestSetupUI(t *testing.T) {
 	}{
 		{"noads {\n ui\n}", false, defaultUIAddr},
 		{"noads {\n ui 127.0.0.1:9999\n}", false, "127.0.0.1:9999"},
+		{"noads {\n ui unix:/run/noads/ui.sock\n}", false, "unix:/run/noads/ui.sock"},
+		{"noads {\n ui unix:///run/noads/ui.sock\n}", false, "unix:///run/noads/ui.sock"},
+		{"noads {\n ui unix:\n}", true, ""},
+		{"noads {\n ui unix://\n}", true, ""},
 		{"noads {\n ui nonsense\n}", true, ""},
 		{"noads {\n ui 127.0.0.1:1 extra\n}", true, ""},
 	}

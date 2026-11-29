@@ -3,7 +3,6 @@ package noads
 import (
 	"fmt"
 	"math"
-	"net"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -221,7 +220,7 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 			if c.NextArg() {
 				return c.ArgErr()
 			}
-			if _, _, err := net.SplitHostPort(addr); err != nil {
+			if _, _, err := parseUIAddr(addr); err != nil {
 				return c.Errf("invalid ui address %q: %v", addr, err)
 			}
 			na.uiAddr = addr
