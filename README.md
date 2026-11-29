@@ -284,7 +284,7 @@ sudo systemctl restart coredns  # or: sudo systemctl restart noads-container
 
 *(Note: Truncating rather than deleting the file ensures that `install.sh` and the container startup script will not re-generate a new random password).*
 
-Requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks, and changes sent from other websites are refused.
+Over TCP, requests must name the server by IP address, `localhost` or the machine's hostname, which stops DNS rebinding attacks (Unix domain sockets skip this check so a reverse proxy can forward its own `Host` header), and changes sent from other websites are refused.
 
 Example:
 

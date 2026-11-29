@@ -185,7 +185,8 @@ func TestUIStartStopUnix(t *testing.T) {
 			},
 		},
 	}
-	resp, err := client.Get("http://localhost/api/status")
+	// External Host headers (e.g. from a reverse proxy) are allowed over a Unix socket.
+	resp, err := client.Get("http://noads.example.com/api/status")
 	if err != nil {
 		t.Fatalf("GET over unix socket: %v", err)
 	}
