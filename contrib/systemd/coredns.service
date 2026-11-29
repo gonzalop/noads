@@ -30,6 +30,8 @@ RestartSec=5s
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+RuntimeDirectory=coredns
+RuntimeDirectoryMode=0750
 ReadWritePaths=/var/lib/coredns/noads
 ReadOnlyPaths=/etc/coredns
 
