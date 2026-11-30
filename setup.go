@@ -273,6 +273,18 @@ func parseNoAds(c *caddy.Controller) (*NoAds, string, time.Duration, error) {
 				return c.Errf("invalid block_mode %q: must be zero, nxdomain, or nodata", mode)
 			}
 			na.defBlockMode = mode
+		case "hosts_file", "hostsfile":
+			if !c.NextArg() {
+				return c.ArgErr()
+			}
+			p := filepath.Clean(c.Val())
+			if !filepath.IsAbs(p) {
+				return c.Errf("hosts_file must be an absolute path: %q", p)
+			}
+			if c.NextArg() {
+				return c.ArgErr()
+			}
+			na.hostsFile = p
 		default:
 			return c.Errf("unknown property '%s'", c.Val())
 		}

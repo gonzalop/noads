@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -392,5 +394,71 @@ func TestPTRCacheBoundsRetryAndConcurrency(t *testing.T) {
 	capped.mu.Unlock()
 	if n > maxPTRCache {
 		t.Errorf("cache size = %d, want <= %d", n, maxPTRCache)
+	}
+}
+
+func TestHostsFileAliases(t *testing.T) {
+	dir := t.TempDir()
+	hostsPath := filepath.Join(dir, "dhcp.hosts")
+	initial := "# comment\n10.1.1.5 gdesktop ser9 # inline comment\n192.168.100.42 Pixel-10.ng.home.arpa\n"
+	if err := os.WriteFile(hostsPath, []byte(initial), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	na := &NoAds{hostsFile: hostsPath}
+	na.FromDir(dir)
+
+	// 1. Resolves names and reverse clientIP lookups from hosts_file.
+	if got := na.resolveClientName("10.1.1.5"); got != "gdesktop" {
+		t.Errorf("resolveClientName(10.1.1.5) = %q, want gdesktop", got)
+	}
+	if got := na.resolveClientName("192.168.100.42"); got != "pixel-10.ng.home.arpa" {
+		t.Errorf("resolveClientName(192.168.100.42) = %q, want pixel-10.ng.home.arpa", got)
+	}
+	if got := na.clientIP("ser9"); got != "10.1.1.5" {
+		t.Errorf("clientIP(ser9) = %q, want 10.1.1.5", got)
+	}
+	if got := na.clientIP("PIXEL-10.NG.HOME.ARPA."); got != "192.168.100.42" {
+		t.Errorf("clientIP(PIXEL-10.NG.HOME.ARPA.) = %q, want 192.168.100.42", got)
+	}
+
+	// 2. Precedence: manual aliases > custom.hosts > hosts_file > ptrCache.
+	na.reg().ptrCache.set("192.168.100.42", "stale-ptr", time.Now().Add(time.Hour))
+	if got := na.resolveClientName("192.168.100.42"); got != "pixel-10.ng.home.arpa" {
+		t.Errorf("hosts_file should beat ptrCache: got %q", got)
+	}
+	na.reg().custom.Store(&customHosts{
+		ptrs: map[netip.Addr]string{netip.MustParseAddr("192.168.100.42"): "custom-pixel"},
+	})
+	if got := na.resolveClientName("192.168.100.42"); got != "custom-pixel" {
+		t.Errorf("custom.hosts should beat hosts_file: got %q", got)
+	}
+	al, _ := parseAliases([]string{"192.168.100.42 My Pixel"})
+	na.reg().aliases.Store(al)
+	if got := na.resolveClientName("192.168.100.42"); got != "My Pixel" {
+		t.Errorf("manual alias should beat all: got %q", got)
+	}
+	aliases := na.clientAliases()
+	if aliases["10.1.1.5"] != "gdesktop" || aliases["192.168.100.42"] != "My Pixel" {
+		t.Errorf("clientAliases() = %+v", aliases)
+	}
+
+	// 3. ReloadIfChanged picks up hosts_file updates without requiring blocklist changes.
+	updated := "10.1.1.5 gdesktop\n192.168.100.55 new-laptop.ng.home.arpa\n"
+	if err := os.WriteFile(hostsPath, []byte(updated), 0644); err != nil {
+		t.Fatal(err)
+	}
+	na.ReloadIfChanged(dir)
+	if got := na.resolveClientName("192.168.100.55"); got != "new-laptop.ng.home.arpa" {
+		t.Errorf("after reload, resolveClientName(192.168.100.55) = %q", got)
+	}
+
+	// 4. Removing hosts_file clears hosts_file aliases cleanly.
+	if err := os.Remove(hostsPath); err != nil {
+		t.Fatal(err)
+	}
+	na.ReloadIfChanged(dir)
+	if got := na.clientIP("new-laptop.ng.home.arpa"); got != "new-laptop.ng.home.arpa" {
+		t.Errorf("after removal, clientIP still resolved to %q", got)
 	}
 }

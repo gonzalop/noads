@@ -194,6 +194,7 @@ In your `Corefile`, configure the plugin as follows:
         safesearch
         rebind_protect [off]
         block_mode <zero|nxdomain|nodata>
+        hosts_file </path/to/hosts>
     }
     # other plugins
 }
@@ -208,6 +209,7 @@ In your `Corefile`, configure the plugin as follows:
 -   `safesearch` enables strict SafeSearch and YouTube Restricted Mode enforcement for major search engines and YouTube (default: off). Can also be toggled in the Web UI.
 -   `rebind_protect [off]` controls DNS rebinding protection against RFC 1918 / RFC 4193 private IP addresses from untrusted upstreams. On by default; specify `rebind_protect off` (or toggle in the Web UI) to disable.
 -   `block_mode <zero|nxdomain|nodata>` configures the response returned for blocked domains (default `zero`: `0.0.0.0` for A, `::` for AAAA). `nxdomain` returns standard `NXDOMAIN` (domain not found), while `nodata` returns `NOERROR` with an empty answer. Can also be changed in the Web UI.
+-   `hosts_file </path/to/hosts>` is an optional absolute path to a `/etc/hosts`-format file used for client name resolution (and client-name filtering in the query log). Checked for changes on every `reload` tick without reloading blocklists. Precedence: manual `client_aliases` > `custom.hosts` > `hosts_file` > PTR reverse DNS.
 
 ### Query log
 

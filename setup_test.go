@@ -81,6 +81,21 @@ func TestSetup(t *testing.T) {
 		{true, `noads {
 			querylog 7d 8d
 		}`},
+		{false, `noads {
+			hosts_file /var/lib/coredns/dhcp/hosts
+		}`},
+		{false, `noads {
+			hostsfile /etc/hosts
+		}`},
+		{true, `noads {
+			hosts_file
+		}`},
+		{true, `noads {
+			hosts_file relative/hosts
+		}`},
+		{true, `noads {
+			hosts_file /etc/hosts /etc/extra
+		}`},
 	}
 
 	for _, tt := range tests {
