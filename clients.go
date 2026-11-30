@@ -1,12 +1,16 @@
 package noads
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -292,9 +296,91 @@ func (c *ptrCache) snapshot(now time.Time) map[string]string {
 	return out
 }
 
+// hostsFileAliases holds client IP <-> hostname mappings loaded from an
+// external /etc/hosts-format file (configured via hosts_file).
+type hostsFileAliases struct {
+	byIP   map[string]string // normalized IP -> first hostname
+	byName map[string]string // lower hostname -> first normalized IP
+}
+
+func parseHostsFileAliases(r io.Reader) (*hostsFileAliases, error) {
+	ha := &hostsFileAliases{
+		byIP:   make(map[string]string),
+		byName: make(map[string]string),
+	}
+	s := bufio.NewScanner(r)
+	for s.Scan() {
+		line := s.Text()
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		ip, err := netip.ParseAddr(fields[0])
+		if err != nil || ip.Zone() != "" {
+			continue
+		}
+		ipStr := ip.Unmap().String()
+		for _, raw := range fields[1:] {
+			name := strings.ToLower(strings.Trim(raw, "."))
+			if name == "" {
+				continue
+			}
+			if _, exists := ha.byIP[ipStr]; !exists {
+				ha.byIP[ipStr] = name
+			}
+			if _, exists := ha.byName[name]; !exists {
+				ha.byName[name] = ipStr
+			}
+		}
+	}
+	if err := s.Err(); err != nil {
+		return nil, err
+	}
+	return ha, nil
+}
+
+// reloadHostsFileLocked reloads na.hostsFile if its size or mtime changed.
+// Caller must hold na.reg().loadMu.
+func (na *NoAds) reloadHostsFileLocked() {
+	if na.hostsFile == "" {
+		return
+	}
+	r := na.reg()
+	fi, err := os.Stat(na.hostsFile)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			r.hostsAliases.Store(nil)
+			r.hostsStamp = ""
+			return
+		}
+		log.Warningf("stat hosts_file %s: %v", na.hostsFile, err)
+		return
+	}
+	stamp := fmt.Sprintf("%s:%d:%d", na.hostsFile, fi.Size(), fi.ModTime().UnixNano())
+	if stamp == r.hostsStamp {
+		return
+	}
+	f, err := os.Open(na.hostsFile)
+	if err != nil {
+		log.Warningf("open hosts_file %s: %v", na.hostsFile, err)
+		return
+	}
+	defer f.Close()
+	ha, err := parseHostsFileAliases(f)
+	if err != nil {
+		log.Warningf("parse hosts_file %s: %v", na.hostsFile, err)
+		return
+	}
+	r.hostsAliases.Store(ha)
+	r.hostsStamp = stamp
+}
+
 // resolveClientName returns the friendly name for an IP address, checking
-// manual aliases, custom hosts, and PTR reverse DNS. If unresolvable yet,
-// it triggers an asynchronous PTR lookup.
+// manual aliases, custom hosts, hosts_file, and PTR reverse DNS. If
+// unresolvable yet, it triggers an asynchronous PTR lookup.
 func (na *NoAds) resolveClientName(ipStr string) string {
 	if ipStr == "" {
 		return ""
@@ -311,18 +397,26 @@ func (na *NoAds) resolveClientName(ipStr string) string {
 			}
 		}
 	}
+	if ha := na.reg().hostsAliases.Load(); ha != nil {
+		if name := ha.byIP[ipStr]; name != "" {
+			return name
+		}
+	}
 	return na.reg().ptrCache.getOrLookup(ipStr, time.Now())
 }
 
 // clientAliases returns the map of client IP to alias name, or nil if none.
 func (na *NoAds) clientAliases() map[string]string {
 	res := make(map[string]string)
+	maps.Copy(res, na.reg().ptrCache.snapshot(time.Now()))
+	if ha := na.reg().hostsAliases.Load(); ha != nil {
+		maps.Copy(res, ha.byIP)
+	}
 	if ch := na.reg().custom.Load(); ch != nil {
 		for ip, host := range ch.ptrs {
 			res[ip.String()] = host
 		}
 	}
-	maps.Copy(res, na.reg().ptrCache.snapshot(time.Now()))
 	if al := na.reg().aliases.Load(); al != nil {
 		maps.Copy(res, al.names)
 	}
@@ -410,12 +504,15 @@ func (na *NoAds) clientIP(query string) string {
 	if query == "" {
 		return ""
 	}
-	al := na.reg().aliases.Load()
-	if al == nil {
-		return query
+	if al := na.reg().aliases.Load(); al != nil {
+		for ip, name := range al.names {
+			if strings.EqualFold(name, query) {
+				return ip
+			}
+		}
 	}
-	for ip, name := range al.names {
-		if strings.EqualFold(name, query) {
+	if ha := na.reg().hostsAliases.Load(); ha != nil {
+		if ip := ha.byName[strings.ToLower(strings.Trim(query, "."))]; ip != "" {
 			return ip
 		}
 	}

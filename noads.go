@@ -44,6 +44,7 @@ type NoAds struct {
 	defSafeSearch    bool
 	defRebindProtect *bool
 	defBlockMode     string
+	hostsFile        string // optional external hosts file for client name resolution
 }
 
 // reg returns the sources na uses.
@@ -276,6 +277,7 @@ func (na *NoAds) ReloadIfChanged(dir string) {
 	r := na.reg()
 	r.loadMu.Lock()
 	defer r.loadMu.Unlock()
+	na.reloadHostsFileLocked()
 	if dirStamp(dir) == r.stamp {
 		return
 	}
@@ -313,6 +315,7 @@ func (na *NoAds) FromDir(dir string) {
 	r := na.reg()
 	r.loadMu.Lock()
 	defer r.loadMu.Unlock()
+	na.reloadHostsFileLocked()
 	na.fromDir(dir)
 }
 

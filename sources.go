@@ -115,13 +115,15 @@ type sources struct {
 	downloaded *source
 	allow      *source
 
-	mu     sync.Mutex // serializes settings, list metadata, and directory file mutations
-	loadMu sync.Mutex // serializes loads from the directory
-	stamp  string     // dirStamp of the last load, guarded by loadMu
+	mu         sync.Mutex // serializes settings, list metadata, and directory file mutations
+	loadMu     sync.Mutex // serializes loads from the directory
+	stamp      string     // dirStamp of the last load, guarded by loadMu
+	hostsStamp string     // stat stamp of hosts_file, guarded by loadMu
 
 	loadedAt      atomic.Int64 // unix time of the last load
 	totalBlocked  atomic.Int64 // requests blocked across all sources
 	aliases       atomic.Pointer[clientAliases]
+	hostsAliases  atomic.Pointer[hostsFileAliases]
 	tempAllow     atomic.Pointer[map[string]time.Time]
 	safeSearch    atomic.Bool
 	rebindProtect atomic.Bool
