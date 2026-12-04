@@ -538,8 +538,22 @@ function ask({ title, text, input = null, ok, danger = false, action }) {
   if (input !== null) field.select(); else $("ask-cancel").focus(); // the safe choice for deletes
 }
 
+// Light-dismiss fallback for browsers without <dialog closedby="any"> (Safari).
+// Tests pointer coordinates on press+release so clicking dialog padding or
+// finishing a text-selection drag on the backdrop does not dismiss.
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, dlg) => {
+    const r = dlg.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
+    let pressedOutside = false;
+    dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, dlg); });
+    dlg.addEventListener("pointerup", (e) => { if (pressedOutside && outside(e, dlg)) dlg.close(); });
+  }
+}
+
 $("ask-cancel").addEventListener("click", () => $("ask-dialog").close());
-$("ask-dialog").addEventListener("click", (ev) => { if (ev.target === $("ask-dialog")) $("ask-dialog").close(); });
 
 // --- help (dialog) ---
 
@@ -552,7 +566,6 @@ function openHelp() {
 $("help-open")?.addEventListener("click", openHelp);
 $("login-help-open")?.addEventListener("click", openHelp);
 $("help-close")?.addEventListener("click", () => helpDialog?.close());
-helpDialog?.addEventListener("click", (ev) => { if (ev.target === helpDialog) helpDialog.close(); });
 
 // --- backup (dialog) ---
 
@@ -569,7 +582,6 @@ function openBackup() {
 
 $("backup-open")?.addEventListener("click", openBackup);
 $("backup-close")?.addEventListener("click", () => backupDialog?.close());
-backupDialog?.addEventListener("click", (ev) => { if (ev.target === backupDialog) backupDialog.close(); });
 
 $("backup-export")?.addEventListener("click", () => {
   window.location.href = "/api/backup";
@@ -674,8 +686,6 @@ function checkDomain(name, client = "") {
 
 $("check-open").addEventListener("click", openCheck);
 $("check-close").addEventListener("click", () => checkDialog.close());
-// Clicking the backdrop (outside the box) closes it too.
-checkDialog.addEventListener("click", (ev) => { if (ev.target === checkDialog) checkDialog.close(); });
 // "/" opens check, "?" opens help, unless the user is typing somewhere.
 document.addEventListener("keydown", (ev) => {
   if (authRequired && !authenticated) return;
@@ -1325,9 +1335,6 @@ $("bl-suggested").addEventListener("click", async () => {
 });
 
 $("suggested-close").addEventListener("click", () => suggestedDialog.close());
-suggestedDialog.addEventListener("click", (ev) => {
-  if (ev.target === suggestedDialog) suggestedDialog.close();
-});
 
 // --- recently blocked ---
 
@@ -1447,12 +1454,14 @@ function recentRow(e) {
   actCell.append(allowBtn);
 
   const btn = document.createElement("button");
+  btn.type = "button";
   btn.className = "icon-btn";
   btn.title = "Copy " + name;
   btn.setAttribute("aria-label", "Copy " + name);
   btn.innerHTML = copyIcon;
   btn.addEventListener("click", async () => {
-    if (await copyText(name)) {
+    const ok = await copyText(name);
+    if (ok) {
       btn.innerHTML = checkIcon;
     } else {
       // Leave the name selected so the user can copy it by hand.
@@ -1462,8 +1471,7 @@ function recentRow(e) {
       getSelection().addRange(range);
       btn.textContent = "Ctrl+C to copy";
     }
-    btn.classList.add("done");
-    setTimeout(() => { btn.innerHTML = copyIcon; btn.classList.remove("done"); }, 2000);
+    finishCopyFeedback(btn, ok);
   });
   cell("act").append(btn);
   return tr;
@@ -1610,6 +1618,25 @@ async function copyText(text) {
   try { ok = document.execCommand("copy"); } catch (e) { /* not supported */ }
   ta.remove();
   return ok;
+}
+
+const copyTimers = new WeakMap();
+let srStatusTimer = 0;
+
+function finishCopyFeedback(btn, ok) {
+  clearTimeout(copyTimers.get(btn));
+  btn.classList.add("done");
+  copyTimers.set(btn, setTimeout(() => {
+    btn.innerHTML = copyIcon;
+    btn.classList.remove("done");
+  }, 2000));
+  const status = $("sr-status");
+  if (status) {
+    clearTimeout(srStatusTimer);
+    status.textContent = "";
+    requestAnimationFrame(() => { status.textContent = ok ? "Copied" : "Copy failed"; });
+    srStatusTimer = setTimeout(() => { status.textContent = ""; }, 2000);
+  }
 }
 
 // --- queries ---
@@ -2176,14 +2203,15 @@ function logRow(e) {
   act.append(btnAction);
 
   const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
   copyBtn.className = "icon-btn";
   copyBtn.title = "Copy " + domainName;
   copyBtn.setAttribute("aria-label", "Copy " + domainName);
   copyBtn.innerHTML = copyIcon;
   copyBtn.addEventListener("click", async () => {
-    if (await copyText(domainName)) copyBtn.innerHTML = checkIcon;
-    copyBtn.classList.add("done");
-    setTimeout(() => { copyBtn.innerHTML = copyIcon; copyBtn.classList.remove("done"); }, 2000);
+    const ok = await copyText(domainName);
+    if (ok) copyBtn.innerHTML = checkIcon;
+    finishCopyFeedback(copyBtn, ok);
   });
   act.append(copyBtn);
   return tr;
