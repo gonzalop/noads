@@ -2,12 +2,12 @@ package noads
 
 import (
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 
 	"github.com/coredns/coredns/plugin"
-	"github.com/coredns/coredns/plugin/metrics"
 	"github.com/gonzalop/noads/internal/blocklists"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -91,12 +91,19 @@ func currentBuildDir() string {
 
 func registerMetrics() error {
 	metricsOnce.Do(func() {
-		m := metrics.New(metrics.ListenAddr)
-		m.MustRegister(blockedRequests)
-		m.MustRegister(refusedRequests)
-		m.MustRegister(reloadTimestamp)
-		m.MustRegister(queryLogDropped)
-		m.MustRegister(buildCollector{})
+		for _, c := range []prometheus.Collector{
+			blockedRequests,
+			refusedRequests,
+			reloadTimestamp,
+			queryLogDropped,
+			buildCollector{},
+		} {
+			if err := prometheus.DefaultRegisterer.Register(c); err != nil {
+				if _, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); !ok {
+					log.Fatalf("Cannot register metrics collector: %s", err)
+				}
+			}
+		}
 	})
 	return nil
 }
