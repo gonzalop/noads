@@ -14,20 +14,19 @@ import (
 
 // --- query stats and log ---
 
-// handleStats returns query counts over ?range= (1h, 24h, 7d or 30d,
-// default 24h) from the query log, with enabled false when it is off.
+// handleStats returns query counts over ?range= from the query log, with
+// enabled false when it is off. When range is omitted it defaults to 24h (or
+// the largest available range if keep is shorter); a standard range longer
+// than keep clamps to the largest available range.
 func (u *webUI) handleStats(w http.ResponseWriter, r *http.Request) {
 	rng := r.URL.Query().Get("range")
-	if rng == "" {
-		rng = "24h"
-	}
 	st, hasQLog, ok := u.na.queryLogStats(rng, time.Now())
 	if !hasQLog {
 		writeJSON(w, http.StatusOK, statsResponse{})
 		return
 	}
 	if !ok {
-		writeError(w, http.StatusBadRequest, "range must be 1h, 24h, 7d or 30d")
+		writeError(w, http.StatusBadRequest, "invalid range")
 		return
 	}
 	writeJSON(w, http.StatusOK, st)

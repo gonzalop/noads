@@ -548,9 +548,7 @@ try {
     <section>
       <div class="row" style="justify-content:space-between;margin-bottom:12px">
         <h2 style="margin:0">Queries</h2>
-        <div class="row" id="stats-range" role="group" aria-label="Time range">
-          <button data-range="1h" title="Last hour">1 h</button><button data-range="24h" title="Last 24 hours">24 h</button><button data-range="7d" title="Last 7 days">7 days</button><button data-range="30d" title="Last 30 days">30 days</button>
-        </div>
+        <div class="row" id="stats-range" role="group" aria-label="Time range" hidden></div>
       </div>
       <p id="log-state" class="msg warn" style="margin:0 0 12px" hidden></p>
       <p id="stats-off" class="small muted" hidden>The query log is off. Add <code>querylog</code> to the <code>noads</code> block of the Corefile to turn it on.</p>

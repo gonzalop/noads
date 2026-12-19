@@ -1022,6 +1022,55 @@ func TestBrowserQueries(t *testing.T) {
 	want(t, out, "check", "ads.example.com")
 }
 
+// Time-range buttons follow querylog keep, clamping stale stored ranges and
+// recovering if a previously saved custom keep range is no longer valid.
+func TestBrowserQueryRanges(t *testing.T) {
+	e := newBrowserEnv(t, nil)
+	e.na.qlog, _ = writeLog(t, time.Now().Add(-10*time.Minute), 3)
+
+	// keep = 14d: shows 1h, 24h, 7d, 14d; requesting 30d clamps to 14d;
+	// requesting an unknown custom range (10d) recovers via 400 fallback.
+	e.na.qlog.keep.Store(int64(14 * 24 * time.Hour))
+	out := e.run(`
+    out.labels14 = $$("#stats-range button").map((x) => x.textContent).join("|");
+    out.pressed14 = $$('#stats-range [aria-pressed="true"]').map((x) => x.dataset.range).join();
+    setRange("30d");
+    await sleep(300);
+    out.clamped = $$('#stats-range [aria-pressed="true"]').map((x) => x.dataset.range).join();
+    out.label14 = document.getElementById("st-chart").getAttribute("aria-label");
+    setRange("10d");
+    await sleep(300);
+    out.recovered = $$('#stats-range [aria-pressed="true"]').map((x) => x.dataset.range).join() + "|" + String(localStorage.getItem("noads-range"));
+`, "#queries", 4*time.Second)
+	want(t, out, "labels14", "1 h|24 h|7 days|14 days")
+	want(t, out, "pressed14", "24h")
+	want(t, out, "clamped", "14d")
+	want(t, out, "label14", "Queries per 4 h")
+	want(t, out, "recovered", "24h|null")
+
+	// keep = 5d: shows 1h, 24h, 5 days.
+	e.na.qlog.keep.Store(int64(5 * 24 * time.Hour))
+	out = e.run(`
+    out.labels5 = $$("#stats-range button").map((x) => x.textContent).join("|");
+    out.pressed5 = $$('#stats-range [aria-pressed="true"]').map((x) => x.dataset.range).join();
+    click('#stats-range [data-range="5d"]');
+    await sleep(300);
+    out.label5 = document.getElementById("st-chart").getAttribute("aria-label");
+`, "#queries", 4*time.Second)
+	want(t, out, "labels5", "1 h|24 h|5 days")
+	want(t, out, "pressed5", "24h")
+	want(t, out, "label5", "Queries per 2 h")
+
+	// keep = 1h: shows only 1 h and defaults to 1h.
+	e.na.qlog.keep.Store(int64(time.Hour))
+	out = e.run(`
+    out.labels1 = $$("#stats-range button").map((x) => x.textContent).join("|");
+    out.pressed1 = $$('#stats-range [aria-pressed="true"]').map((x) => x.dataset.range).join();
+`, "#queries", 4*time.Second)
+	want(t, out, "labels1", "1 h")
+	want(t, out, "pressed1", "1h")
+}
+
 // With the query log on, Recently blocked is hidden and Blocked live shows
 // new blocked queries at the top, a client's repeats grouped into one row.
 func TestBrowserBlockedLive(t *testing.T) {

@@ -1641,9 +1641,12 @@ function finishCopyFeedback(btn, ok) {
 
 // --- queries ---
 
-const RANGES = ["1h", "24h", "7d", "30d"];
-let statsRange = "24h";
-try { if (RANGES.includes(localStorage.getItem("noads-range"))) statsRange = localStorage.getItem("noads-range"); } catch (e) { /* storage unavailable */ }
+let statsRange = "";
+try {
+  const saved = localStorage.getItem("noads-range");
+  if (saved && /^\d+[hd]$/.test(saved)) statsRange = saved;
+} catch (e) { /* storage unavailable */ }
+let statsRangeKey = "";
 let statsData = null;
 let statsJSON = ""; // statsData as received, to skip redraws that change nothing
 let statsSeq = 0;
@@ -1652,8 +1655,18 @@ const fmt = (n) => n.toLocaleString();
 
 async function refreshStats() {
   const seq = ++statsSeq;
-  const { ok, data } = await api("GET", "/api/stats?range=" + statsRange);
-  if (seq !== statsSeq || !ok || !data) return; // a newer request, or keep what is shown
+  const path = statsRange ? "/api/stats?range=" + encodeURIComponent(statsRange) : "/api/stats";
+  let { ok, status, data } = await api("GET", path);
+  if (seq !== statsSeq) return;
+  if (!ok && status === 400 && statsRange) {
+    statsRange = "";
+    try { localStorage.removeItem("noads-range"); } catch (e) { /* storage unavailable */ }
+    ({ ok, data } = await api("GET", "/api/stats"));
+    if (seq !== statsSeq) return;
+  }
+  if (!ok || !data) return; // keep what is shown
+  if (data.range) statsRange = data.range;
+  renderRanges(data.enabled ? data.ranges : null, data.range || statsRange);
   // Redrawing would remove the tooltip being read, so only redraw changes.
   const json = JSON.stringify(data);
   if (json === statsJSON) return;
@@ -1667,11 +1680,6 @@ function setRange(r) {
   try { localStorage.setItem("noads-range", r); } catch (e) { /* storage unavailable */ }
   for (const b of document.querySelectorAll("#stats-range button")) b.setAttribute("aria-pressed", String(b.dataset.range === r));
   refreshStats();
-}
-
-for (const b of document.querySelectorAll("#stats-range button")) {
-  b.addEventListener("click", () => setRange(b.dataset.range));
-  b.setAttribute("aria-pressed", String(b.dataset.range === statsRange));
 }
 
 function renderLogSwitch(d) {
@@ -1763,13 +1771,45 @@ $("log-delete").addEventListener("click", () => {
   });
 });
 
-// rangeTitles says how often each range updates, as the server caches it,
-// so nobody waits for a 30-day chart to move every 5 seconds.
-function rangeTitles(refresh) {
-  for (const b of document.querySelectorAll("#stats-range button")) {
-    if (!b.dataset.label) b.dataset.label = b.title;
-    const s = refresh && refresh[b.dataset.range];
-    b.title = b.dataset.label + (s ? ". Updates every " + span(s) : "");
+function rangeLabel(s) {
+  if (s >= 48 * 3600 && s % 86400 === 0) return (s / 86400) + " days";
+  return Math.round(s / 3600) + " h";
+}
+
+// rangeTitle says how often each range updates, as the server caches it,
+// so nobody waits for a long chart to move every 5 seconds.
+function rangeTitle(r) {
+  const base = r.span === 3600
+    ? "Last hour"
+    : r.span >= 48 * 3600 && r.span % 86400 === 0
+      ? "Last " + (r.span / 86400) + " days"
+      : "Last " + Math.round(r.span / 3600) + " hours";
+  return base + (r.refresh ? ". Updates every " + span(r.refresh) : "");
+}
+
+function renderRanges(ranges, active) {
+  const box = $("stats-range");
+  box.hidden = !ranges || !ranges.length;
+  if (!ranges || !ranges.length) {
+    statsRangeKey = "";
+    box.replaceChildren();
+    return;
+  }
+  const key = ranges.map((r) => `${r.name}:${r.span}:${r.refresh}`).join(",");
+  if (key !== statsRangeKey) {
+    statsRangeKey = key;
+    box.replaceChildren();
+    for (const r of ranges) {
+      const b = document.createElement("button");
+      b.dataset.range = r.name;
+      b.textContent = rangeLabel(r.span);
+      b.title = rangeTitle(r);
+      b.addEventListener("click", () => setRange(r.name));
+      box.append(b);
+    }
+  }
+  for (const b of box.querySelectorAll("button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.range === active));
   }
 }
 
@@ -1780,7 +1820,6 @@ function fmtMs(ms) {
 
 function renderStats() {
   const d = statsData;
-  rangeTitles(d.refresh);
   renderLogSwitch(d);
   renderLogSettings(d);
   $("stats-off").hidden = d.enabled;
@@ -1878,9 +1917,9 @@ function niceMax(v) {
   return 10 * p;
 }
 
-function bucketLabel(t, step) {
-  if (step >= 86400 / 2) return t.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + clock(t);
-  if (step >= 3600) return t.toLocaleDateString([], { weekday: "short", day: "numeric" }) + " " + clock(t);
+function bucketLabel(t, spanSec) {
+  if (spanSec > 7 * 86400) return t.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + clock(t);
+  if (spanSec > 86400) return t.toLocaleDateString([], { weekday: "short", day: "numeric" }) + " " + clock(t);
   return clock(t);
 }
 
@@ -1893,6 +1932,7 @@ function renderChart() {
   if (!W || !d || !d.enabled) return;
   const left = 44, bottom = 20, top = 6;
   const n = d.queries.length;
+  const spanSec = n * d.step;
   const plotW = W - left, plotH = H - bottom - top;
   const max = niceMax(Math.max(...d.queries));
   const slot = plotW / n;
@@ -1910,7 +1950,7 @@ function renderChart() {
   }
   for (const i of [0, Math.floor(n / 2), n - 1]) {
     const t = svgEl("text", { class: "axis", x: left + slot * (i + 0.5), y: H - 4, "text-anchor": i === 0 ? "start" : i === n - 1 ? "end" : "middle" });
-    t.textContent = bucketLabel(new Date(start + i * d.step * 1000), d.step);
+    t.textContent = bucketLabel(new Date(start + i * d.step * 1000), spanSec);
     svg.append(t);
   }
   const hover = svgEl("rect", { class: "hover", y: top, height: plotH, width: slot, visibility: "hidden" });
@@ -1936,7 +1976,7 @@ function renderChart() {
     hover.setAttribute("visibility", "visible");
     const from = new Date(start + i * d.step * 1000), to = new Date(from.getTime() + d.step * 1000);
     const q = d.queries[i], b = d.blocked[i];
-    tip.textContent = `${bucketLabel(from, d.step)}–${clock(to)} · ${fmt(q)} queries · ${fmt(b)} blocked` + (q ? ` (${(100 * b / q).toFixed(1)} %)` : "");
+    tip.textContent = `${bucketLabel(from, spanSec)}–${clock(to)} · ${fmt(q)} queries · ${fmt(b)} blocked` + (q ? ` (${(100 * b / q).toFixed(1)} %)` : "");
     tip.hidden = false;
     const x = left + slot * (i + 0.5);
     tip.style.left = Math.min(Math.max(0, x - tip.offsetWidth / 2), W - tip.offsetWidth) + "px";

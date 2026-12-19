@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -400,8 +401,74 @@ func TestUIStats(t *testing.T) {
 	if !st.Enabled || st.Total != 1 || len(st.TopClients) != 1 || st.TopClients[0].Note != "tablet" {
 		t.Errorf("stats %+v", st)
 	}
-	if st.Refresh["1h"] != 10 || st.Refresh["30d"] != 900 || len(st.Refresh) != len(statsRanges) {
-		t.Errorf("refresh %v, want each range's cache time", st.Refresh)
+	if st.Range != "1h" || len(st.Ranges) != 1 || st.Ranges[0] != (statsRangeInfo{Name: "1h", Span: 3600, Refresh: 10}) {
+		t.Errorf("ranges %q %+v, want only 1h", st.Range, st.Ranges)
+	}
+	// Longer standard ranges and omitted range clamp to keep (1h).
+	for _, url := range []string{"/api/stats", "/api/stats?range=30d"} {
+		var clamped statsResponse
+		w := do(h, "GET", url, "")
+		if w.Code != 200 {
+			t.Fatalf("%s: status %d", url, w.Code)
+		}
+		json.Unmarshal(w.Body.Bytes(), &clamped)
+		if clamped.Range != "1h" {
+			t.Errorf("%s: range %q, want 1h", url, clamped.Range)
+		}
+	}
+}
+
+func TestStatsRangesFor(t *testing.T) {
+	cases := []struct {
+		keep time.Duration
+		want []string
+	}{
+		{30 * time.Minute, []string{"1h"}},
+		{time.Hour, []string{"1h"}},
+		{90 * time.Minute, []string{"1h"}},
+		{6 * time.Hour, []string{"1h", "6h"}},
+		{24 * time.Hour, []string{"1h", "24h"}},
+		{25 * time.Hour, []string{"1h", "24h", "25h"}},
+		{36 * time.Hour, []string{"1h", "24h", "36h"}},
+		{48 * time.Hour, []string{"1h", "24h", "2d"}},
+		{5 * 24 * time.Hour, []string{"1h", "24h", "5d"}},
+		{7 * 24 * time.Hour, []string{"1h", "24h", "7d"}},
+		{10 * 24 * time.Hour, []string{"1h", "24h", "7d", "10d"}},
+		{14 * 24 * time.Hour, []string{"1h", "24h", "7d", "14d"}},
+		{30 * 24 * time.Hour, []string{"1h", "24h", "7d", "30d"}},
+		{90 * 24 * time.Hour, []string{"1h", "24h", "7d", "30d"}},
+	}
+	for _, tc := range cases {
+		got := statsRangesFor(tc.keep)
+		names := make([]string, len(got))
+		for i, r := range got {
+			names[i] = r.name
+			if r.step <= 0 || r.span%r.step != 0 {
+				t.Errorf("keep=%v range %s: span %v not divisible by step %v", tc.keep, r.name, r.span, r.step)
+			}
+		}
+		if !slices.Equal(names, tc.want) {
+			t.Errorf("keep=%v: got %v, want %v", tc.keep, names, tc.want)
+		}
+	}
+
+	// Verify dynamic range bucket count, clamping, and cache invalidation on keep change.
+	l := newQueryLog(14 * 24 * time.Hour)
+	l.dir = t.TempDir()
+	now := time.Date(2026, 10, 29, 14, 20, 0, 0, time.UTC)
+	st, ok := l.stats("30d", now)
+	if !ok || st.Range != "14d" || len(st.Queries) != 84 || st.Step != 4*3600 {
+		t.Fatalf("14d clamp: ok=%v range=%q buckets=%d step=%d", ok, st.Range, len(st.Queries), st.Step)
+	}
+	if _, ok := l.stats("10d", now); ok {
+		t.Error("10d accepted when keep=14d")
+	}
+	// Changing keep via acquire invalidates the stats cache and updates ranges.
+	l.acquire(5 * 24 * time.Hour)
+	t.Cleanup(l.release)
+	st, ok = l.stats("7d", now)
+	if !ok || st.Range != "5d" || len(st.Ranges) != 3 || st.Ranges[2].Name != "5d" || len(st.Queries) != 60 || st.Step != 2*3600 {
+		t.Fatalf("5d after acquire: ok=%v range=%q ranges=%+v buckets=%d step=%d", ok, st.Range, st.Ranges, len(st.Queries), st.Step)
 	}
 }
 
@@ -566,6 +633,7 @@ func TestQueryLogStartRetriedOnAcquire(t *testing.T) {
 func TestQueryLogCorruptSummary(t *testing.T) {
 	h := time.Now().Truncate(time.Hour)
 	w := newWriter(t, h.Add(-time.Hour))
+	w.l.keep.Store(int64(24 * time.Hour))
 	w.l.cur.count(h.Add(-30*time.Minute), "a.example", "", false, "", 0, 0)
 	w.l.saveCur()
 	os.WriteFile(w.l.sumPath(h), []byte(`{"minutes": [[`), 0o644)

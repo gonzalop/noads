@@ -162,7 +162,12 @@ func sharedQueryLog(dir string) *queryLog {
 func (l *queryLog) acquire(keep time.Duration) {
 	l.life.Lock()
 	defer l.life.Unlock()
-	l.keep.Store(int64(keep))
+	if time.Duration(l.keep.Swap(int64(keep))) != keep {
+		l.statsMu.Lock()
+		clear(l.cache)
+		l.statsGen++
+		l.statsMu.Unlock()
+	}
 	l.refs++
 	l.start()
 }
@@ -272,10 +277,6 @@ func (na *NoAds) queryLogStats(rng string, now time.Time) (statsResponse, bool, 
 	for i := range st.TopClients {
 		st.TopClients[i].Note = notes[st.TopClients[i].Name]
 		st.TopClients[i].Alias = na.resolveClientName(st.TopClients[i].Name)
-	}
-	st.Refresh = make(map[string]int64, len(statsRanges))
-	for name, r := range statsRanges {
-		st.Refresh[name] = int64(r.ttl / time.Second)
 	}
 	st.Exclude = []string{}
 	if sc := na.qlog.exclude.Load(); sc != nil {
@@ -852,17 +853,126 @@ func (l *queryLog) cleanup(now time.Time) {
 // --- stats ---
 
 type statsRange struct {
+	name            string
 	span, step, ttl time.Duration
 }
 
-var statsRanges = map[string]statsRange{
-	"1h":  {time.Hour, time.Minute, 10 * time.Second},
-	"24h": {24 * time.Hour, 15 * time.Minute, 30 * time.Second},
+// statsRangeInfo describes one stats range offered to the UI.
+type statsRangeInfo struct {
+	Name    string `json:"name"`
+	Span    int64  `json:"span"`    // seconds
+	Refresh int64  `json:"refresh"` // cache time in seconds
+}
+
+var baseStatsRanges = []statsRange{
+	{name: "1h", span: time.Hour, step: time.Minute, ttl: 10 * time.Second},
+	{name: "24h", span: 24 * time.Hour, step: 15 * time.Minute, ttl: 30 * time.Second},
 	// Rebuilding the long ranges reads up to 720 summaries (about a second
 	// and 20 MB of garbage on a small board), and their bars are hours
 	// wide, so they are kept longer.
-	"7d":  {7 * 24 * time.Hour, 2 * time.Hour, 5 * time.Minute},
-	"30d": {30 * 24 * time.Hour, 12 * time.Hour, 15 * time.Minute},
+	{name: "7d", span: 7 * 24 * time.Hour, step: 2 * time.Hour, ttl: 5 * time.Minute},
+	{name: "30d", span: 30 * 24 * time.Hour, step: 12 * time.Hour, ttl: 15 * time.Minute},
+}
+
+var statsSteps = []time.Duration{
+	time.Minute,
+	2 * time.Minute,
+	5 * time.Minute,
+	10 * time.Minute,
+	15 * time.Minute,
+	30 * time.Minute,
+	time.Hour,
+	2 * time.Hour,
+	3 * time.Hour,
+	4 * time.Hour,
+	6 * time.Hour,
+	8 * time.Hour,
+	12 * time.Hour,
+}
+
+const maxStatsBars = 100
+
+// statsRangesFor returns the ranges available for keep, always starting with
+// 1h and capped at 30d. When keep is below 30d and does not match the last
+// standard stop, keep truncated to whole hours is added as the final range.
+func statsRangesFor(keep time.Duration) []statsRange {
+	capSpan := keep.Truncate(time.Hour)
+	out := make([]statsRange, 0, len(baseStatsRanges))
+	out = append(out, baseStatsRanges[0])
+	for _, r := range baseStatsRanges[1:] {
+		if r.span <= capSpan {
+			out = append(out, r)
+		}
+	}
+	maxSpan := baseStatsRanges[len(baseStatsRanges)-1].span
+	if last := out[len(out)-1]; capSpan > last.span && capSpan < maxSpan {
+		out = append(out, customStatsRange(capSpan))
+	}
+	return out
+}
+
+func customStatsRange(span time.Duration) statsRange {
+	name := fmt.Sprintf("%dh", span/time.Hour)
+	if span >= 48*time.Hour && span%(24*time.Hour) == 0 {
+		name = fmt.Sprintf("%dd", span/(24*time.Hour))
+	}
+	step := time.Hour
+	for _, s := range statsSteps {
+		if span%s == 0 {
+			step = s
+			if span/s <= maxStatsBars {
+				break
+			}
+		}
+	}
+	var ttl time.Duration
+	switch {
+	case span <= 24*time.Hour:
+		ttl = 30 * time.Second
+	case span <= 7*24*time.Hour:
+		ttl = 5 * time.Minute
+	case span <= 14*24*time.Hour:
+		ttl = 10 * time.Minute
+	default:
+		ttl = 15 * time.Minute
+	}
+	return statsRange{name: name, span: span, step: step, ttl: ttl}
+}
+
+func resolveStatsRange(rng string, keep time.Duration) (statsRange, []statsRange, bool) {
+	ranges := statsRangesFor(keep)
+	if rng == "" {
+		for _, r := range ranges {
+			if r.name == "24h" {
+				return r, ranges, true
+			}
+		}
+		return ranges[len(ranges)-1], ranges, true
+	}
+	for _, r := range ranges {
+		if r.name == rng {
+			return r, ranges, true
+		}
+	}
+	// A standard range longer than keep clamps to the largest available range.
+	for _, r := range baseStatsRanges {
+		if r.name == rng {
+			return ranges[len(ranges)-1], ranges, true
+		}
+	}
+	return statsRange{}, ranges, false
+}
+
+func statsRangeInfos(ranges []statsRange) []statsRangeInfo {
+	out := make([]statsRangeInfo, len(ranges))
+	for i, r := range ranges {
+		out[i] = statsRangeInfo{
+			Name:    r.name,
+			Span:    int64(r.span / time.Second),
+			Refresh: int64(r.ttl / time.Second),
+		}
+	}
+	return out
 }
 
 type statsResponse struct {
@@ -893,9 +1003,11 @@ type statsResponse struct {
 	Exclude []string `json:"exclude"`
 	// Aliases are the client aliases, as lines of IP and alias name.
 	Aliases []string `json:"aliases,omitempty"`
-	// Refresh is how often each range's numbers change, in seconds: how
-	// long its answer is cached.
-	Refresh map[string]int64 `json:"refresh"`
+	// Range is the range served (may differ from the requested one when a
+	// longer standard range is clamped to keep).
+	Range string `json:"range,omitempty"`
+	// Ranges lists the available ranges for keep, in ascending order.
+	Ranges []statsRangeInfo `json:"ranges,omitempty"`
 }
 
 func (r statsResponse) clone() statsResponse {
@@ -908,22 +1020,26 @@ func (r statsResponse) clone() statsResponse {
 	r.Sources = slices.Clone(r.Sources)
 	r.Exclude = slices.Clone(r.Exclude)
 	r.Aliases = slices.Clone(r.Aliases)
-	r.Refresh = maps.Clone(r.Refresh)
+	r.Ranges = slices.Clone(r.Ranges)
 	return r
 }
 
-// stats sums the hours of range rng ("1h", "24h", "7d" or "30d") up to now.
-// Buckets are aligned to the local clock. The top lists count whole hours,
-// so the first one in the range may add some queries from before it.
+// stats sums the hours of range rng up to now. Standard ranges longer than
+// keep clamp to the largest available range; an empty rng picks 24h or the
+// largest available range. Buckets are aligned to the local clock. The top
+// lists count whole hours, so the first one in the range may add some queries
+// from before it.
 func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
-	r, ok := statsRanges[rng]
+	keep := time.Duration(l.keep.Load())
+	r, ranges, ok := resolveStatsRange(rng, keep)
 	if !ok {
 		return statsResponse{}, false
 	}
+	keepSec := int64(keep / time.Second)
 	cached := func() (statsResponse, int, bool) {
 		l.statsMu.Lock()
 		defer l.statsMu.Unlock()
-		if c, ok := l.cache[rng]; ok && now.Sub(c.at) < r.ttl && !now.Before(c.at) {
+		if c, ok := l.cache[r.name]; ok && c.resp.Keep == keepSec && now.Sub(c.at) < r.ttl && !now.Before(c.at) {
 			out := c.resp.clone()
 			out.Dropped = l.dropped.Load()
 			return out, l.statsGen, true
@@ -952,7 +1068,9 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 		Step:    int64(r.step / time.Second),
 		Queries: make([]int64, n),
 		Blocked: make([]int64, n),
-		Keep:    l.keep.Load() / int64(time.Second),
+		Keep:    keepSec,
+		Range:   r.name,
+		Ranges:  statsRangeInfos(ranges),
 	}
 	acc := newHourSum(time.Time{})
 	var totalDurMs float64
@@ -1012,8 +1130,8 @@ func (l *queryLog) stats(rng string, now time.Time) (statsResponse, bool) {
 	}
 	resp.Dropped = l.dropped.Load()
 	l.statsMu.Lock()
-	if l.statsGen == gen {
-		l.cache[rng] = cachedStats{at: now, resp: resp}
+	if l.statsGen == gen && time.Duration(l.keep.Load()) == keep {
+		l.cache[r.name] = cachedStats{at: now, resp: resp}
 	}
 	l.statsMu.Unlock()
 	return resp.clone(), true
