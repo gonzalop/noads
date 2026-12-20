@@ -154,26 +154,24 @@ func build(ctx context.Context, stdout io.Writer, st *blocklists.BuildStatus, ou
 		st.Entries += n
 	}
 
-	// Fetch and parse lists. A list that fails to download falls back to
-	// its cached copy; without one the build fails, so a missing list
-	// never replaces a good blocklist.
+	// Fetch and parse lists. A list that fails to download or parse falls back
+	// to its cached copy; without one the build fails, so a missing or broken
+	// list never replaces a good blocklist.
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return fmt.Errorf("creating cache dir: %w", err)
 	}
 	for _, l := range lists {
 		res := blocklists.ListResult{URL: l.URL, Name: l.Name, Status: "ok"}
 		fmt.Fprintf(stdout, "Fetching %s...\n", l.URL)
-		data, notModified, err := fetchWithCache(ctx, stdout, l.URL, cacheDir)
-		if notModified {
-			res.Status = "not_modified"
-		}
+		cp := cachePath(l.URL, cacheDir)
+		fetched, err := fetchWithCache(ctx, stdout, l.URL, cacheDir)
 		if err != nil {
 			if ctx.Err() != nil {
 				res.Status, res.Error = "error", err.Error()
 				st.Lists = append(st.Lists, res)
 				return err
 			}
-			cached, cerr := os.Open(cachePath(l.URL, cacheDir))
+			cached, cerr := os.Open(cp)
 			if cerr != nil {
 				res.Status, res.Error = "error", err.Error()
 				st.Lists = append(st.Lists, res)
@@ -181,20 +179,47 @@ func build(ctx context.Context, stdout io.Writer, st *blocklists.BuildStatus, ou
 			}
 			fmt.Fprintf(stdout, "  Download failed (%v), using the cached copy\n", err)
 			res.Status, res.Error = "stale", err.Error()
-			data = cached
+			fetched = &stagedFetch{rc: cached, cachePath: cp}
+		} else if fetched.notModified {
+			res.Status = "not_modified"
 		}
-		if fi, err := os.Stat(cachePath(l.URL, cacheDir)); err == nil {
-			res.Changed = fi.ModTime().UTC()
+
+		fromCache := fetched.tmpPath == ""
+		n, perr := parseHosts(stdout, builder, fetched.rc)
+		fetched.rc.Close()
+		if perr != nil && !fromCache {
+			// A fresh download did not parse; discard the staged copy so the
+			// previous cache and its validators stay intact, and fall back to
+			// the cached copy when nothing from the bad download was added.
+			fetched.discard()
+			if n == 0 {
+				if cached, cerr := os.Open(cp); cerr == nil {
+					fmt.Fprintf(stdout, "  Downloaded list invalid (%v), using the cached copy\n", perr)
+					res.Status, res.Error = "stale", perr.Error()
+					fromCache = true
+					fetched = &stagedFetch{rc: cached, cachePath: cp}
+					n, perr = parseHosts(stdout, builder, fetched.rc)
+					fetched.rc.Close()
+				}
+			}
 		}
-		n, err := parseHosts(stdout, builder, data)
-		data.Close()
-		if err != nil {
-			// Drop the copy that does not parse, or its ETag would get a
+		if perr != nil {
+			// Drop an unparseable cached copy, or its ETag would get a
 			// "not modified" and the same failure on every later run.
-			dropCache(l.URL, cacheDir)
+			if fromCache {
+				dropCache(l.URL, cacheDir)
+			}
+			res.Status, res.Error = "error", perr.Error()
+			st.Lists = append(st.Lists, res)
+			return fmt.Errorf("parsing %s: %w", l.URL, perr)
+		}
+		if err := fetched.commit(); err != nil {
 			res.Status, res.Error = "error", err.Error()
 			st.Lists = append(st.Lists, res)
-			return fmt.Errorf("parsing %s: %w", l.URL, err)
+			return fmt.Errorf("caching %s: %w", l.URL, err)
+		}
+		if fi, err := os.Stat(cp); err == nil {
+			res.Changed = fi.ModTime().UTC()
 		}
 		res.Entries = n
 		st.Lists = append(st.Lists, res)
@@ -258,22 +283,80 @@ func dropCache(url, cacheDir string) {
 	}
 }
 
-// fetchWithCache downloads url into the cache and opens it. notModified is
-// true when the server said the cached copy is current.
-func fetchWithCache(ctx context.Context, stdout io.Writer, url, cacheDir string) (rc io.ReadCloser, notModified bool, err error) {
-	cachePath := cachePath(url, cacheDir)
-	etagPath := cachePath + ".etag"
-	lastModPath := cachePath + ".lastmod"
+// stagedFetch is a list body opened for parsing. For a fresh 200 download,
+// the body is written to a temp file in the cache directory and only replaces
+// the cached copy and its validators once commit is called.
+type stagedFetch struct {
+	rc          io.ReadCloser
+	notModified bool
+	tmpPath     string
+	cachePath   string
+	etag        string
+	lastMod     string
+}
+
+func (s *stagedFetch) commit() error {
+	if s.tmpPath == "" {
+		return nil
+	}
+	cacheDir := filepath.Dir(s.cachePath)
+	etagPath := s.cachePath + ".etag"
+	lastModPath := s.cachePath + ".lastmod"
+
+	// Replace the cache atomically and on disk before saving the
+	// validators, so neither an interrupted write nor a crash can leave
+	// a stale or empty body paired with a current ETag or date.
+	os.Remove(etagPath)
+	os.Remove(lastModPath)
+	atomicfile.SyncDir(cacheDir)
+	oldSum, oldTime, hadOld := fileSum(s.cachePath)
+	if err := os.Rename(s.tmpPath, s.cachePath); err != nil {
+		s.discard()
+		return err
+	}
+	s.tmpPath = ""
+	atomicfile.SyncDir(cacheDir)
+	// The cache's modification time says when the list last changed, so a
+	// download with the same content keeps the old time.
+	if hadOld {
+		if sum, _, ok := fileSum(s.cachePath); ok && sum == oldSum {
+			os.Chtimes(s.cachePath, time.Time{}, oldTime)
+		}
+	}
+	// Best effort: without them the list is just downloaded again.
+	if s.etag != "" {
+		atomicfile.Write(etagPath, bytes.NewBufferString(s.etag), 0o644)
+	}
+	if s.lastMod != "" {
+		atomicfile.Write(lastModPath, bytes.NewBufferString(s.lastMod), 0o644)
+	}
+	return nil
+}
+
+func (s *stagedFetch) discard() {
+	if s.tmpPath != "" {
+		os.Remove(s.tmpPath)
+		s.tmpPath = ""
+	}
+}
+
+// fetchWithCache downloads url into a staged file in cacheDir (leaving any
+// existing cached copy intact until commit is called) or opens the cached
+// copy on 304 Not Modified.
+func fetchWithCache(ctx context.Context, stdout io.Writer, url, cacheDir string) (*stagedFetch, error) {
+	cp := cachePath(url, cacheDir)
+	etagPath := cp + ".etag"
+	lastModPath := cp + ".lastmod"
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	// Only trust the validators if the cached body they describe exists.
 	// Both are sent when known; servers use the ETag and ignore the date
 	// when they get both (RFC 9110, 13.2.2), so the date only helps with
 	// servers that send no ETag.
-	if _, err := os.Stat(cachePath); err == nil {
+	if _, err := os.Stat(cp); err == nil {
 		if etag, _ := os.ReadFile(etagPath); len(etag) > 0 {
 			req.Header.Set("If-None-Match", string(etag))
 		}
@@ -286,45 +369,60 @@ func fetchWithCache(ctx context.Context, stdout io.Writer, url, cacheDir string)
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotModified {
 		fmt.Fprintln(stdout, "  (not modified, using cache)")
-		f, err := os.Open(cachePath)
-		return f, err == nil, err
+		f, err := os.Open(cp)
+		if err != nil {
+			return nil, err
+		}
+		return &stagedFetch{rc: f, notModified: true, cachePath: cp}, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, false, fmt.Errorf("unexpected status: %s", resp.Status)
+		return nil, fmt.Errorf("unexpected status: %s", resp.Status)
 	}
 
-	// Replace the cache atomically and on disk before saving the
-	// validators, so neither an interrupted download nor a crash can leave
-	// a stale or empty body paired with a current ETag or date.
-	os.Remove(etagPath)
-	os.Remove(lastModPath)
-	atomicfile.SyncDir(cacheDir)
-	oldSum, oldTime, hadOld := fileSum(cachePath)
-	if err := atomicfile.Write(cachePath, readerTo{resp.Body}, 0o644); err != nil {
-		return nil, false, err
+	tmp, err := os.CreateTemp(cacheDir, "."+filepath.Base(cp)+"-*")
+	if err != nil {
+		return nil, err
 	}
-	// The cache's modification time says when the list last changed, so a
-	// download with the same content keeps the old time.
-	if sum, _, ok := fileSum(cachePath); hadOld && ok && sum == oldSum {
-		os.Chtimes(cachePath, time.Time{}, oldTime)
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		tmp.Close()
+		os.Remove(tmpPath)
 	}
-	// Best effort: without them the list is just downloaded again.
-	if etag := resp.Header.Get("ETag"); etag != "" {
-		atomicfile.Write(etagPath, bytes.NewBufferString(etag), 0o644)
+	if _, err := (readerTo{resp.Body}).WriteTo(tmp); err != nil {
+		cleanup()
+		return nil, err
 	}
+	if err := tmp.Chmod(0o644); err != nil {
+		cleanup()
+		return nil, err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return nil, err
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		cleanup()
+		return nil, err
+	}
+	var lastMod string
 	if lm := resp.Header.Get("Last-Modified"); lm != "" {
 		if _, err := http.ParseTime(lm); err == nil {
-			atomicfile.Write(lastModPath, bytes.NewBufferString(lm), 0o644) // kept verbatim, as servers expect it back
+			lastMod = lm // kept verbatim, as servers expect it back
 		}
 	}
-	f, err := os.Open(cachePath)
-	return f, false, err
+	return &stagedFetch{
+		rc:        tmp,
+		tmpPath:   tmpPath,
+		cachePath: cp,
+		etag:      resp.Header.Get("ETag"),
+		lastMod:   lastMod,
+	}, nil
 }
 
 // rejects prints the first few rejected domains of a list, then how many

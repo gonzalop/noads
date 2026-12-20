@@ -79,15 +79,18 @@ func TestFetchWithCache(t *testing.T) {
 
 	dir := t.TempDir()
 	for i := range 2 {
-		rc, notModified, err := fetchWithCache(context.Background(), io.Discard, srv.URL, dir)
+		f, err := fetchWithCache(context.Background(), io.Discard, srv.URL, dir)
 		if err != nil {
 			t.Fatalf("fetch %d: %v", i, err)
 		}
-		if notModified != (i == 1) {
-			t.Errorf("fetch %d: notModified = %v", i, notModified)
+		if f.notModified != (i == 1) {
+			t.Errorf("fetch %d: notModified = %v", i, f.notModified)
 		}
-		data, _ := io.ReadAll(rc)
-		rc.Close()
+		data, _ := io.ReadAll(f.rc)
+		f.rc.Close()
+		if err := f.commit(); err != nil {
+			t.Fatalf("commit %d: %v", i, err)
+		}
 		if string(data) != "ads.example.com\n" {
 			t.Fatalf("fetch %d: got %q", i, data)
 		}
@@ -102,7 +105,7 @@ func TestFetchWithCacheErrorStatus(t *testing.T) {
 		http.Error(w, "nope", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	if _, _, err := fetchWithCache(context.Background(), io.Discard, srv.URL, t.TempDir()); err == nil {
+	if _, err := fetchWithCache(context.Background(), io.Discard, srv.URL, t.TempDir()); err == nil {
 		t.Fatal("expected error for 500 response")
 	}
 }
@@ -155,7 +158,7 @@ func TestFetchWithCacheTimeout(t *testing.T) {
 	httpClient.Timeout = 100 * time.Millisecond
 	defer func() { httpClient.Timeout = old }()
 
-	if _, _, err := fetchWithCache(context.Background(), io.Discard, srv.URL, t.TempDir()); err == nil {
+	if _, err := fetchWithCache(context.Background(), io.Discard, srv.URL, t.TempDir()); err == nil {
 		t.Fatal("expected timeout error for stalled download")
 	}
 }
@@ -170,7 +173,7 @@ func TestFetchWithCacheSizeLimit(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, _, err := fetchWithCache(context.Background(), io.Discard, srv.URL, t.TempDir()); err == nil {
+	if _, err := fetchWithCache(context.Background(), io.Discard, srv.URL, t.TempDir()); err == nil {
 		t.Fatal("expected error for response exceeding maxListBytes")
 	}
 }
@@ -368,14 +371,17 @@ func TestFetchWithCacheLastModified(t *testing.T) {
 
 	dir := t.TempDir()
 	for i := range 2 {
-		rc, notModified, err := fetchWithCache(context.Background(), io.Discard, srv.URL, dir)
+		f, err := fetchWithCache(context.Background(), io.Discard, srv.URL, dir)
 		if err != nil {
 			t.Fatalf("fetch %d: %v", i, err)
 		}
-		data, _ := io.ReadAll(rc)
-		rc.Close()
-		if string(data) != "ads.example.com\n" || notModified != (i == 1) {
-			t.Fatalf("fetch %d: %q notModified=%v", i, data, notModified)
+		data, _ := io.ReadAll(f.rc)
+		f.rc.Close()
+		if err := f.commit(); err != nil {
+			t.Fatalf("commit %d: %v", i, err)
+		}
+		if string(data) != "ads.example.com\n" || f.notModified != (i == 1) {
+			t.Fatalf("fetch %d: %q notModified=%v", i, data, f.notModified)
 		}
 	}
 	if len(conditional) != 2 || conditional[0] != "" || conditional[1] != stamp {
@@ -395,11 +401,14 @@ func TestFetchWithCacheSendsBothValidators(t *testing.T) {
 
 	dir := t.TempDir()
 	for range 2 {
-		rc, _, err := fetchWithCache(context.Background(), io.Discard, srv.URL, dir)
+		f, err := fetchWithCache(context.Background(), io.Discard, srv.URL, dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		rc.Close()
+		f.rc.Close()
+		if err := f.commit(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if gotETag != `"v1"` || gotDate == "" {
 		t.Errorf("second request sent If-None-Match=%q If-Modified-Since=%q", gotETag, gotDate)
@@ -407,11 +416,12 @@ func TestFetchWithCacheSendsBothValidators(t *testing.T) {
 
 	// A junk date in the cache is not sent.
 	os.WriteFile(cachePath(srv.URL, dir)+".lastmod", []byte("yesterday"), 0644)
-	rc, _, err := fetchWithCache(context.Background(), io.Discard, srv.URL, dir)
+	f, err := fetchWithCache(context.Background(), io.Discard, srv.URL, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc.Close()
+	f.rc.Close()
+	f.discard()
 	if gotDate != "" {
 		t.Errorf("sent a junk If-Modified-Since: %q", gotDate)
 	}
@@ -457,7 +467,17 @@ func TestBuildDropsCacheThatDoesNotParse(t *testing.T) {
 // keeps its domains, instead of building it with none from that list.
 func TestBuildFailsOnListWithNoDomains(t *testing.T) {
 	body := "ads.example.com\n"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	etag := `"good"`
+	var lastIfNoneMatch string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lastIfNoneMatch = r.Header.Get("If-None-Match")
+		if etag != "" && lastIfNoneMatch == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if etag != "" {
+			w.Header().Set("ETag", etag)
+		}
 		io.WriteString(w, body)
 	}))
 	defer srv.Close()
@@ -473,16 +493,66 @@ func TestBuildFailsOnListWithNoDomains(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A 200 HTML page when a cached copy exists falls back to the cached copy
+	// as stale and leaves the cached body and ETag untouched.
 	body = "<!DOCTYPE html>\n<html>\n<body>Moved</body>\n</html>\n"
+	etag = `"bad"`
 	st = blocklists.BuildStatus{}
-	if err := build(context.Background(), io.Discard, &st, out, "", "", cache, urlLists(srv.URL)); err == nil {
-		t.Fatal("expected an error for a list with no valid domains")
+	if err := build(context.Background(), io.Discard, &st, out, "", "", cache, urlLists(srv.URL)); err != nil {
+		t.Fatalf("build with cached fallback failed: %v", err)
+	}
+	if r := st.Lists[0]; r.Status != "stale" || r.Entries != 1 || r.Error == "" {
+		t.Errorf("stale build = %+v", r)
+	}
+	// No staged temp files should be left behind in the cache dir.
+	entries, err := os.ReadDir(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			t.Errorf("leftover temp file in cache: %s", e.Name())
+		}
+	}
+
+	// Once the server recovers, the preserved ETag still validates.
+	body = "ads.example.com\n"
+	etag = `"good"`
+	st = blocklists.BuildStatus{}
+	if err := build(context.Background(), io.Discard, &st, out, "", "", cache, urlLists(srv.URL)); err != nil {
+		t.Fatalf("recovery build: %v", err)
+	}
+	if lastIfNoneMatch != `"good"` || st.Lists[0].Status != "not_modified" {
+		t.Errorf("recovery: If-None-Match=%q status=%+v", lastIfNoneMatch, st.Lists[0])
+	}
+
+	// Without a cached copy, an invalid list fails the build and leaves out untouched.
+	body = "<!DOCTYPE html>\n<html>\n<body>Moved</body>\n</html>\n"
+	etag = ""
+	st = blocklists.BuildStatus{}
+	if err := build(context.Background(), io.Discard, &st, out, "", "", filepath.Join(dir, "empty-cache"), urlLists(srv.URL)); err == nil {
+		t.Fatal("expected an error for a list with no valid domains and no cache")
 	}
 	if st.Lists[0].Status != "error" {
 		t.Errorf("status = %+v", st.Lists[0])
 	}
 	if after, _ := os.ReadFile(out); !bytes.Equal(before, after) {
 		t.Error("the output was replaced")
+	}
+
+	// A mid-file scanner error after valid lines fails the build (cannot roll
+	// back partial trie entries) but keeps the previous good cache intact.
+	body = "ads.example.com\n" + strings.Repeat("a", 70<<10) + "\n"
+	etag = `"broken"`
+	st = blocklists.BuildStatus{}
+	if err := build(context.Background(), io.Discard, &st, out, "", "", cache, urlLists(srv.URL)); err == nil {
+		t.Fatal("expected an error for mid-file scanner failure")
+	}
+	if st.Lists[0].Status != "error" {
+		t.Errorf("mid-file error status = %+v", st.Lists[0])
+	}
+	if _, err := os.Stat(cachePath(srv.URL, cache)); err != nil {
+		t.Errorf("previous good cache was dropped: %v", err)
 	}
 }
 
@@ -599,8 +669,9 @@ func TestFetchWithCacheBlocksPrivateAndRedirectSSRF(t *testing.T) {
 
 	// 1. Direct loopback and link-local/metadata addresses are blocked by blocklists.AllowAddr.
 	allowAddr = blocklists.AllowAddr
-	if rc, _, err := fetchWithCache(context.Background(), io.Discard, internal.URL, t.TempDir()); err == nil {
-		rc.Close()
+	if f, err := fetchWithCache(context.Background(), io.Discard, internal.URL, t.TempDir()); err == nil {
+		f.rc.Close()
+		f.discard()
 		t.Fatal("expected direct loopback fetch to be blocked")
 	}
 	for _, tc := range []struct {
@@ -632,15 +703,17 @@ func TestFetchWithCacheBlocksPrivateAndRedirectSSRF(t *testing.T) {
 		}
 		return blocklists.AllowAddr(a)
 	}
-	if rc, _, err := fetchWithCache(context.Background(), io.Discard, redirLoopback.URL, t.TempDir()); err == nil {
-		rc.Close()
+	if f, err := fetchWithCache(context.Background(), io.Discard, redirLoopback.URL, t.TempDir()); err == nil {
+		f.rc.Close()
+		f.discard()
 		t.Fatal("expected 302 redirect to loopback to be blocked")
 	}
 
 	// 3. 302 redirect to disallowed scheme is blocked by CheckRedirect.
 	allowAddr = func(netip.Addr) bool { return true }
-	if rc, _, err := fetchWithCache(context.Background(), io.Discard, redirFTP.URL, t.TempDir()); err == nil {
-		rc.Close()
+	if f, err := fetchWithCache(context.Background(), io.Discard, redirFTP.URL, t.TempDir()); err == nil {
+		f.rc.Close()
+		f.discard()
 		t.Fatal("expected 302 redirect to ftp:// to be blocked")
 	}
 }
@@ -712,9 +785,10 @@ func TestFetchWithCacheContextCancel(t *testing.T) {
 		<-started
 		cancel()
 	}()
-	rc, _, err := fetchWithCache(ctx, io.Discard, srv.URL, t.TempDir())
-	if rc != nil {
-		rc.Close()
+	f, err := fetchWithCache(ctx, io.Discard, srv.URL, t.TempDir())
+	if f != nil {
+		f.rc.Close()
+		f.discard()
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
