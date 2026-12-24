@@ -1,0 +1,84 @@
+NAME := noads
+GO   ?= go
+
+VERSION ?= $(shell git describe --tags --always --dirty --match=v* 2>/dev/null || \
+	cat .version 2>/dev/null || echo dev)
+COREDNS_VERSION ?= $(shell $(GO) list -m -f '{{.Version}}' github.com/coredns/coredns 2>/dev/null || \
+	awk '/github.com\/coredns\/coredns/ {print $$2; exit}' go.mod)
+COREDNS_PLUGIN_CFG ?= contrib/docker/plugin.cfg
+
+LINUX_ARCH ?= amd64 arm64 arm
+GOARM      ?= 7
+
+BUILD_DIR   := build
+RELEASE_DIR := release
+COREDNS_SRC := $(BUILD_DIR)/coredns-src
+
+BUILDER_LDFLAGS := -s -w -X main.version=$(VERSION)
+COREDNS_LDFLAGS := -s -w -X github.com/gonzalop/noads.Version=$(VERSION)
+
+SYSTEMD_UNITS := \
+	contrib/systemd/noads-builder.service \
+	contrib/systemd/noads-builder.timer \
+	contrib/systemd/noads-builder.path \
+	contrib/systemd/noads-container.service \
+	contrib/systemd/coredns.service
+
+.PHONY: all release build tar checksums version clean
+
+all:
+	@echo "Use 'make -f Makefile.release release' to build a release."
+
+release: build tar checksums
+
+build:
+	@$(GO) version
+	@echo "Cleaning old builds..."
+	@rm -rf $(BUILD_DIR) && mkdir -p $(BUILD_DIR)
+	@echo "Preparing CoreDNS $(COREDNS_VERSION) source with noads..."
+	git clone --depth 1 --branch $(COREDNS_VERSION) https://github.com/coredns/coredns.git "$(COREDNS_SRC)"
+	cd "$(COREDNS_SRC)" && \
+		$(GO) mod edit -replace github.com/gonzalop/noads="$(CURDIR)" && \
+		cp "$(CURDIR)/$(COREDNS_PLUGIN_CFG)" plugin.cfg && \
+		$(GO) generate coredns.go && \
+		$(GO) get github.com/gonzalop/noads
+	@set -e; for arch in $(LINUX_ARCH); do \
+		echo "Building linux/$$arch ($(VERSION))..."; \
+		outdir="$(CURDIR)/$(BUILD_DIR)/linux/$$arch/bin"; \
+		mkdir -p "$$outdir"; \
+		goarm=""; \
+		if [ "$$arch" = "arm" ]; then goarm="GOARM=$(GOARM)"; fi; \
+		env CGO_ENABLED=0 GOOS=linux GOARCH="$$arch" $$goarm \
+			$(GO) build -ldflags "$(BUILDER_LDFLAGS)" -o "$$outdir/noads-builder" ./cmd/builder; \
+		(cd "$(COREDNS_SRC)" && env CGO_ENABLED=0 GOOS=linux GOARCH="$$arch" $$goarm \
+			$(GO) build -ldflags "$(COREDNS_LDFLAGS)" -o "$$outdir/coredns"); \
+	done
+
+tar:
+	@echo "Cleaning old releases..."
+	@rm -rf $(RELEASE_DIR) && mkdir -p $(RELEASE_DIR)
+	@set -e; for arch in $(LINUX_ARCH); do \
+		pkg="$(NAME)-$(VERSION)-linux-$$arch"; \
+		stage="$(BUILD_DIR)/stage/$$pkg"; \
+		rm -rf "$$stage"; \
+		mkdir -p "$$stage/bin" "$$stage/systemd"; \
+		cp "$(BUILD_DIR)/linux/$$arch/bin/coredns" "$$stage/bin/coredns"; \
+		cp "$(BUILD_DIR)/linux/$$arch/bin/noads-builder" "$$stage/bin/noads-builder"; \
+		cp $(SYSTEMD_UNITS) "$$stage/systemd/"; \
+		cp contrib/Corefile.example "$$stage/"; \
+		cp contrib/docker/hosts "$$stage/hosts.example"; \
+		cp contrib/noads.env.example "$$stage/"; \
+		install -m 0755 contrib/install.sh "$$stage/install.sh"; \
+		tar -C "$(BUILD_DIR)/stage" -czf "$(RELEASE_DIR)/$$pkg.tar.gz" "$$pkg"; \
+		echo "Created $(RELEASE_DIR)/$$pkg.tar.gz"; \
+	done
+
+checksums:
+	@echo "Generating checksums..."
+	cd $(RELEASE_DIR) && sha256sum *.tar.gz > SHA256SUMS.txt
+
+version:
+	@echo "$(VERSION)"
+
+clean:
+	rm -rf $(RELEASE_DIR) $(BUILD_DIR)

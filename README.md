@@ -27,33 +27,32 @@
 
 ### Option 1: Container (Podman or Docker)
 
-Build and run the container (default web UI on `:8053`, DNS on `:53`):
+Run the prebuilt multi-arch image (`linux/amd64`, `linux/arm64`) from GHCR (default web UI on `:8053`, DNS on `:53`):
 
 ```bash
-make container
 podman run -d --name noads \
   -p 53:53/udp -p 53:53/tcp -p 8053:8053 \
   -v noads-data:/var/lib/coredns/noads \
   -v noads-cache:/var/cache/noads \
-  noads:latest
+  ghcr.io/gonzalop/noads:latest
 ```
 
-On first start, `noads` builds the default blocklists and prints a generated Web UI password to the container logs (`podman logs noads`). See [Running with Podman or Docker](#running-with-podman-or-docker) for systemd integration, hardening flags, and upstream configuration.
+To build the image locally instead, run `make container` and use `noads:latest`. On first start, `noads` builds the default blocklists and prints a generated Web UI password to the container logs (`podman logs noads`). See [Running with Podman or Docker](#running-with-podman-or-docker) for systemd integration, hardening flags, and upstream configuration.
 
 ### Option 2: Bare-metal Linux (systemd)
 
-Build (or download) a release tarball and run the installer:
+Download the tarball for your architecture (`linux-amd64`, `linux-arm64`, or `linux-arm`) and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/gonzalop/noads/releases), verify the checksum, and run the installer:
 
 ```bash
-make dist
-tar xzf dist/noads-*.tar.gz && cd noads-*/
+sha256sum -c --ignore-missing SHA256SUMS.txt
+tar xzf noads-*-linux-*.tar.gz && cd noads-*/
 ./install.sh --diff        # optional: preview changes
 sudo ./install.sh          # installs coredns, noads-builder, systemd units and default Corefile
 sudo systemctl start noads-builder.service
 sudo systemctl restart coredns.service
 ```
 
-Cross-compile a tarball for another architecture (e.g. Raspberry Pi) with `GOOS=linux GOARCH=arm64 make dist`.
+To build a tarball from source instead, run `make dist` (or `GOOS=linux GOARCH=arm64 make dist` to cross-compile).
 
 ### Port 53 conflicts (`systemd-resolved`)
 
@@ -405,7 +404,19 @@ make builder
 
 # Run benchmarks
 make benchmark
+
+# Build multi-arch Linux release tarballs and SHA256SUMS.txt into release/
+make -f Makefile.release release
 ```
+
+### Releases
+
+Pushing a version tag (`git tag v0.20.0 && git push origin v0.20.0`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which:
+
+1. Runs `make -f Makefile.release release` to build static `linux/amd64`, `linux/arm64`, and `linux/arm` (`GOARM=7`) tarballs plus `SHA256SUMS.txt`, and publishes them to a GitHub Release.
+2. Builds and pushes a multi-arch (`linux/amd64`, `linux/arm64`) container image to `ghcr.io/gonzalop/noads`.
+
+To build the same release artifacts locally without CI, run `make -f Makefile.release release` (override architectures with `LINUX_ARCH="amd64 arm64"`).
 
 ## Data Structure
 

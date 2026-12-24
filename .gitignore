@@ -15,7 +15,9 @@ coverage.txt
 
 .gograph/
 
+/build/
 /dist/
+/release/
 /cmd/builder/builder
 /coredns*
 /session
