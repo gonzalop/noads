@@ -18,7 +18,7 @@
 #     -v noads-data:/var/lib/coredns/noads -e NOADS_PASSWORD=secret noads:latest
 
 # Base images are pinned; bump them together with COREDNS_VERSION.
-FROM golang:1.27.3-alpine3.24 AS builder
+FROM golang:1.27.5-alpine3.24 AS builder
 
 RUN apk add --no-cache git make
 
