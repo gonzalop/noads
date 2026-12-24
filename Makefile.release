@@ -68,6 +68,7 @@ tar:
 		cp contrib/Corefile.example "$$stage/"; \
 		cp contrib/docker/hosts "$$stage/hosts.example"; \
 		cp contrib/noads.env.example "$$stage/"; \
+		cp LICENSE LICENSE-COREDNS "$$stage/"; \
 		install -m 0755 contrib/install.sh "$$stage/install.sh"; \
 		tar -C "$(BUILD_DIR)/stage" -czf "$(RELEASE_DIR)/$$pkg.tar.gz" "$$pkg"; \
 		echo "Created $(RELEASE_DIR)/$$pkg.tar.gz"; \

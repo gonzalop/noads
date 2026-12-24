@@ -155,6 +155,7 @@ dist: coredns ## Package release tarball into dist/
 	$Q cp contrib/Corefile.example $(DIST_PKG)/
 	$Q cp contrib/docker/hosts $(DIST_PKG)/hosts.example
 	$Q cp contrib/noads.env.example $(DIST_PKG)/
+	$Q cp LICENSE LICENSE-COREDNS $(DIST_PKG)/
 	$Q install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
 	$Q tar -C $(DIST) -czf $(DIST)/$(DIST_NAME).tar.gz $(DIST_NAME)
 	$Q rm -rf $(DIST_PKG)

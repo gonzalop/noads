@@ -53,4 +53,4 @@ Running on Ubuntu, Debian, or Fedora with `systemd-resolved` holding port 53? Se
 
 ## License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details. Prebuilt release tarballs and container images bundle CoreDNS, which is licensed under the Apache License 2.0 — see [LICENSE-COREDNS](LICENSE-COREDNS).

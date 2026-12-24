@@ -63,6 +63,7 @@ COPY --from=builder /build/noads-builder /usr/local/bin/noads-builder
 COPY contrib/docker/Corefile /etc/coredns/Corefile
 COPY contrib/docker/hosts /etc/coredns/hosts
 COPY contrib/docker/entrypoint.sh /entrypoint.sh
+COPY LICENSE LICENSE-COREDNS /usr/share/licenses/noads/
 
 RUN chmod +x /entrypoint.sh /usr/local/bin/coredns /usr/local/bin/noads-builder && \
     mkdir -p /var/lib/coredns/noads /var/cache/noads /run/noads && \
