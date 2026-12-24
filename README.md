@@ -23,6 +23,57 @@
 -   **Metrics**: Prometheus metrics for blocked requests and query log drop counts.
 -   **Weekly Rebuilds**: systemd units to rebuild the blocklist on a timer or on request.
 
+## Quick Start
+
+### Option 1: Container (Podman or Docker)
+
+Build and run the container (default web UI on `:8053`, DNS on `:53`):
+
+```bash
+make container
+podman run -d --name noads \
+  -p 53:53/udp -p 53:53/tcp -p 8053:8053 \
+  -v noads-data:/var/lib/coredns/noads \
+  -v noads-cache:/var/cache/noads \
+  noads:latest
+```
+
+On first start, `noads` builds the default blocklists and prints a generated Web UI password to the container logs (`podman logs noads`). See [Running with Podman or Docker](#running-with-podman-or-docker) for systemd integration, hardening flags, and upstream configuration.
+
+### Option 2: Bare-metal Linux (systemd)
+
+Build (or download) a release tarball and run the installer:
+
+```bash
+make dist
+tar xzf dist/noads-*.tar.gz && cd noads-*/
+./install.sh --diff        # optional: preview changes
+sudo ./install.sh          # installs coredns, noads-builder, systemd units and default Corefile
+sudo systemctl start noads-builder.service
+sudo systemctl restart coredns.service
+```
+
+Cross-compile a tarball for another architecture (e.g. Raspberry Pi) with `GOOS=linux GOARCH=arm64 make dist`.
+
+### Port 53 conflicts (`systemd-resolved`)
+
+On Ubuntu, Debian, and Fedora, `systemd-resolved` often binds port 53 (`127.0.0.53:53`), which prevents CoreDNS or the container from starting. If port 53 is already in use, disable the stub listener in `/etc/systemd/resolved.conf` (or a drop-in under `/etc/systemd/resolved.conf.d/`):
+
+```ini
+[Resolve]
+DNSStubListener=no
+```
+
+Then restart `systemd-resolved` (`sudo systemctl restart systemd-resolved`) and update `/etc/resolv.conf` if needed.
+
+### Uninstalling
+
+```bash
+sudo ./install.sh --uninstall
+```
+
+This stops and disables the `noads` systemd units and removes `/usr/local/bin/coredns`, `/usr/local/bin/noads-builder`, and the unit files, while keeping `/etc/coredns` and `/var/lib/coredns/noads` intact. Remove those directories manually if you no longer need your lists or configuration.
+
 ## How it works
 
 `noads` can load domains from:
@@ -77,10 +128,10 @@ Lines are read like a hosts file: a domain or `*.domain`, `0.0.0.0`/`127.0.0.1` 
 -   `last-build.json`: the result of the last build (see `-status`).
 -   `rebuild.request`: touching this file starts a rebuild through `noads-builder.path`, so anything running as `coredns` can request one without root (`touch /var/lib/coredns/noads/rebuild.request`). A request made while a build is running does not start another one.
 
-`make dist` packages the `coredns` binary, `noads-builder` binary, systemd units, a default `Corefile` and an install script into `dist/noads-builder-<version>.tar.gz`. On the target machine:
+`make dist` packages the `coredns` binary, `noads-builder` binary, systemd units, a default `Corefile` and an install script into `dist/noads-<version>-<os>-<arch>.tar.gz`. On the target machine:
 
 ```bash
-tar xzf noads-builder-*.tar.gz && cd noads-builder-*/
+tar xzf noads-*.tar.gz && cd noads-*/
 ./install.sh --diff                     # optional: show what would change
 sudo ./install.sh                       # installs coredns, builder, units and default Corefile
 sudo systemctl enable --now noads-builder.timer

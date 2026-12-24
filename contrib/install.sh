@@ -166,9 +166,38 @@ print_status() {
 	echo ""
 }
 
+check_port53() {
+	if command -v ss >/dev/null 2>&1; then
+		listeners=$(ss -H -tulnp 'sport = :53' 2>/dev/null || true)
+		if [ -n "$listeners" ]; then
+			# Ignore our own running coredns or container runtime listeners.
+			other=$(printf '%s\n' "$listeners" | grep -vE 'coredns|podman|conmon|docker-proxy|rootlessport' || true)
+			if [ -n "$other" ]; then
+				echo ""
+				echo "⚠  Port 53 appears to be in use by another process:"
+				printf '%s\n' "$other" | sed 's/^/   /'
+				echo "   If systemd-resolved is holding port 53, disable its stub listener"
+				echo "   (DNSStubListener=no in /etc/systemd/resolved.conf) before starting noads."
+				echo ""
+				return 0
+			fi
+		fi
+	fi
+	if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+		if [ -f /run/systemd/resolve/stub-resolv.conf ] && grep -q '127.0.0.53' /etc/resolv.conf 2>/dev/null; then
+			echo ""
+			echo "⚠  systemd-resolved appears to be active and may hold port 53."
+			echo "   If noads fails to bind port 53, set DNSStubListener=no in"
+			echo "   /etc/systemd/resolved.conf and restart systemd-resolved."
+			echo ""
+		fi
+	fi
+}
+
 # Parse command line options
 IS_DIFF=0
 IS_STATUS=0
+IS_UNINSTALL=0
 TARGET_MODE=""
 
 for arg in "$@"; do
@@ -178,6 +207,9 @@ for arg in "$@"; do
 			;;
 		--status)
 			IS_STATUS=1
+			;;
+		--uninstall)
+			IS_UNINSTALL=1
 			;;
 		--container|--mode=container)
 			TARGET_MODE="container"
@@ -189,11 +221,13 @@ for arg in "$@"; do
 			cat << 'EOF'
 Usage: ./install.sh [OPTIONS]
 
-Install, upgrade, or switch noads setup between bare-metal and container.
+Install, upgrade, switch, or uninstall noads (bare-metal or container).
 
 Options:
   --container        Install or switch to systemd+podman container setup
   --bare-metal       Install or switch to bare-metal setup (host coredns + builder)
+  --uninstall        Stop/disable services and remove binaries and systemd units
+                     (keeps /etc/coredns and /var/lib/coredns/noads intact)
   --diff             Show what would change without modifying the system
   --status           Show current system installation state and exit
   -h, --help         Show this help message
@@ -320,13 +354,44 @@ if [ "$IS_DIFF" -eq 1 ]; then
 	exit 0
 fi
 
-# Root check for installation
+# Root check for installation or uninstallation
 if [ "$(id -u)" -ne 0 ]; then
-	echo "Error: installation requires root privileges. Please run with sudo." >&2
+	echo "Error: this operation requires root privileges. Please run with sudo." >&2
 	exit 1
 fi
 
+if [ "$IS_UNINSTALL" -eq 1 ]; then
+	echo "Uninstalling noads..."
+	if command -v systemctl >/dev/null 2>&1; then
+		systemctl stop coredns.service noads-builder.service noads-builder.timer noads-builder.path noads-container.service 2>/dev/null || true
+		systemctl disable coredns.service noads-builder.timer noads-builder.path noads-container.service 2>/dev/null || true
+	fi
+	for unit in coredns.service noads-builder.service noads-builder.timer noads-builder.path noads-container.service; do
+		if [ -f "$UNITS/$unit" ]; then
+			rm -f "$UNITS/$unit"
+			echo "✓ Removed $UNITS/$unit"
+		fi
+	done
+	if command -v systemctl >/dev/null 2>&1; then
+		systemctl daemon-reload
+	fi
+	for bin_path in "$COREDNS_BIN" "$BIN"; do
+		if [ -f "$bin_path" ]; then
+			rm -f "$bin_path"
+			echo "✓ Removed $bin_path"
+		fi
+	done
+	echo ""
+	echo "Uninstall complete."
+	echo "Configuration and data directories were kept intact:"
+	[ -d /etc/coredns ] && echo "  - /etc/coredns"
+	[ -d "$STATE" ] && echo "  - $STATE"
+	echo "Remove them manually if you no longer need your lists or settings."
+	exit 0
+fi
+
 print_status
+check_port53
 
 # ==============================================================================
 # Container Setup
@@ -348,7 +413,6 @@ if [ "$TARGET_MODE" = "container" ]; then
 	install -d -m 0755 "$STATE" "$STATE/lists"
 	echo "✓ Ensured state directory $STATE and $STATE/lists exist"
 	generate_password_if_needed
-	install_readme_if_needed
 
 	# 2. Configuration file /etc/coredns/noads.env
 	install -d -m 0755 /etc/coredns

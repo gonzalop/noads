@@ -3,6 +3,8 @@
 	install-tools version clean
 
 GO       ?= go
+GOOS     ?= $(shell $(GO) env GOOS)
+GOARCH   ?= $(shell $(GO) env GOARCH)
 BINARY   := cmd/builder/builder
 CMD      := ./cmd/builder
 PKGS     := ./...
@@ -13,7 +15,8 @@ VERSION  ?= $(shell git describe --tags --always --dirty --match=v* 2>/dev/null 
 LDFLAGS  := -X main.version=$(VERSION)
 
 DIST     := dist
-DIST_PKG := $(DIST)/noads-builder-$(VERSION)
+DIST_NAME := noads-$(VERSION)-$(GOOS)-$(GOARCH)
+DIST_PKG := $(DIST)/$(DIST_NAME)
 BENCH    ?= .
 
 COREDNS_VERSION    ?= $(shell $(GO) list -m -f '{{.Version}}' github.com/coredns/coredns 2>/dev/null || awk '/github.com\/coredns\/coredns/ {print $$2; exit}' go.mod)
@@ -134,7 +137,7 @@ coredns: ## Build CoreDNS with noads
 	cp "$(CURDIR)/$(COREDNS_PLUGIN_CFG)" plugin.cfg && \
 	$(GO) generate coredns.go && \
 	$(GO) get github.com/gonzalop/noads && \
-	CGO_ENABLED=0 $(GO) build -ldflags="-s -w -X github.com/gonzalop/noads.Version=$(VERSION)" -o "$(CURDIR)/coredns" && \
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -ldflags="-s -w -X github.com/gonzalop/noads.Version=$(VERSION)" -o "$(CURDIR)/coredns" && \
 	echo "CoreDNS built at $(CURDIR)/coredns"
 
 container: ## Build container image
@@ -143,19 +146,19 @@ container: ## Build container image
 
 # Tarball with CoreDNS, builder binary, systemd units and install.sh.
 dist: coredns ## Package release tarball into dist/
-	@echo "Packaging $(DIST)/noads-builder-$(VERSION).tar.gz..."
+	@echo "Packaging $(DIST)/$(DIST_NAME).tar.gz..."
 	$Q rm -rf $(DIST)
 	$Q mkdir -p $(DIST_PKG)/bin $(DIST_PKG)/systemd
-	$(RUN) $(GO) build -ldflags "$(LDFLAGS)" -o $(DIST_PKG)/bin/noads-builder ./cmd/builder
+	$(RUN) env CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build -ldflags "-s -w $(LDFLAGS)" -o $(DIST_PKG)/bin/noads-builder ./cmd/builder
 	$Q cp ./coredns $(DIST_PKG)/bin/coredns
 	$Q cp contrib/systemd/noads-builder.service contrib/systemd/noads-builder.timer contrib/systemd/noads-builder.path contrib/systemd/noads-container.service contrib/systemd/coredns.service $(DIST_PKG)/systemd/
 	$Q cp contrib/Corefile.example $(DIST_PKG)/
 	$Q cp contrib/docker/hosts $(DIST_PKG)/hosts.example
 	$Q cp contrib/noads.env.example $(DIST_PKG)/
 	$Q install -m 0755 contrib/install.sh $(DIST_PKG)/install.sh
-	$Q tar -C $(DIST) -czf $(DIST)/noads-builder-$(VERSION).tar.gz noads-builder-$(VERSION)
+	$Q tar -C $(DIST) -czf $(DIST)/$(DIST_NAME).tar.gz $(DIST_NAME)
 	$Q rm -rf $(DIST_PKG)
-	@echo "Created $(DIST)/noads-builder-$(VERSION).tar.gz"
+	@echo "Created $(DIST)/$(DIST_NAME).tar.gz"
 
 install-tools: ## Install revive, staticcheck, and govulncheck
 	@echo "Installing tools..."
