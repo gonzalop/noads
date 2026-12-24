@@ -18,7 +18,7 @@
 #     -v noads-data:/var/lib/coredns/noads -e NOADS_PASSWORD=secret noads:latest
 
 # Base images are pinned; bump them together with COREDNS_VERSION.
-FROM golang:1.27.5-alpine3.24 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS builder
 
 RUN apk add --no-cache git make
 
@@ -33,12 +33,15 @@ RUN git clone --depth 1 --branch ${COREDNS_VERSION} https://github.com/coredns/c
 WORKDIR /src/noads
 COPY . .
 
+ARG TARGETOS
+ARG TARGETARCH
 ARG VERSION
 
 # Build noads-builder
 RUN cd /src/noads/cmd/builder && \
     VER="${VERSION:-$(cat /src/noads/.version 2>/dev/null || echo dev)}" && \
-    CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VER}" -o /build/noads-builder
+    CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
+      go build -ldflags="-s -w -X main.version=${VER}" -o /build/noads-builder
 
 # Configure CoreDNS with noads
 WORKDIR /build/coredns
@@ -47,7 +50,8 @@ RUN go mod edit -replace github.com/gonzalop/noads=/src/noads && \
     go generate coredns.go && \
     go get github.com/gonzalop/noads && \
     VER="${VERSION:-$(cat /src/noads/.version 2>/dev/null || echo dev)}" && \
-    CGO_ENABLED=0 go build -v -ldflags="-s -w -X github.com/gonzalop/noads.Version=${VER}" -o /build/coredns-bin
+    CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
+      go build -v -ldflags="-s -w -X github.com/gonzalop/noads.Version=${VER}" -o /build/coredns-bin
 
 # Runtime stage
 FROM alpine:3.24.3
