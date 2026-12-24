@@ -110,6 +110,30 @@ sudo systemctl restart coredns  # or: sudo systemctl restart noads-container
 
 Over TCP, requests must name the server by IP address, `localhost`, or the machine's hostname (preventing DNS rebinding attacks; Unix domain sockets skip this check for reverse proxies), and cross-site state changes are refused.
 
+### HTTPS with a Reverse Proxy (Caddy)
+
+To serve the Web UI over HTTPS, put it behind a reverse proxy such as [Caddy](https://caddyserver.com/) over either a Unix domain socket or loopback TCP.
+
+**Unix socket (recommended on the same host):** configure `ui unix:/run/coredns/noads.sock` in your `Corefile` (add the proxy user, e.g. `caddy`, to the `coredns` group so it can connect to the `0660` socket):
+
+```caddyfile
+dns.example.com {
+    reverse_proxy unix//run/coredns/noads.sock
+}
+```
+
+**Loopback TCP:** with the default `ui 127.0.0.1:8053`, set the upstream `Host` header to `localhost` so `noads`'s TCP DNS-rebinding check accepts requests for your custom domain:
+
+```caddyfile
+dns.example.com {
+    reverse_proxy 127.0.0.1:8053 {
+        header_up Host localhost
+    }
+}
+```
+
+In both cases, `noads` trusts `X-Forwarded-For` from loopback and Unix sockets for login rate limiting.
+
 ## Query Log
 
 With `querylog`, every query `noads` sees is written as a JSON line to a gzip file in `<dir>/querylog`, a new file each hour, named by the UTC time of its first query (`2026-10-29T14-05-12Z.jsonl.gz`):
