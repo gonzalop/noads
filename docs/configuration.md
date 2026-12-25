@@ -86,6 +86,10 @@ With `ui` set, CoreDNS serves an admin page at `http://<address>/`, with a Confi
 
 The UI reads and writes files in the blocklist directory, so it must be the one the builder uses (`/var/lib/coredns/noads` with the provided units), and `coredns` must be able to write to it. Combine it with `reload` so list edits and rebuilt lists are picked up.
 
+![Sources and downloaded blocklists](images/config-1.png)
+
+![Protection and query log settings](images/protection-query-log.png)
+
 ### Authentication
 
 Password authentication is optional. If configured, visiting the web UI presents a login prompt and protects all API endpoints using an `HttpOnly`, `SameSite=Lax` session cookie.
@@ -151,6 +155,8 @@ The log is designed for slow disks and small machines: answering a query only en
 Treat `<dir>/querylog` as private: `noads` creates it with mode `0750` and files with `0640`.
 
 From the web UI you can pause or disable logging, exclude specific clients/subnets, assign client aliases, or delete the entire history. These settings are saved in `sources.json` and survive restarts and Corefile reloads.
+
+![Live query log](images/querylog-logging.png)
 
 ## Metrics
 

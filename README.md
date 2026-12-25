@@ -2,6 +2,22 @@
 
 `noads` is a lightweight CoreDNS plugin that blocks ads, trackers, and malicious domains using a memory-efficient packed Trie with O(L) lookups. Blocked domains resolve to `0.0.0.0` / `::` (or configurable `NXDOMAIN` / `NODATA`) with a short default TTL (10s) so pausing or unblocking reaches clients within seconds.
 
+![Queries dashboard](docs/images/queries.png)
+
+<details>
+<summary>More Web UI screenshots</summary>
+
+**Sources & downloaded blocklists**
+![Sources and downloaded blocklists](docs/images/config-1.png)
+
+**Live query log & search**
+![Live query log](docs/images/querylog-logging.png)
+
+**Protection settings & query log options**
+![Protection and query log settings](docs/images/protection-query-log.png)
+
+</details>
+
 ## Features
 
 - **Fast & Lean**: Packed 8-byte-node Trie compiled to a binary file (`baddomains.bin`) for near-instant startup and minimal RAM.
