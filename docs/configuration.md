@@ -88,6 +88,8 @@ The UI reads and writes files in the blocklist directory, so it must be the one 
 
 ![Sources and downloaded blocklists](images/config-1.png)
 
+![Per-source scheduling](images/scheduler.png)
+
 ![Protection and query log settings](images/protection-query-log.png)
 
 ### Authentication

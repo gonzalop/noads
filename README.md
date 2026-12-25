@@ -10,6 +10,9 @@
 **Sources & downloaded blocklists**
 ![Sources and downloaded blocklists](docs/images/config-1.png)
 
+**Per-source scheduling**
+![Per-source scheduling](docs/images/scheduler.png)
+
 **Live query log & search**
 ![Live query log](docs/images/querylog-logging.png)
 
